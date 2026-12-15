@@ -2,7 +2,7 @@
   "name": "orbitssh",
   "productName": "OrbitSSH",
   "description": "OrbitSSH is a modern SSH manager and terminal app with host grouping, SFTP, keychain, port forwarding, and a rich UI.",
-  "homepage": "https://github.com/1kst/Netcatty",
+  "homepage": "https://github.com/orbitssh/OrbitSSH",
   "private": true,
   "version": "0.0.9",
   "type": "module",
@@ -10,7 +10,8 @@
     "packages/*",
     "examples/plugins/*"
   ],
-  "author": "binaricat <support@netcatty.com>",
+  "author": "OrbitSSH contributors",
+  "contributors": ["binaricat <support@netcatty.com>"],
   "license": "GPL-3.0-or-later",
   "engines": {
     "node": ">=22"

@@ -22,14 +22,14 @@ test('looks up OrbitSSH releases and keeps release links on the configured repos
 
   assert.equal(fetchMock.mock.callCount(), 1);
   const [url, options] = fetchMock.mock.calls[0].arguments;
-  assert.equal(url, 'https://api.github.com/repos/1kst/Netcatty/releases/latest');
+  assert.equal(url, 'https://api.github.com/repos/orbitssh/OrbitSSH/releases/latest');
   assert.equal(options?.redirect, 'error');
   assert.equal(result.hasUpdate, true);
-  assert.equal(result.latestRelease?.htmlUrl, 'https://github.com/1kst/Netcatty/releases/tag/0.0.4');
+  assert.equal(result.latestRelease?.htmlUrl, 'https://github.com/orbitssh/OrbitSSH/releases/tag/0.0.4');
   assert.equal(result.latestRelease?.assets[0].browserDownloadUrl,
-    'https://github.com/1kst/Netcatty/releases/download/0.0.4/OrbitSSH-0.0.4-mac-arm64.dmg');
-  assert.equal(getReleaseUrl(), 'https://github.com/1kst/Netcatty/releases');
-  assert.equal(getReleaseUrl('v0.0.4'), 'https://github.com/1kst/Netcatty/releases/tag/v0.0.4');
+    'https://github.com/orbitssh/OrbitSSH/releases/download/0.0.4/OrbitSSH-0.0.4-mac-arm64.dmg');
+  assert.equal(getReleaseUrl(), 'https://github.com/orbitssh/OrbitSSH/releases');
+  assert.equal(getReleaseUrl('v0.0.4'), 'https://github.com/orbitssh/OrbitSSH/releases/tag/v0.0.4');
 });
 
 test('an empty GitHub Releases feed does not report an available update', async (context) => {

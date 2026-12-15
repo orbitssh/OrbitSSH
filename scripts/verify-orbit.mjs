@@ -3,6 +3,8 @@ import { spawnSync } from 'node:child_process';
 
 const cjsTests = [
   'scripts/orbitssh-brand.test.cjs',
+  'scripts/generate-release-note.test.cjs',
+  'electron/bridges/googleAuthBridge.test.cjs',
   'electron/main/workspaceHandoff.test.cjs',
   'electron/bridges/orbitBackupProtection.test.cjs',
   'electron/bridges/orbitBackupTransport.test.cjs',

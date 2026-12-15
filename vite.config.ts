@@ -180,6 +180,8 @@ export default defineConfig(() => {
     const localCjsHash = computeLocalCjsOptimizeHash(__dirname, PREBUNDLED_LOCAL_CJS_ENTRIES);
     return {
       base: "./",
+      // Some renderer modules read import.meta.env dynamically. Expose only public OAuth IDs.
+      envPrefix: ['VITE_SYNC_GITHUB_CLIENT_ID', 'VITE_SYNC_GOOGLE_CLIENT_ID', 'VITE_SYNC_ONEDRIVE_CLIENT_ID'],
       server: {
         port: 5173,
         host: 'localhost',

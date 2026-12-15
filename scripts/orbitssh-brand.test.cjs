@@ -33,3 +33,21 @@ test("translations use the desktop product name in every locale", () => {
     }
   }
 });
+
+test("the desktop package and all localized READMEs use the OrbitSSH release repository", () => {
+  const manifest = require("../package.json");
+  const { publish } = require("../electron-builder.config.cjs");
+  const repo = "https://github.com/orbitssh/OrbitSSH";
+  assert.equal(manifest.homepage, repo);
+  assert.equal(`https://github.com/${publish.owner}/${publish.repo}`, repo);
+  const docs = ["README.md", "README.zh-CN.md", "README.zh-TW.md", "README.ja-JP.md"];
+  for (const file of docs) {
+    const page = read(file);
+    assert.ok(page.includes(repo + "/releases"), file);
+    assert.ok(page.includes(manifest.license), file);
+    assert.ok(page.includes("(LICENSE)") && page.includes("(NOTICE.md)"), file);
+    for (const other of docs) {
+      if (other !== file) assert.ok(page.includes(`href="${other}"`), file);
+    }
+  }
+});

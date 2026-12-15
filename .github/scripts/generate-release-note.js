@@ -38,7 +38,7 @@ function getVersion() {
 }
 
 const version = getVersion();
-const repo = process.env.GITHUB_REPOSITORY || 'binaricat/netcatty';
+const repo = process.env.GITHUB_REPOSITORY || 'orbitssh/OrbitSSH';
 // For tag releases, use the tag; for workflow_dispatch, create a tag from version
 const tag = (process.env.GITHUB_REF_NAME && /^v\d+\.\d+\.\d+/.test(process.env.GITHUB_REF_NAME))
   ? process.env.GITHUB_REF_NAME
@@ -53,28 +53,28 @@ const baseUrl = `https://github.com/${repo}/releases/download/${tag}`;
 // - pacman: x64 -> x64, arm64 -> aarch64
 const files = {
   mac: {
-    arm64: `Netcatty-${version}-mac-arm64.dmg`,
-    x64: `Netcatty-${version}-mac-x64.dmg`
+    arm64: `OrbitSSH-${version}-mac-arm64.dmg`,
+    x64: `OrbitSSH-${version}-mac-x64.dmg`
   },
   win: {
-    x64: `Netcatty-${version}-win-x64.exe`
+    x64: `OrbitSSH-${version}-win-x64.exe`
   },
   linux: {
     appimage: {
-      x64: `Netcatty-${version}-linux-x86_64.AppImage`,
-      arm64: `Netcatty-${version}-linux-arm64.AppImage`
+      x64: `OrbitSSH-${version}-linux-x86_64.AppImage`,
+      arm64: `OrbitSSH-${version}-linux-arm64.AppImage`
     },
     deb: {
-      x64: `Netcatty-${version}-linux-amd64.deb`,
-      arm64: `Netcatty-${version}-linux-arm64.deb`
+      x64: `OrbitSSH-${version}-linux-amd64.deb`,
+      arm64: `OrbitSSH-${version}-linux-arm64.deb`
     },
     rpm: {
-      x64: `Netcatty-${version}-linux-x86_64.rpm`,
-      arm64: `Netcatty-${version}-linux-aarch64.rpm`
+      x64: `OrbitSSH-${version}-linux-x86_64.rpm`,
+      arm64: `OrbitSSH-${version}-linux-aarch64.rpm`
     },
     pacman: {
-      x64: `Netcatty-${version}-linux-x64.pacman`,
-      arm64: `Netcatty-${version}-linux-aarch64.pacman`
+      x64: `OrbitSSH-${version}-linux-x64.pacman`,
+      arm64: `OrbitSSH-${version}-linux-aarch64.pacman`
     }
   }
 };
@@ -100,7 +100,7 @@ const badges = {
 };
 
 const content = `
-## Download based on your OS:
+## Download OrbitSSH
 
 | OS | Download |
 | :--- | :--- |
@@ -108,13 +108,7 @@ const content = `
 | **macOS** | ${badges.mac.apple_silicon} ${badges.mac.intel} |
 | **Linux** | ${badges.linux.appimage_x64} ${badges.linux.deb_x64} ${badges.linux.rpm_x64} ${badges.linux.pacman_x64} <br> ${badges.linux.appimage_arm64} ${badges.linux.deb_arm64} ${badges.linux.rpm_arm64} ${badges.linux.pacman_arm64} |
 
-## Code signing policy
-
-Netcatty is applying to the SignPath Foundation open-source program. Once
-approved, covered Windows release artifacts will use **Free code signing provided by SignPath.io, certificate by SignPath Foundation**.
-See the
-[Code signing policy](https://github.com/${repo}/blob/${tag}/CODE_SIGNING_POLICY.md)
-and [Privacy policy](https://github.com/${repo}/blob/${tag}/PRIVACY.md).
+[Source code](https://github.com/${repo}/tree/${tag}) · [GPL-3.0-or-later](https://github.com/${repo}/blob/${tag}/LICENSE)
 `;
 
 // Keep editorial highlights scoped to their release so future tags do not

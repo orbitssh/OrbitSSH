@@ -372,7 +372,6 @@ declare global {
     // Google OAuth (cloud sync) - proxied via main process to avoid CORS
     googleExchangeCodeForTokens?(options: {
       clientId: string;
-      clientSecret?: string;
       code: string;
       codeVerifier: string;
       redirectUri: string;
@@ -385,7 +384,6 @@ declare global {
     }>;
     googleRefreshAccessToken?(options: {
       clientId: string;
-      clientSecret?: string;
       refreshToken: string;
     }): Promise<{
       accessToken: string;

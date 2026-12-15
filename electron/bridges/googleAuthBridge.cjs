@@ -38,7 +38,6 @@ function registerHandlers(ipcMain, electronModule) {
 
   ipcMain.handle("netcatty:google:oauth:exchange", async (_event, payload) => {
     const clientId = payload?.clientId;
-    const clientSecret = payload?.clientSecret;
     const code = payload?.code;
     const codeVerifier = payload?.codeVerifier;
     const redirectUri = payload?.redirectUri;
@@ -55,9 +54,6 @@ function registerHandlers(ipcMain, electronModule) {
       grant_type: "authorization_code",
       redirect_uri: redirectUri,
     });
-    if (isNonEmptyString(clientSecret)) {
-      body.set("client_secret", clientSecret);
-    }
 
     const data = await postOAuthForm(fetchImpl, GOOGLE_TOKEN_URL, body, {
       label: "Google token exchange",
@@ -75,7 +71,6 @@ function registerHandlers(ipcMain, electronModule) {
 
   ipcMain.handle("netcatty:google:oauth:refresh", async (_event, payload) => {
     const clientId = payload?.clientId;
-    const clientSecret = payload?.clientSecret;
     const refreshToken = payload?.refreshToken;
 
     if (!isNonEmptyString(clientId)) throw new Error("Missing Google clientId");
@@ -86,9 +81,6 @@ function registerHandlers(ipcMain, electronModule) {
       refresh_token: refreshToken,
       grant_type: "refresh_token",
     });
-    if (isNonEmptyString(clientSecret)) {
-      body.set("client_secret", clientSecret);
-    }
 
     const data = await postOAuthForm(fetchImpl, GOOGLE_TOKEN_URL, body, {
       label: "Google token refresh",
