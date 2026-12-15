@@ -54,6 +54,10 @@ npm run dev
 
 `npm run verify:orbit` で OrbitSSH の回帰テストを実行できます。[問題を報告する](https://github.com/orbitssh/OrbitSSH/issues)際は、OS、アプリのバージョン、再現手順を記載し、ログやスクリーンショットから認証情報とホストを特定できる情報を削除してください。
 
+## 謝辞
+
+OrbitSSH の開発にあたり、[Netcatty](https://github.com/binaricat/Netcatty) のソースコードを参考にしました。コードを公開し、プロジェクトの保守を続けてくださっている [binaricat](https://github.com/binaricat) さんと Netcatty のコントリビューターの皆さまに感謝します。
+
 ## ライセンス
 
 OrbitSSH デスクトップクライアントは [GNU General Public License バージョン 3 以降](LICENSE)（`GPL-3.0-or-later`）の下で公開されています。[プロジェクトの由来とサードパーティに関する表記](NOTICE.md)もご覧ください。

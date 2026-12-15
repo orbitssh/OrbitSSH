@@ -54,6 +54,10 @@ npm run dev
 
 執行 `npm run verify:orbit` 進行 OrbitSSH 回歸測試。[回報問題](https://github.com/orbitssh/OrbitSSH/issues)時，請附上作業系統、用戶端版本及重現步驟，並隱去記錄和螢幕截圖中的憑證與主機資訊。
 
+## 致謝
+
+OrbitSSH 在開發過程中參考了 [Netcatty](https://github.com/binaricat/Netcatty) 的程式碼。感謝 [binaricat](https://github.com/binaricat) 與所有 Netcatty 貢獻者公開原始碼並持續維護這個專案。
+
 ## 開放原始碼授權
 
 OrbitSSH 桌面用戶端採用 [GNU 通用公共授權條款第 3 版或更新版本](LICENSE)（`GPL-3.0-or-later`）。詳見[專案來源與第三方聲明](NOTICE.md)。

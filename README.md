@@ -54,6 +54,10 @@ npm run dev
 
 Run `npm run verify:orbit` for the OrbitSSH regression suite. When [reporting an issue](https://github.com/orbitssh/OrbitSSH/issues), include your OS, app version and steps to reproduce. Remove credentials and identifying host details from logs and screenshots.
 
+## Acknowledgments
+
+We used the [Netcatty](https://github.com/binaricat/Netcatty) source code as a reference while developing OrbitSSH. Thank you to [binaricat](https://github.com/binaricat) and all Netcatty contributors for sharing your work and continuing to maintain the project.
+
 ## License
 
 The OrbitSSH desktop client is licensed under the [GNU General Public License, version 3 or later](LICENSE) (`GPL-3.0-or-later`). See [project origins and third-party notices](NOTICE.md).
