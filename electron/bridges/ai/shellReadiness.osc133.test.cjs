@@ -154,7 +154,6 @@ test('real Bash line editing keeps ambiguous deletion and pending blanks gated',
     const result = spawnSync('python3', [path.resolve(__dirname, '../../../scripts/fixtures/osc133-erase-input.py'), ...args],
       { encoding: 'utf8', timeout: 10_000 });
     if (result.status === 77) return t.skip('a UTF-8 locale is unavailable');
-    if (result.status === 78) return t.skip('requires Bash 4+ (Readline 6+ / READLINE_LINE)');
     assert.equal(result.status, 0, result.stderr);
     const scenarios = JSON.parse(result.stdout);
     assert.equal(scenarios.length, 27);
@@ -190,11 +189,10 @@ test('real Bash vi replacement and multiline Ctrl-L remain unready through every
   const result = spawnSync('python3', [path.resolve(__dirname, '../../../scripts/fixtures/osc133-erase-input.py'), '--risk-probes'],
     { encoding: 'utf8', timeout: 10_000 });
   if (result.status === 77) return t.skip('a UTF-8 locale is unavailable');
-  if (result.status === 78) return t.skip('requires Bash 4+ (Readline 6+ / READLINE_LINE)');
   assert.equal(result.status, 0, result.stderr);
   const scenarios = JSON.parse(result.stdout);
   assert.equal(scenarios.length, 2);
-  assert.equal(scenarios[0].readline_line, ' ', 'bind -x confirms vi replacement leaves real input');
+  assert.equal(scenarios[0].readline_line, ' ', 'commented readline buffer confirms vi replacement leaves real input');
   assert.equal(scenarios[0].states.slice(1).map(({ raw }) => raw).join(''), 'x\b \b');
   assert.equal(scenarios[1].readline_line, 'echo pending');
   const redraw = scenarios[1].states.at(-1).raw;

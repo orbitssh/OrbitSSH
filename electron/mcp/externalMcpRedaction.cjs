@@ -284,23 +284,29 @@ function createRedactionSession(input, { passthroughUnknownTokens = false } = {}
       }
     }
 
-    function inspectHost(start, end) {
+    function inspectHost(start, end, { addressKey, inline = false } = {}) {
       const raw = value.slice(start, end);
       const trimmed = raw.trim();
       const offset = start + raw.indexOf(trimmed);
       if (!trimmed || isIP(trimmed)) return;
       // In a structured address, only the authority is a hostname, not a path.
-      const authority = /^(?:[a-z][a-z0-9+.-]*:\/\/)?([^/?#:\s]+)(?::\d+)?(?:[/?#].*)?$/i.exec(trimmed);
-      if (authority && !isIP(authority[1]) && hostname(authority[1])) {
-        const hostStart = offset + trimmed.indexOf(authority[1]);
-        add(hostStart, hostStart + authority[1].length, "HOST");
-      }
+      const authority = /^(?:([a-z][a-z0-9+.-]*):\/\/)?([^/?#:\s]+)(:\d+)?([/?#].*)?$/i.exec(trimmed);
+      if (!authority) return;
+      const [, scheme, host, port, suffix] = authority;
+      if (isIP(host) || !hostname(host)) return;
+      const hasMultiLabel = host.replace(/\.$/, "").includes(".");
+      const explicitAddress = Boolean(addressKey) && normalizedKey(addressKey) !== "server";
+      // Keep generic HTTP Server labels/product versions readable, but still mask explicit
+      // host and endpoint labels in text, even when they contain a single-label address.
+      if (!scheme && !port && !hasMultiLabel && !explicitAddress && (inline || suffix)) return;
+      const hostStart = offset + (scheme ? scheme.length + 3 : 0);
+      add(hostStart, hostStart + host.length, "HOST");
     }
-    if (hostKey(key)) inspectHost(0, value.length);
+    if (hostKey(key)) inspectHost(0, value.length, { addressKey: key });
     for (const match of value.matchAll(/(?<![A-Za-z0-9_.-])(["']?)([A-Za-z0-9_.-]+)\1\s*[:=]\s*(?:"([^"]*)"|'([^']*)'|([^\s,;{}]+))/gd)) {
       if (!hostKey(match[2])) continue;
       const group = match[3] !== undefined ? 3 : match[4] !== undefined ? 4 : 5;
-      inspectHost(...match.indices[group]);
+      inspectHost(...match.indices[group], { addressKey: match[2], inline: true });
     }
     return { value: source, ranges };
   }

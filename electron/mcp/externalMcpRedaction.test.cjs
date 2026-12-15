@@ -227,6 +227,42 @@ test("hostnames require structured host/address context, not arbitrary dotted wo
   assert.equal(session.redact({ host: "not a hostname" }).host, "not a hostname");
 });
 
+test("HTTP Server headers remain readable while explicit host fields stay redacted (#4781)", () => {
+  const session = createRedactionSession({ enabled: true }, { passthroughUnknownTokens: true });
+  const unchangedInputs = [
+    "HTTP/1.1 200 OK\nServer: nginx",
+    "HTTP/1.1 200 OK\nServer: Apache",
+    "HTTP/1.1 200 OK\nServer: cloudflare",
+    "HTTP/1.1 200 OK\nServer: openresty",
+    "HTTP/1.1 200 OK\nServer: nginx/1.24.0",
+    "HTTP/1.1 200 OK\nServer: Apache/2.4.57 (Ubuntu)",
+    "server: production",
+  ];
+  for (const input of unchangedInputs) {
+    assert.equal(session.redact(input, { acceptExistingTokens: true }), input, input);
+  }
+  assert.equal(
+    session.redact("Let me check nginx, Apache, cloudflare, openresty, production, web01, api-gateway", { acceptExistingTokens: true }),
+    "Let me check nginx, Apache, cloudflare, openresty, production, web01, api-gateway",
+  );
+  assert.match(session.redact("host: web01"), /^host: \[NC_/);
+  assert.match(session.redact("host: web01/path"), /^host: \[NC_[^\]]+\]\/path$/);
+  assert.match(session.redact("endpoint: api-gateway"), /^endpoint: \[NC_/);
+  assert.deepEqual(session.redact({ server: "nginx/1.24.0" }), { server: "nginx/1.24.0" });
+
+  // Inline FQDNs, explicit schemes, and explicit host:port pairs remain redacted.
+  for (const [input, expected] of [
+    ["server: db.internal.test", /^server: \[NC_[a-f0-9]{12}_HOST_\d+\]$/],
+    ["endpoint: https://internal-gw/v1", /^endpoint: https:\/\/\[NC_[a-f0-9]{12}_HOST_\d+\]\/v1$/],
+    ["address: web01:2222", /^address: \[NC_[a-f0-9]{12}_HOST_\d+\]:2222$/],
+    ["endpoint: ssh://internal-box/path", /^endpoint: ssh:\/\/\[NC_[a-f0-9]{12}_HOST_\d+\]\/path$/],
+  ]) {
+    const masked = session.redact(input, { acceptExistingTokens: true });
+    assert.match(masked, expected, input);
+    assert.equal(session.restore(masked), input, input);
+  }
+});
+
 test("credential recognizers preserve separators, quotes, whitespace, and escaped JSON contents", () => {
   const session = enabledSession();
   const values = [

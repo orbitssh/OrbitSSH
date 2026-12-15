@@ -4,39 +4,12 @@ import fcntl
 import os
 import pty
 import select
-import shutil
 import signal
 import subprocess
 import sys
 import termios
 import tempfile
 import time
-
-def find_bash4():
-    candidates = []
-    for candidate in (
-        shutil.which("bash"),
-        "/opt/homebrew/bin/bash",
-        "/usr/local/bin/bash",
-        "/bin/bash",
-    ):
-        if candidate and candidate not in candidates and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            candidates.append(candidate)
-    for candidate in candidates:
-        probe = subprocess.run(
-            [candidate, "--noprofile", "--norc", "-c", 'printf "%s" "${BASH_VERSINFO[0]:-0}"'],
-            capture_output=True, text=True, timeout=3,
-        )
-        if probe.returncode == 0 and probe.stdout.strip().isdigit() and int(probe.stdout.strip()) >= 4:
-            return candidate
-    return None
-
-
-bash_path = find_bash4()
-if bash_path is None:
-    # macOS /bin/bash is 3.2 (Readline 5.2): under TERM=dumb it backspaces across
-    # prompts with \[...\] markers and lacks Bash 4.0+'s READLINE_LINE variable.
-    sys.exit(78)
 
 env = dict(os.environ)
 available_locales = subprocess.run(["locale", "-a"], capture_output=True, text=True).stdout.splitlines()
@@ -45,9 +18,12 @@ if utf8_locale is None:
     sys.exit(77)
 prompt_text = "review@\u754c\u4e3b\u673a:~$ " if "--wide-prompt" in sys.argv else "review@local:~$ "
 env.update(
-    PS1=r"\[\e]133;A\a\]" + prompt_text + r"\[\e]133;B\a\]",
-    PS2="> ", HISTFILE="/dev/null", TERM="dumb", LC_ALL=utf8_locale,
-    INPUTRC="/dev/null", PROMPT_COMMAND="",
+    # In dumb-terminal mode, Bash 3.2 backspaces over every byte marked with
+    # \[...\] after displaying PS1. Keep the single-line probes well within
+    # one row even when Readline counts the OSC bytes toward the prompt width.
+    PS1=r"\e]133;A\a" + prompt_text + r"\e]133;B\a",
+    PS2="> ", HISTFILE="/dev/null", TERM="dumb", COLUMNS="80", LC_ALL=utf8_locale,
+    INPUTRC="/dev/null", PROMPT_COMMAND="", HISTCONTROL="", HISTIGNORE="", HISTSIZE="10",
 )
 def prepare_pty_child():
     os.setsid()
@@ -164,11 +140,11 @@ rc_path = os.path.join(rc_directory.name, "bashrc")
 with open(rc_path, "w", encoding="ascii") as rc:
     rc.write(r'''PS1=$NETCATTY_TEST_PS1
 PS2="> "
-__capture_readline() { printf '\n__READLINE_BEGIN__%s__READLINE_END__\n' "$READLINE_LINE"; }
-bind -m vi-command -x '"\C-x\C-p":__capture_readline'
+__capture_readline() { printf '\n__READLINE_BEGIN__%s__READLINE_END__\n' "$(history -p '!!')"; }
+bind -m vi-command '"\C-x\C-p": insert-comment'
 bind -m vi-insert '"\C-g":abort'
-bind -m vi-insert -x '"\C-x\C-p":__capture_readline'
-bind -m emacs-standard -x '"\C-x\C-p":__capture_readline'
+bind -m vi-insert '"\C-x\C-p": insert-comment'
+bind -m emacs-standard '"\C-x\C-p": insert-comment'
 ''')
 
 scenarios = []
@@ -205,7 +181,7 @@ for name, steps in cases:
                 rc.write("set -o emacs\n")
         case_env["NETCATTY_TEST_PS1"] = case_env["PS1"]
         shell = subprocess.Popen(
-            [bash_path, "--noprofile", "--rcfile", rc_path, "-i"],
+            ["/bin/bash", "--noprofile", "--rcfile", rc_path, "-i"],
             stdin=slave, stdout=slave, stderr=slave, env=case_env, preexec_fn=prepare_pty_child,
         )
         os.close(slave)
@@ -221,14 +197,13 @@ for name, steps in cases:
             states.append(dict(step=step, raw=raw, ready=ready))
         scenario = dict(name=name, states=states)
         if risk_probes:
-            os.write(master, b"\x18\x10")
+            # Bash 3.2 does not expose READLINE_LINE to bind -x. Submit the
+            # real buffer as a comment so history preserves even a lone blank.
+            os.write(master, b"\x18\x10__capture_readline\r")
             proof = drain(b"__READLINE_END__")
-            scenario["readline_line"] = proof.split("__READLINE_BEGIN__", 1)[1].split("__READLINE_END__", 1)[0]
+            scenario["readline_line"] = proof.split("__READLINE_BEGIN__#", 1)[1].split("__READLINE_END__", 1)[0]
         scenarios.append(scenario)
     finally:
-        if slave is not None:
-            os.close(slave)
-        os.close(master)
         if shell is not None:
             try:
                 os.killpg(shell.pid, signal.SIGKILL)
@@ -236,7 +211,12 @@ for name, steps in cases:
                 pass
             except PermissionError:
                 shell.kill()
+        # Darwin can keep the child waiting on unread PTY output during exit.
+        os.close(master)
+        if shell is not None:
             shell.wait(timeout=3)
+        if slave is not None:
+            os.close(slave)
 
 rc_directory.cleanup()
 print(json.dumps(scenarios))

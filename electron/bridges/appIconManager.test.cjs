@@ -46,14 +46,14 @@ test("stale variants use the original OrbitSSH artwork for windows and the devel
   assert.equal(appIconManager.applyAppIconVariant("bright", {
     app: { isPackaged: false, dock: { setIcon: (image) => dockIcons.push(image) } },
     BrowserWindow: { getAllWindows: () => [{ setIcon: (image) => windowIcons.push(image) }] },
-    nativeImage: { createFromBuffer: (buffer) => buffer.toString() },
+    nativeImage: { createFromBuffer: (buffer, options) => ({ buffer: buffer.toString(), options }) },
     appPath,
     isMac: true,
   }), true);
 
   assert.equal(appIconManager.getAppIconPath(appPath), path.join(appPath, "public/icon.png"));
-  assert.deepEqual(dockIcons, ["OrbitSSH"]);
-  assert.deepEqual(windowIcons, ["OrbitSSH"]);
+  assert.deepEqual(dockIcons, [{ buffer: "OrbitSSH", options: { scaleFactor: 2 } }]);
+  assert.deepEqual(windowIcons, [{ buffer: "OrbitSSH", options: undefined }]);
 });
 
 test("keeps the packaged macOS Dock icon sourced from the app bundle", (t) => {

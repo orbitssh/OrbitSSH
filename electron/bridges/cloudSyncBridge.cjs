@@ -461,6 +461,8 @@ const handleS3Initialize = async (config) => {
     } else {
       throw wrapS3Error("initialize", error, config);
     }
+  } finally {
+    client.destroy?.();
   }
   return { resourceId: key };
 };
@@ -481,6 +483,8 @@ const handleS3Upload = async (config, syncedFile) => {
     );
   } catch (error) {
     throw wrapS3Error("upload", error, config);
+  } finally {
+    client.destroy?.();
   }
   return { resourceId: key };
 };
@@ -500,6 +504,8 @@ const handleS3Download = async (config) => {
   } catch (error) {
     if (isS3NotFound(error)) return { syncedFile: null };
     throw wrapS3Error("download", error, config);
+  } finally {
+    client.destroy?.();
   }
 };
 
@@ -513,6 +519,8 @@ const handleS3Delete = async (config) => {
   } catch (error) {
     if (isS3NotFound(error)) return { ok: true };
     throw wrapS3Error("delete", error, config);
+  } finally {
+    client.destroy?.();
   }
   return { ok: true };
 };
