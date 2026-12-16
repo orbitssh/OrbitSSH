@@ -316,6 +316,7 @@ export const zhTWCoreMessages: Messages = {
   'settings.update.currentVersion': '目前版本',
   'settings.update.checkForUpdates': '檢查更新',
   'settings.update.checking': '檢查中...',
+  'settings.update.noRelease': 'OrbitSSH 尚未發布正式版本。',
   'settings.update.upToDate': '目前已是最新版本。',
   'settings.update.available': '新版本 {version} 已釋出。',
   'settings.update.download': '下載更新',

@@ -77,3 +77,10 @@ export function useAppLockBridge() {
     onAppLockReopen,
   };
 }
+
+export const lockedAppActions = {
+  canErase: () => typeof netcattyBridge.get()?.requestLocalErase === 'function',
+  canQuit: () => typeof netcattyBridge.get()?.requestLockedQuit === 'function',
+  requestErase: (locale: string) => netcattyBridge.get()?.requestLocalErase?.(locale),
+  requestQuit: (locale: string) => netcattyBridge.get()?.requestLockedQuit?.(locale),
+};

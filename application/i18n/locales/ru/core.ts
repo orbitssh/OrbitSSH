@@ -308,6 +308,7 @@ export const ruCoreMessages: Messages = {
   'settings.update.currentVersion': 'Текущая версия',
   'settings.update.checkForUpdates': 'Проверить обновления',
   'settings.update.checking': 'Проверка...',
+  'settings.update.noRelease': 'Стабильная версия OrbitSSH ещё не опубликована.',
   'settings.update.upToDate': 'Вы используете последнюю версию.',
   'settings.update.available': 'Доступна новая версия {version}.',
   'settings.update.download': 'Скачать обновление',

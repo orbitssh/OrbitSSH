@@ -22,7 +22,7 @@ const debugLog = (..._args: unknown[]) => {};
 
 export type AutoDownloadStatus = 'idle' | 'downloading' | 'ready' | 'error';
 
-export type ManualCheckStatus = 'idle' | 'checking' | 'available' | 'up-to-date' | 'error';
+export type ManualCheckStatus = 'idle' | 'checking' | 'available' | 'up-to-date' | 'no-release' | 'error';
 
 export interface UpdateState {
   isChecking: boolean;
@@ -55,8 +55,9 @@ export interface UseUpdateCheckResult {
  * - Respects dismissed version to avoid nagging
  * - Provides manual check capability
  */
-export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?: boolean; onNeedsSave?: () => void }): UseUpdateCheckResult {
+export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?: boolean; checkOnStartup?: boolean; onNeedsSave?: () => void }): UseUpdateCheckResult {
   const enabled = options?.enabled !== false;
+  const checkOnStartup = options?.checkOnStartup !== false;
   // Accept auto-update toggle from the caller (e.g. useSettingsState) so it
   // reacts immediately in the same window. Falls back to reading localStorage
   // when no caller provides the value (e.g. in non-settings contexts).
@@ -340,6 +341,8 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
         localStorageAdapter.writeNumber(STORAGE_KEY_UPDATE_LAST_CHECK, now);
         if (result.latestRelease) {
           localStorageAdapter.writeString(STORAGE_KEY_UPDATE_LATEST_RELEASE, JSON.stringify(result.latestRelease));
+        } else if (result.noRelease) {
+          localStorageAdapter.remove(STORAGE_KEY_UPDATE_LATEST_RELEASE);
         }
       }
 
@@ -443,7 +446,7 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
     const isAvailable = result !== null && !result.error && result.hasUpdate &&
       result.latestRelease?.version !== dismissedVersion;
     const nextStatus: ManualCheckStatus =
-      result === null || result.error ? 'error' : isAvailable ? 'available' : 'up-to-date';
+      result === null || result.error ? 'error' : result.noRelease ? 'no-release' : isAvailable ? 'available' : 'up-to-date';
 
     setUpdateState((prev) => ({
       ...prev,
@@ -490,16 +493,6 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
               error: null,
             }));
           }
-        } else if (nextStatus === 'error' && !res?.error && !res?.available) {
-          // GitHub API failed but electron-updater says no update available.
-          // Clear the error status so Settings doesn't stay stuck in error state.
-          setUpdateState((prev) => ({
-            ...prev,
-            manualCheckStatus: 'up-to-date',
-          }));
-          manualCheckResetTimeoutRef.current = setTimeout(() => {
-            setUpdateState((prev) => ({ ...prev, manualCheckStatus: 'idle' }));
-          }, 5000);
         }
       }).catch(() => {
         // Bridge unavailable — ignore; the manual download link remains visible
@@ -582,7 +575,7 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
 
   // Startup check with delay - runs once on mount
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !checkOnStartup) return;
     debugLog('Startup check effect mounted, IS_UPDATE_DEMO_MODE:', IS_UPDATE_DEMO_MODE);
     
     // In demo mode, trigger check immediately after a short delay
@@ -603,7 +596,7 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
     
     // Normal mode: wait for version to be loaded, then check
     // This is handled by the version-dependent effect below
-  }, [enabled, performCheck]);
+  }, [enabled, checkOnStartup, performCheck]);
 
   // Normal mode startup check - depends on currentVersion
   useEffect(() => {
@@ -653,7 +646,7 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
     // Respect auto-update toggle — skip automatic check when disabled.
     // Don't set hasCheckedOnStartupRef so re-enabling (which changes the
     // autoUpdateEnabled dependency) can re-trigger this effect.
-    if (!autoUpdateEnabled) {
+    if (!checkOnStartup || !autoUpdateEnabled) {
       return;
     }
 
@@ -721,7 +714,7 @@ export function useUpdateCheck(options?: { autoUpdateEnabled?: boolean; enabled?
         hasCheckedOnStartupRef.current = false;
       }
     };
-  }, [enabled, updateState.currentVersion, autoUpdateEnabled, performCheck]);
+  }, [enabled, checkOnStartup, updateState.currentVersion, autoUpdateEnabled, performCheck]);
 
   return {
     updateState,

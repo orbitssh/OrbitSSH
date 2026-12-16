@@ -4,7 +4,7 @@
  * GitHub API-based version comparison used by useUpdateCheck for the notification banner.
  */
 
-import { getReleaseUrl, LATEST_RELEASE_API_URL, RELEASES_PAGE_URL } from '../config/releaseUrls';
+import { getReleaseUrl, LATEST_RELEASE_API_URL, RELEASES_API_URL, RELEASES_PAGE_URL } from '../config/releaseUrls';
 
 export interface ReleaseInfo {
   version: string;       // e.g. "1.0.0" (without 'v' prefix)
@@ -27,6 +27,7 @@ export interface UpdateCheckResult {
   currentVersion: string;
   latestRelease: ReleaseInfo | null;
   error?: string;
+  noRelease?: boolean;
 }
 
 /**
@@ -66,10 +67,26 @@ export function compareVersions(a: string, b: string): number {
  */
 export async function checkForUpdates(currentVersion: string): Promise<UpdateCheckResult> {
   try {
-    const response = await fetch(LATEST_RELEASE_API_URL, {
+    const options: RequestInit = {
       headers: { Accept: 'application/vnd.github.v3+json' },
       redirect: 'error',
-    });
+    };
+    const response = await fetch(LATEST_RELEASE_API_URL, options);
+
+    if (response.status === 404) {
+      // A 404 can also mean that the repository is inaccessible. Confirm it
+      // has a readable list with no stable releases before reporting no release.
+      const releaseList = await fetch(RELEASES_API_URL + '?per_page=100', options);
+      if (releaseList.ok) {
+        const releases: unknown = await releaseList.json();
+        const hasMore = /rel="next"/i.test(releaseList.headers.get('link') ?? '');
+        if (!hasMore && Array.isArray(releases) && releases.every((release) =>
+          release?.prerelease === true || release?.draft === true
+        )) {
+          return { hasUpdate: false, currentVersion, latestRelease: null, noRelease: true };
+        }
+      }
+    }
 
     if (!response.ok) {
       throw new Error(`GitHub API returned ${response.status}`);

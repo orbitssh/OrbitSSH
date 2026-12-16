@@ -309,6 +309,7 @@ export const esCoreMessages: Messages = {
   'settings.update.currentVersion': 'Versión actual',
   'settings.update.checkForUpdates': 'Buscar actualizaciones',
   'settings.update.checking': 'Comprobando...',
+  'settings.update.noRelease': 'Aún no se ha publicado ninguna versión estable de OrbitSSH.',
   'settings.update.upToDate': 'Estás usando la última versión.',
   'settings.update.available': 'Hay disponible una nueva versión: {version}.',
   'settings.update.download': 'Descargar actualización',

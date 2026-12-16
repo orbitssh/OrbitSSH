@@ -129,3 +129,7 @@ export async function disconnectOrbitAccount(expected: ProviderConnection) {
   if (!token || token !== orbitToken(expected.config as WebDAVConfig | undefined)) throw new Error('SESSION_EXPIRED');
   await manager.disconnectProvider('webdav');
 }
+
+export function takeFreshOrbitLogin() {
+  return netcattyBridge.get()?.takeFreshLogin?.();
+}

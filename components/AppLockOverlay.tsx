@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Fingerprint, KeyRound, Loader2, LockKeyhole } from 'lucide-react';
 
 import { useI18n } from '../application/i18n/I18nProvider';
+import { lockedAppActions } from '../application/state/useAppLockBridge';
 import type {
   AppLockReason,
   AppLockSystemUnlockResult,
@@ -519,7 +520,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
             </div>
           </div>
         )}
-        {typeof window !== 'undefined' && window.netcatty?.requestLocalErase && (
+        {lockedAppActions.canErase() && (
           <div className="w-full text-center">
             <Button type="button" variant="link" size="sm" data-local-erase=""
               className="max-w-full whitespace-normal text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -532,7 +533,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
                 setEraseError(false);
                 setQuitPending(true);
                 try {
-                  const result = await window.netcatty?.requestLocalErase?.(resolvedLocale);
+                  const result = await lockedAppActions.requestErase(resolvedLocale);
                   if (result === 'accepted') return;
                   setEraseError(result !== 'cancel');
                 } catch {
@@ -545,7 +546,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
             {eraseError && <p role="alert" className="text-sm text-destructive">{t('appLock.eraseFailed')}</p>}
           </div>
         )}
-        {typeof window !== 'undefined' && window.netcatty?.requestLockedQuit && (
+        {lockedAppActions.canQuit() && (
           <Button
             type="button"
             variant="ghost"
@@ -560,7 +561,7 @@ export const AppLockOverlay: React.FC<AppLockOverlayProps> = ({
                 : `foreground:${reason ?? 'default'}:${locked}`;
               setQuitPending(true);
               try {
-                await window.netcatty?.requestLockedQuit?.(resolvedLocale);
+                await lockedAppActions.requestQuit(resolvedLocale);
               } catch {
                 // A dismissed native sheet or lost IPC must leave the overlay locked.
               } finally {

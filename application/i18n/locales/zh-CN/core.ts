@@ -339,6 +339,7 @@ export const zhCNCoreMessages: Messages = {
   'settings.update.currentVersion': '当前版本',
   'settings.update.checkForUpdates': '检查更新',
   'settings.update.checking': '检查中...',
+  'settings.update.noRelease': 'OrbitSSH 暂未发布正式版本。',
   'settings.update.upToDate': '当前已是最新版本。',
   'settings.update.available': '新版本 {version} 已发布。',
   'settings.update.download': '下载更新',

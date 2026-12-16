@@ -738,6 +738,11 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
               )}
               {updateState.autoDownloadStatus === 'idle' && (
                 <>
+                  {updateState.manualCheckStatus === 'no-release' && (
+                    <p className="text-sm text-muted-foreground">
+                      {t('settings.update.noRelease')}
+                    </p>
+                  )}
                   {updateState.manualCheckStatus === 'up-to-date' && (
                     <p className="text-sm text-green-600 dark:text-green-400">
                       {t('settings.update.upToDate')}

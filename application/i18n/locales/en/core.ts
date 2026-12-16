@@ -332,6 +332,7 @@ export const enCoreMessages: Messages = {
   'settings.update.currentVersion': 'Current version',
   'settings.update.checkForUpdates': 'Check for Updates',
   'settings.update.checking': 'Checking...',
+  'settings.update.noRelease': 'No stable OrbitSSH release has been published yet.',
   'settings.update.upToDate': 'You are using the latest version.',
   'settings.update.available': 'New version {version} is available.',
   'settings.update.download': 'Download Update',

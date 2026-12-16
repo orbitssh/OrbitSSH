@@ -95,11 +95,10 @@ interface SettingsApplicationTabProps {
   isUpdateDemoMode: boolean;
 }
 
-export default function SettingsApplicationTab({ updateState, checkNow, installUpdate, startDownload, isUpdateDemoMode }: SettingsApplicationTabProps) {
+export default function SettingsApplicationTab({ updateState, checkNow, openReleasePage, installUpdate, startDownload, isUpdateDemoMode }: SettingsApplicationTabProps) {
   const { t } = useI18n();
   const { openExternal, getApplicationInfo } = useApplicationBackend();
   const [appInfo, setAppInfo] = useState<AppInfo>({ name: "OrbitSSH", version: "" });
-  const [lastCheckResult, setLastCheckResult] = useState<'none' | 'available' | 'upToDate'>('none');
 
   useEffect(() => {
     let cancelled = false;
@@ -132,12 +131,19 @@ export default function SettingsApplicationTab({ updateState, checkNow, installU
   };
 
   const handleCheckForUpdates = async () => {
-    setLastCheckResult('none');
-
+    if (!isUpdateDemoMode && (import.meta.env?.DEV || !appInfo.version || appInfo.version === '0.0.0')) {
+      openReleasePage();
+      return;
+    }
     const result = await checkNow();
 
-    if (result?.hasUpdate && result.latestRelease) {
-      setLastCheckResult('available');
+    if (!result) return;
+
+    if (result.error) {
+      toast.error(t('settings.update.error'));
+    } else if (result.noRelease) {
+      toast.info(t('settings.update.noRelease'));
+    } else if (result.hasUpdate && result.latestRelease) {
       toast.info(
         t('update.available.message', { version: result.latestRelease.version }),
         t('update.available.title')
@@ -145,16 +151,12 @@ export default function SettingsApplicationTab({ updateState, checkNow, installU
       // Don't auto-open the release page here — checkNow() already triggers
       // electron-updater on supported platforms, and the Settings > System tab
       // shows a "Manual Download" link on unsupported platforms.
-    } else if (result) {
-      setLastCheckResult('upToDate');
+    } else {
       toast.success(
         t('update.upToDate.message', { version: appInfo.version }),
         t('update.upToDate.title')
       );
     }
-
-    // Reset the result after 3 seconds
-    setTimeout(() => setLastCheckResult('none'), 3000);
   };
 
   const issueUrl = useMemo(() => buildIssueUrl(appInfo), [appInfo]);
@@ -203,11 +205,11 @@ export default function SettingsApplicationTab({ updateState, checkNow, installU
               variant="secondary"
               className="gap-2"
               onClick={() => void handleCheckForUpdates()}
-              disabled={!isUpdateDemoMode || updateState.isChecking || updateState.manualCheckStatus === 'checking' || updateState.autoDownloadStatus === 'downloading' || updateState.autoDownloadStatus === 'ready'}
+              disabled={updateState.isChecking || updateState.manualCheckStatus === 'checking' || updateState.autoDownloadStatus === 'downloading' || updateState.autoDownloadStatus === 'ready'}
             >
               {updateState.isChecking ? (
                 <Loader2 size={16} className="animate-spin" />
-              ) : lastCheckResult === 'upToDate' ? (
+              ) : updateState.manualCheckStatus === 'up-to-date' ? (
                 <Check size={16} />
               ) : (
                 <RefreshCcw size={16} />

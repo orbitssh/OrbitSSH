@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, CircleUserRound, ExternalLink, LogOut } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
-import { connectOrbitAccount, disconnectOrbitAccount, openOrbitCloudAccount } from '../../application/state/useOrbitCloudAccount';
+import { connectOrbitAccount, disconnectOrbitAccount, openOrbitCloudAccount, takeFreshOrbitLogin } from '../../application/state/useOrbitCloudAccount';
 import type { ProviderConnection } from '../../domain/sync';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -24,7 +24,7 @@ export function OrbitAccountButton({ connection, expired = false, sidebarCollaps
   const signedIn = !!connection && !expired;
   useEffect(() => {
     if (!sidebar || signedIn) return;
-    void window.netcatty?.takeFreshLogin?.().then(fresh => {
+    void takeFreshOrbitLogin()?.then(fresh => {
       if (fresh) setPanel('login');
     }).catch(() => {});
   }, [sidebar, signedIn]);

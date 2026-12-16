@@ -342,7 +342,8 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
     const { request, clearFocus, openSearch } = useSettingsFocus();
     const { closeSettingsWindow, onWindowCommandCloseRequested } = useWindowControls();
     const { updateState, checkNow, installUpdate, openReleasePage, startDownload, isUpdateDemoMode } = useUpdateCheck({
-        enabled: false,
+        // The main window owns the startup check; Settings handles manual checks.
+        checkOnStartup: false,
         autoUpdateEnabled: settings.autoUpdateEnabled,
         // Install blocked by unsaved editors in the main window — surface a toast
         // here so a click from the Settings window isn't a silent no-op (#1215).
