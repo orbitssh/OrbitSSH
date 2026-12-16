@@ -100,19 +100,25 @@ export function SettingsSearchControl({
     collapseSearch(false);
   };
 
+  const moveActiveHit = (delta: number) => {
+    if (!hits.length) return;
+    const next = (activeIndex + delta + hits.length) % hits.length;
+    setActiveIndex(next);
+    document.getElementById(optionIdPrefix + "-" + hits[next].entry.id)
+      ?.scrollIntoView?.({ block: "nearest" });
+  };
+
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     // Avoid stealing IME candidate navigation / composition confirm (CJK).
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      if (hits.length === 0) return;
-      setActiveIndex((index) => (index + 1) % hits.length);
+      moveActiveHit(1);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      if (hits.length === 0) return;
-      setActiveIndex((index) => (index - 1 + hits.length) % hits.length);
+      moveActiveHit(-1);
       return;
     }
     if (event.key === "Enter") {
@@ -183,6 +189,7 @@ export function SettingsSearchControl({
       <div
         id={listId}
         role="listbox"
+        aria-label={t("settings.search.placeholder")}
         className={cn(
           "absolute left-0 right-0 top-[calc(100%+4px)] z-40 max-h-72 overflow-y-auto",
           "rounded-md border border-border bg-popover text-popover-foreground shadow-md",
@@ -201,6 +208,8 @@ export function SettingsSearchControl({
                 id={`${optionIdPrefix}-${hit.entry.id}`}
                 type="button"
                 role="option"
+                tabIndex={-1}
+                onMouseDown={(event) => event.preventDefault()}
                 aria-selected={index === activeIndex}
                 className={cn(
                   "flex w-full flex-col items-start gap-0.5 px-3 py-2 text-left transition-colors",

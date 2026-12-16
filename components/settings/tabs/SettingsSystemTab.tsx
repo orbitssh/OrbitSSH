@@ -765,7 +765,7 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
               )}
 
               {/* Action buttons */}
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2 pt-1">
                 {/* Checking spinner — shown when isChecking OR manualCheckStatus=checking, but no active download */}
                 {(updateState.autoDownloadStatus === 'idle' || updateState.autoDownloadStatus === 'error') &&
                   (updateState.isChecking || updateState.manualCheckStatus === 'checking') ? (
@@ -825,6 +825,7 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
                 description={t('settings.update.autoUpdateEnabledDesc')}
               >
                 <Toggle
+                  ariaLabel={t('settings.update.autoUpdateEnabled')}
                   checked={autoUpdateEnabled}
                   onChange={setAutoUpdateEnabled}
                 />

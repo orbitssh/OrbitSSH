@@ -68,6 +68,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
   const operation = useRef<symbol | undefined>(undefined);
   const epoch = useRef(0);
   const unlockId = useId();
+  const hostSearchRef = useRef<HTMLInputElement>(null);
   const team = teams.find(item => item.id === selected);
   const atCapacity = !!team?.seatLimit && (team.seatsUsed ?? team.memberCount) >= team.seatLimit;
   const visibleHosts = details?.hosts.filter(host => [host.label, host.address, host.username]
@@ -284,6 +285,13 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
 
       {error && !editor && <p role="alert" className="rounded-md border border-destructive/30 px-3 py-2 text-sm text-destructive">{errorText}</p>}
 
+      {!error && (!loaded || (busy && unlocked && teams.length > 0 && !details)) && (
+        <div role="status" className="flex items-center gap-2 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
+          <RefreshCw size={16} aria-hidden="true" className="shrink-0 motion-safe:animate-spin" />
+          {t('orbitTeams.loading')}
+        </div>
+      )}
+
       {loaded && !unlocked && (
         <form onSubmit={unlock} className="flex flex-wrap items-end gap-2 rounded-lg border bg-card p-4">
           <div className="min-w-48 flex-1 space-y-1.5">
@@ -365,7 +373,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
                     <Users size={14} />{t('orbitTeams.manage')}
                   </Button>
                 </div>
-                {!managing && <Input className="ml-auto h-8 max-w-xs" placeholder={t('orbitTeams.search')}
+                {!managing && <Input ref={hostSearchRef} className="ml-auto h-8 max-w-xs" placeholder={t('orbitTeams.search')}
                   aria-label={t('orbitTeams.search')} value={query} onChange={event => setQuery(event.target.value)} />}
               </div>}
               {(!workspace || !managing) && <>
@@ -377,7 +385,15 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
                   </Button>}
                 </div>
                 {details.hosts.length === 0 && <p className="px-3 py-4 text-sm text-muted-foreground">{t('orbitTeams.noHosts')}</p>}
-                {details.hosts.length > 0 && !visibleHosts.length && <p className="p-3 text-sm text-muted-foreground">{t('orbitTeams.noMatch')}</p>}
+                {details.hosts.length > 0 && !visibleHosts.length && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-3">
+                    <p role="status" className="text-sm text-muted-foreground">{t('orbitTeams.noMatch')}</p>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => {
+                      setQuery('');
+                      hostSearchRef.current?.focus();
+                    }}>{t('common.clear')}</Button>
+                  </div>
+                )}
                 {visibleHosts.map(host => (
                   <div key={host.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
                     <Server size={16} className="text-muted-foreground" />
@@ -604,7 +620,7 @@ function TeamEditorDialog({ editor, team, details, busy, error, onClose, command
 
   return (
     <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-      <DialogContent className="sm:max-w-[420px]">
+      <DialogContent className="max-h-[85dvh] overflow-y-auto overscroll-contain sm:max-w-[420px]">
         <DialogHeader>
           <DialogTitle>{t('orbitTeams.' + labelKey)}</DialogTitle>
           <DialogDescription>

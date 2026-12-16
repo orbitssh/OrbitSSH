@@ -26,7 +26,7 @@ test('removing the top-tabs drag area is off by default', () => {
 test('top-tabs drag-area removal is available in Appearance settings', () => {
   assert.match(settingsAppearanceSource, /appearance-vault-remove-top-tabs-drag-area/);
   assert.match(settingsAppearanceSource, /settings\.vault\.removeTopTabsDragArea/);
-  assert.match(settingsAppearanceSource, /<Toggle checked=\{removeTopTabsDragArea\} onChange=\{setRemoveTopTabsDragArea\} \/>/);
+  assert.match(settingsAppearanceSource, /<Toggle\b(?=[^>]*checked=\{removeTopTabsDragArea\})(?=[^>]*onChange=\{setRemoveTopTabsDragArea\})(?=[^>]*ariaLabel=\{t\('settings\.vault\.removeTopTabsDragArea'\)\})[^>]*\/>/);
 });
 
 test('top-tabs drag-area removal preference persists and syncs between windows', () => {

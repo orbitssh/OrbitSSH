@@ -258,6 +258,7 @@ function SettingsAppearanceTab(props: {
         >
           <Select
             value={uiLanguage}
+            ariaLabel={t("settings.appearance.language")}
             options={SUPPORTED_UI_LOCALES.map((l) => ({ value: l.id, label: l.label }))}
             onChange={(v) => setUiLanguage(v)}
             className="w-40"
@@ -289,6 +290,7 @@ function SettingsAppearanceTab(props: {
             <div className="flex items-center gap-2">
               <input
                 type="range"
+                aria-label={t("settings.appearance.windowOpacity")}
                 min={50}
                 max={100}
                 step={1}
@@ -305,6 +307,7 @@ function SettingsAppearanceTab(props: {
                 <button
                   key={preset.label}
                   type="button"
+                  aria-pressed={windowOpacity === preset.value}
                   onClick={() => setWindowOpacity(preset.value)}
                   className={cn(
                     "px-2.5 py-1 rounded-md text-xs font-medium transition-colors border",
@@ -447,7 +450,7 @@ function SettingsAppearanceTab(props: {
           label={t('settings.vault.showRecentHosts')}
           description={t('settings.vault.showRecentHostsDesc')}
         >
-          <Toggle checked={showRecentHosts} onChange={setShowRecentHosts} />
+          <Toggle checked={showRecentHosts} ariaLabel={t('settings.vault.showRecentHosts')} onChange={setShowRecentHosts} />
         </SettingRow>
         <SettingRow
           anchorId="appearance-vault-select-before-connect"
@@ -456,6 +459,7 @@ function SettingsAppearanceTab(props: {
         >
           <Toggle
             checked={hostClickBehavior === 'select'}
+            ariaLabel={t('settings.vault.selectBeforeConnect')}
             onChange={(enabled) => setHostClickBehavior(enabled ? 'select' : 'connect')}
           />
         </SettingRow>
@@ -465,7 +469,7 @@ function SettingsAppearanceTab(props: {
           description={t('settings.vault.showOnlyUngroupedHostsInRootDesc')}
         >
           <Toggle
-            checked={showOnlyUngroupedHostsInRoot}
+            checked={showOnlyUngroupedHostsInRoot} ariaLabel={t('settings.vault.showOnlyUngroupedHostsInRoot')}
             onChange={setShowOnlyUngroupedHostsInRoot}
           />
         </SettingRow>
@@ -474,21 +478,21 @@ function SettingsAppearanceTab(props: {
           label={t('settings.vault.showSftpTab')}
           description={t('settings.vault.showSftpTabDesc')}
         >
-          <Toggle checked={showSftpTab} onChange={setShowSftpTab} />
+          <Toggle checked={showSftpTab} ariaLabel={t('settings.vault.showSftpTab')} onChange={setShowSftpTab} />
         </SettingRow>
         <SettingRow
           anchorId="appearance-vault-host-tree"
           label={t('settings.vault.showHostTreeSidebar')}
           description={t('settings.vault.showHostTreeSidebarDesc')}
         >
-          <Toggle checked={showHostTreeSidebar} onChange={setShowHostTreeSidebar} />
+          <Toggle checked={showHostTreeSidebar} ariaLabel={t('settings.vault.showHostTreeSidebar')} onChange={setShowHostTreeSidebar} />
         </SettingRow>
         <SettingRow
           anchorId="appearance-vault-remove-top-tabs-drag-area"
           label={t('settings.vault.removeTopTabsDragArea')}
           description={t('settings.vault.removeTopTabsDragAreaDesc')}
         >
-          <Toggle checked={removeTopTabsDragArea} onChange={setRemoveTopTabsDragArea} />
+          <Toggle checked={removeTopTabsDragArea} ariaLabel={t('settings.vault.removeTopTabsDragArea')} onChange={setRemoveTopTabsDragArea} />
         </SettingRow>
         <SettingRow
           anchorId="appearance-vault-auto-import-known-hosts"
@@ -496,7 +500,7 @@ function SettingsAppearanceTab(props: {
           description={t('settings.vault.autoImportSystemKnownHostsDesc')}
         >
           <Toggle
-            checked={autoImportSystemKnownHosts}
+            checked={autoImportSystemKnownHosts} ariaLabel={t('settings.vault.autoImportSystemKnownHosts')}
             onChange={setAutoImportSystemKnownHosts}
           />
         </SettingRow>
@@ -521,6 +525,7 @@ function SettingsAppearanceTab(props: {
           <div className="flex items-center gap-2">
             <input
               type="range"
+              aria-label={t("settings.vault.notesFontSize")}
               min={12}
               max={22}
               step={1}
@@ -541,6 +546,7 @@ function SettingsAppearanceTab(props: {
           <div className="flex items-center gap-2">
             <input
               type="range"
+              aria-label={t("settings.vault.notesCodeFontSize")}
               min={10}
               max={22}
               step={1}

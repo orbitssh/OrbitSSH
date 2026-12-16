@@ -1302,6 +1302,12 @@ Highlight the focused split pane:
   'vault.hosts.header.live': '{count} live',
 
   // Vault hosts header/actions
+  "vault.hosts.filterTags": "Filter hosts by tags",
+  "vault.hosts.sortLabel": "Sort hosts",
+  "vault.hosts.searchLabel": "Search hosts",
+  "vault.hosts.viewOptions": "Host view options",
+  "vault.hosts.newHostOptions": "More ways to add hosts",
+  "vault.hosts.clearFilters": "Clear filters",
   'vault.hosts.search.placeholder': 'Find a host or ssh user@hostname / ssh -p 2222 user@hostname...',
   'vault.hosts.connect': 'Connect',
   'vault.hosts.openSftp': 'Open SFTP',

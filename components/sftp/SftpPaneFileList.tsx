@@ -1,3 +1,4 @@
+import { SftpListingEmpty } from './SftpPaneEmptyState';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppWindow, Archive, ArrowDown, ArrowRight, ArrowUp, ChevronDown, ClipboardCopy, Code2, Copy, CopyPlus, Download, Edit2, ExternalLink, FilePlus, Folder, FolderPlus, Loader2, Pencil, RefreshCw, Shield, Terminal, TerminalSquare, Trash2, Unplug, Upload } from "lucide-react";
 import { Button } from "../ui/button";
@@ -45,6 +46,7 @@ interface SftpPaneFileListProps {
   isDragOverPane: boolean;
   draggedFiles: (SftpTransferSource & { side: "left" | "right" })[] | null;
   onRefresh: () => void;
+  onClearFilter?: () => void;
   onNavigateTo: (path: string) => void;
   onClearSelection: () => void;
   setShowNewFolderDialog: (open: boolean) => void;
@@ -142,6 +144,7 @@ export const SftpPaneFileList: React.FC<SftpPaneFileListProps> = React.memo(({
   isDragOverPane,
   draggedFiles,
   onRefresh,
+  onClearFilter,
   onNavigateTo,
   onClearSelection,
   setShowNewFolderDialog,
@@ -795,12 +798,7 @@ export const SftpPaneFileList: React.FC<SftpPaneFileListProps> = React.memo(({
                   </Button>
                 </div>
               ) : null}
-              {sortedDisplayFiles.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full text-muted-foreground">
-                  <Folder size={32} className="mb-2 opacity-50" />
-                  <span className="text-sm">{t("sftp.emptyDirectory")}</span>
-                </div>
-              ) : (
+              {sortedDisplayFiles.length > 0 && (
                 <div
                   className={cn(
                     shouldVirtualize ? "relative" : "divide-y divide-border/30",
@@ -809,6 +807,9 @@ export const SftpPaneFileList: React.FC<SftpPaneFileListProps> = React.memo(({
                 >
                   {fileRows}
                 </div>
+              )}
+              {!pane.loading && !pane.reconnecting && !pane.error && sortedDisplayFiles.every(file => file.name === '..') && (
+                <SftpListingEmpty filter={pane.filter} onClearFilter={onClearFilter} t={t} />
               )}
             </>
           )}

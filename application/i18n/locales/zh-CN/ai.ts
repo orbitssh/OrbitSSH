@@ -633,6 +633,8 @@ export const zhCNAiMessages: Messages = {
   'ai.chat.placeholder': '向 {agent} 发送消息 — @ 引用上下文，/ 使用命令',
   'ai.chat.placeholderDefault': '向 OrbitSSH Agent 发送消息...',
   'ai.chat.noModel': '未选择模型',
+  "ai.chat.inputLabel": "消息输入框",
+  "ai.chat.providerSetupHint": "发送前，请在「设置 → AI → 提供商」配置模型提供商。",
   'ai.chat.noProviderModel': '未配置默认模型——前往 设置 → AI → 提供商 设置。',
   'ai.chat.selectProvider': '选择提供商',
   'ai.chat.selectProviderAndModel': '选择提供商和模型',

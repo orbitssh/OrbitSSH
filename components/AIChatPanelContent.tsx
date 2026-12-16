@@ -335,6 +335,8 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                     size="icon"
                     className="h-6 w-6 rounded-md text-muted-foreground/62 hover:bg-white/[0.05] hover:text-foreground"
                     disabled={sending}
+                    aria-label={t('ai.chat.sessionHistory')}
+                    aria-expanded={showHistory}
                     onClick={() => setShowHistory(!showHistory)}
                   >
                     <History size={12} />
@@ -349,6 +351,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                     size="icon"
                     className="h-6 w-6 rounded-md text-primary/82 hover:bg-primary/[0.10] hover:text-primary"
                     disabled={sending}
+                    aria-label={t('ai.chat.newChat')}
                     onClick={handleNewChat}
                   >
                     <Plus size={13} />
@@ -524,6 +527,13 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
           {!hideInput && (
             <React.Profiler {...getAIPanelProfilerProps('AIChatPanel.Input')}>
               <div>
+                {!parked && !sending && currentAgentId === 'catty'
+                  && (!effectiveActiveProvider || !effectiveActiveModelId?.trim()) && (
+                  <div className="mx-3 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
+                    <p role="status">{t(effectiveActiveProvider ? 'ai.chat.noProviderModel' : 'ai.chat.providerSetupHint')}</p>
+                    <Button type="button" size="sm" variant="outline" onClick={handleOpenSettings}>{t('common.settings')}</Button>
+                  </div>
+                )}
                 {panelCommandNote ? (
                   <div role="status" className="mx-3 mb-1.5 rounded-md border border-border/50 bg-muted/30 px-2.5 py-1.5 text-[11px] leading-4 text-muted-foreground">
                     <span className="block max-h-48 overflow-y-auto whitespace-pre-wrap break-words">{panelCommandNote}</span>

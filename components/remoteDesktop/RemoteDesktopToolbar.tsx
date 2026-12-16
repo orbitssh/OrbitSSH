@@ -1349,7 +1349,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                 <span className="text-xs font-medium">
                   {tr(t, 'remoteDesktop.display.highDpi', 'Retina HiDPI')}
                 </span>
-                <Switch checked={highDpi} onCheckedChange={onToggleHighDpi} />
+                <Switch aria-label={tr(t, 'remoteDesktop.display.highDpi', 'Retina HiDPI')} checked={highDpi} onCheckedChange={onToggleHighDpi} />
               </div>
             </>
           )}
@@ -1503,7 +1503,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     <button
                       type="button"
                       onClick={onDismissClipboardTransfer}
-                      aria-label="Dismiss transfer status"
+                      aria-label={tr(t, 'remoteDesktop.clipboard.dismissStatus', 'Dismiss transfer status')}
                       className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded hover:bg-black/10 dark:hover:bg-white/10"
                     >
                       <X size={9} />
@@ -1718,6 +1718,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     : 'text-muted-foreground/45 hover:bg-muted/60 hover:text-foreground',
               )}
               title={tr(t, 'remoteDesktop.toolbar.clipboard', 'Clipboard Sync')}
+              aria-label={tr(t, 'remoteDesktop.toolbar.clipboard', 'Clipboard Sync')}
             >
               {remoteClipboardFiles.length > 0 ? <FileDown size={13} /> : <Clipboard size={13} />}
               {remoteClipboardFiles.length > 0 && (
@@ -1731,7 +1732,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                 <ClipboardCopy size={13} className="text-emerald-500" />
                 {tr(t, 'remoteDesktop.toolbar.clipboardSync', 'Clipboard Sync')}
               </span>
-              <Switch checked={clipboardSyncEnabled} onCheckedChange={onToggleClipboardSync} />
+              <Switch aria-label={tr(t, 'remoteDesktop.toolbar.clipboardSync', 'Clipboard Sync')} checked={clipboardSyncEnabled} onCheckedChange={onToggleClipboardSync} />
             </div>
             {onSyncClipboardNow && (
               <Button
@@ -1876,7 +1877,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                 <Eye size={13} className="text-amber-500" />
                 {tr(t, 'remoteDesktop.toolbar.viewOnly', 'View-Only Mode')}
               </span>
-              <Switch checked={viewOnly} onCheckedChange={onToggleViewOnly} />
+              <Switch aria-label={tr(t, 'remoteDesktop.toolbar.viewOnly', 'View Only')} checked={viewOnly} onCheckedChange={onToggleViewOnly} />
             </div>
             {isRdp && onToggleHighDpi && (
               <div className="flex items-center justify-between border-t border-border/60 pt-2">
@@ -1884,7 +1885,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   <Monitor size={13} className="text-sky-500" />
                   {tr(t, 'remoteDesktop.display.highDpi', 'Retina HiDPI')}
                 </span>
-                <Switch checked={highDpi} onCheckedChange={onToggleHighDpi} />
+                <Switch aria-label={tr(t, 'remoteDesktop.display.highDpi', 'Retina HiDPI')} checked={highDpi} onCheckedChange={onToggleHighDpi} />
               </div>
             )}
             {onToggleMapCmdToCtrl && (
@@ -1893,7 +1894,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   <Keyboard size={13} className="text-blue-500" />
                   {tr(t, 'remoteDesktop.toolbar.mapCmdToCtrl', 'Map Cmd → Ctrl')}
                 </span>
-                <Switch checked={mapCmdToCtrl} onCheckedChange={onToggleMapCmdToCtrl} />
+                <Switch aria-label={tr(t, 'remoteDesktop.toolbar.mapCmdToCtrl', 'Map Command to Ctrl')} checked={mapCmdToCtrl} onCheckedChange={onToggleMapCmdToCtrl} />
               </div>
             )}
             {!isRdp && onToggleShowRemoteCursor && (
@@ -1902,7 +1903,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   <MousePointer size={13} className="text-teal-500" />
                   {tr(t, 'remoteDesktop.toolbar.showRemoteCursor', 'Show Remote Cursor')}
                 </span>
-                <Switch checked={showRemoteCursor} onCheckedChange={onToggleShowRemoteCursor} />
+                <Switch aria-label={tr(t, 'remoteDesktop.toolbar.showRemoteCursor', 'Show Remote Cursor')} checked={showRemoteCursor} onCheckedChange={onToggleShowRemoteCursor} />
               </div>
             )}
             {!isRdp && onRefreshScreen && (
@@ -2232,6 +2233,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: Local')}
                 </span>
                 <Switch
+                  aria-label={tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: Remote')}
                   checked={keyboardGrabActive}
                   disabled={status !== 'connected' || viewOnly}
                   onCheckedChange={onToggleKeyboardGrab}
@@ -2242,7 +2244,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   <Clipboard size={13} className="text-muted-foreground" />
                   {tr(t, 'remoteDesktop.toolbar.clipboardSync', 'Clipboard Sync')}
                 </span>
-                <Switch checked={clipboardSyncEnabled} onCheckedChange={onToggleClipboardSync} />
+                <Switch aria-label={tr(t, 'remoteDesktop.toolbar.clipboardSync', 'Clipboard Sync')} checked={clipboardSyncEnabled} onCheckedChange={onToggleClipboardSync} />
               </div>
               {isRdp && audioEnabled && onToggleAudioMute && (
                 <div className="flex items-center justify-between rounded-md px-2 py-1">
@@ -2250,7 +2252,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     {audioMuted ? <VolumeX size={13} className="text-muted-foreground" /> : <Volume2 size={13} className="text-muted-foreground" />}
                     {tr(t, 'remoteDesktop.toolbar.audio', 'RDP Audio')}
                   </span>
-                  <Switch checked={!audioMuted} onCheckedChange={() => onToggleAudioMute()} />
+                  <Switch aria-label={tr(t, 'remoteDesktop.toolbar.audio', 'Audio')} checked={!audioMuted} onCheckedChange={() => onToggleAudioMute()} />
                 </div>
               )}
               <div className="flex items-center justify-between rounded-md px-2 py-1">
@@ -2258,7 +2260,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   <Eye size={13} className="text-muted-foreground" />
                   {tr(t, 'remoteDesktop.toolbar.viewOnly', 'View-Only Mode')}
                 </span>
-                <Switch checked={viewOnly} onCheckedChange={onToggleViewOnly} />
+                <Switch aria-label={tr(t, 'remoteDesktop.toolbar.viewOnly', 'View Only')} checked={viewOnly} onCheckedChange={onToggleViewOnly} />
               </div>
               {isRdp && onToggleHighDpi && (
                 <div className="flex items-center justify-between rounded-md px-2 py-1">
@@ -2266,7 +2268,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     <Monitor size={13} className="text-muted-foreground" />
                     {tr(t, 'remoteDesktop.display.highDpi', 'Retina HiDPI')}
                   </span>
-                  <Switch checked={highDpi} onCheckedChange={onToggleHighDpi} />
+                  <Switch aria-label={tr(t, 'remoteDesktop.display.highDpi', 'Retina HiDPI')} checked={highDpi} onCheckedChange={onToggleHighDpi} />
                 </div>
               )}
               {onToggleMapCmdToCtrl && (
@@ -2275,7 +2277,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     <Command size={13} className="text-muted-foreground" />
                     {tr(t, 'remoteDesktop.toolbar.mapCmdToCtrl', 'Map Cmd → Ctrl')}
                   </span>
-                  <Switch checked={mapCmdToCtrl} onCheckedChange={onToggleMapCmdToCtrl} />
+                  <Switch aria-label={tr(t, 'remoteDesktop.toolbar.mapCmdToCtrl', 'Map Command to Ctrl')} checked={mapCmdToCtrl} onCheckedChange={onToggleMapCmdToCtrl} />
                 </div>
               )}
               {!isRdp && onToggleShowRemoteCursor && (
@@ -2284,7 +2286,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     <MousePointer size={13} className="text-muted-foreground" />
                     {tr(t, 'remoteDesktop.toolbar.showRemoteCursor', 'Show Remote Cursor')}
                   </span>
-                  <Switch checked={showRemoteCursor} onCheckedChange={onToggleShowRemoteCursor} />
+                  <Switch aria-label={tr(t, 'remoteDesktop.toolbar.showRemoteCursor', 'Show Remote Cursor')} checked={showRemoteCursor} onCheckedChange={onToggleShowRemoteCursor} />
                 </div>
               )}
               {!isRdp && (

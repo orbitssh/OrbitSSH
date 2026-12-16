@@ -1279,6 +1279,12 @@ Resalta el panel dividido enfocado:
   'vault.hosts.header.live': '{count} activos',
 
   // Vault hosts header/actions
+  "vault.hosts.filterTags": "Filtrar hosts por etiquetas",
+  "vault.hosts.sortLabel": "Ordenar hosts",
+  "vault.hosts.searchLabel": "Buscar hosts",
+  "vault.hosts.viewOptions": "Opciones de vista de hosts",
+  "vault.hosts.newHostOptions": "Más formas de añadir hosts",
+  "vault.hosts.clearFilters": "Borrar filtros",
   'vault.hosts.search.placeholder': 'Busca un host o escribe ssh usuario@hostname / ssh -p 2222 usuario@hostname...',
   'vault.hosts.connect': 'Conectar',
   'vault.hosts.openSftp': 'Abrir SFTP',

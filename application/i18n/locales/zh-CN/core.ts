@@ -855,6 +855,12 @@ Vaults 标签保持扁平，不使用这块背景。
   'vault.hosts.header.live': '{count} 个在线',
 
   // Vault hosts header/actions
+  "vault.hosts.filterTags": "按标签筛选主机",
+  "vault.hosts.sortLabel": "主机排序",
+  "vault.hosts.searchLabel": "搜索主机",
+  "vault.hosts.viewOptions": "主机视图选项",
+  "vault.hosts.newHostOptions": "更多添加主机的方式",
+  "vault.hosts.clearFilters": "清除筛选",
   'vault.hosts.search.placeholder': '查找主机或 ssh user@hostname / ssh -p 2222 user@hostname…',
   'vault.hosts.connect': '连接',
   'vault.hosts.openSftp': '打开 SFTP',

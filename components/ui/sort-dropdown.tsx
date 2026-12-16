@@ -21,9 +21,10 @@ interface SortDropdownProps {
     onChange: (mode: SortMode) => void;
     className?: string;
     modes?: SortMode[];
+    triggerLabel?: string;
 }
 
-export const SortDropdown: React.FC<SortDropdownProps> = ({ value, onChange, className, modes }) => {
+export const SortDropdown: React.FC<SortDropdownProps> = ({ value, onChange, className, modes, triggerLabel }) => {
     const [open, setOpen] = React.useState(false);
     const { t } = useI18n();
     const visibleModes = modes ?? (Object.keys(SORT_OPTIONS) as SortMode[]);
@@ -31,7 +32,7 @@ export const SortDropdown: React.FC<SortDropdownProps> = ({ value, onChange, cla
     return (
         <Dropdown open={open} onOpenChange={setOpen}>
             <DropdownTrigger asChild>
-                <Button variant="ghost" size="icon" className={className || "h-8 w-8"}>
+                <Button variant="ghost" size="icon" aria-label={triggerLabel} className={className || "h-8 w-8"}>
                     {SORT_OPTIONS[value].triggerIcon}
                     {open ? <ChevronUp size={10} className="ml-0.5" /> : <ChevronDown size={10} className="ml-0.5" />}
                 </Button>

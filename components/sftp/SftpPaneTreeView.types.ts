@@ -14,6 +14,7 @@ export interface SftpPaneTreeViewProps {
   onNavigateUp: () => void;
   onNavigateTo: (path: string) => void;
   onRefresh: () => void;
+  onClearFilter?: () => void;
   onOpenEntry: (entry: SftpFileEntry, fullPath?: string) => void;
   onDragStart: (files: SftpTransferSource[], side: 'left' | 'right') => void;
   onDragEnd: () => void;

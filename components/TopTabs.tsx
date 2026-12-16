@@ -764,14 +764,15 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
 
   const handleScrollableTabClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    if (target.closest('button')) return;
+    const clickedButton = target.closest('button');
+    if (clickedButton && !clickedButton.hasAttribute('data-tab-id')) return;
     const tab = target.closest('[data-tab-id]') as HTMLElement | null;
     if (!tab || !e.currentTarget.contains(tab)) return;
     scrollTopTabIntoComfortView(e.currentTarget, tab, 'smooth');
   }, []);
 
   const handleHostTreeTogglePointerDown = useCallback((e: React.PointerEvent) => {
-    if (!effectiveShowHostTreeToggle) return;
+    if (!effectiveShowHostTreeToggle || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     suppressHostTreeToggleClickRef.current = true;
@@ -782,7 +783,7 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
     e.stopPropagation();
     if (suppressHostTreeToggleClickRef.current) {
       suppressHostTreeToggleClickRef.current = false;
-      return;
+      if (e.detail > 0) return;
     }
     if (!effectiveShowHostTreeToggle) return;
     toggleHostTree();
@@ -1214,6 +1215,9 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
                     variant="ghost"
                     size="icon"
                     data-tab-type="host-tree-toggle"
+                    disabled={!effectiveShowHostTreeToggle}
+                    aria-expanded={isHostTreeOpen}
+                    aria-label={isHostTreeOpen ? t('terminal.layer.hostTree.collapse') : t('terminal.layer.hostTree.expand')}
                     data-state={isHostTreeOpen ? 'active' : 'inactive'}
                     className={cn(
                       'h-7 w-7 flex-shrink-0 app-no-drag rounded-none hover:bg-transparent',
@@ -1278,6 +1282,7 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
                       variant="ghost"
                       size="icon"
                       data-section="top-tabs-quick-switcher-toggle"
+                      aria-label={t('topTabs.openQuickSwitcher')}
                       className="h-7 w-7 flex-shrink-0 app-no-drag mb-0 rounded-none"
                       style={{ color: 'var(--top-tabs-muted, hsl(var(--muted-foreground)))' }}
                       onClick={onOpenQuickSwitcher}
@@ -1317,6 +1322,7 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
                 size="icon"
                 className="h-7 w-7 shrink-0 app-no-drag top-tab-utility-btn"
                 style={{ color: 'var(--top-tabs-muted, hsl(var(--muted-foreground)))' }}
+                aria-label={t('topTabs.aiAssistant')}
                 onClick={() => window.dispatchEvent(new CustomEvent('netcatty:toggle-ai-panel', { cancelable: true }))}
               >
                 <Sparkles size={16} />
@@ -1338,6 +1344,7 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
                   size="icon"
                   className="h-7 w-7 shrink-0 app-no-drag top-tab-utility-btn"
                   style={{ color: 'var(--top-tabs-muted, hsl(var(--muted-foreground)))' }}
+                  aria-label={t('topTabs.lockApp')}
                   onClick={onLockApp}
                 >
                   <Lock size={16} />
@@ -1365,6 +1372,7 @@ const TopTabsInner: React.FC<TopTabsProps> = ({
                 size="icon"
                 className="h-7 w-7 shrink-0 app-no-drag top-tab-utility-btn"
                 style={{ color: 'var(--top-tabs-muted, hsl(var(--muted-foreground)))' }}
+                aria-label={t('topTabs.openSettings')}
                 onClick={onOpenSettings}
               >
                 <Settings size={16} />

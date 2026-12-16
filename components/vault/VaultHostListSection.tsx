@@ -59,7 +59,11 @@ const EMPTY_HOST_ID_SET: ReadonlySet<string> = new Set();
 const noopSetMultiSelectMode = (_enabled: boolean) => {};
 const noopSetSelectedHostIds = (_ids: Set<string>) => {};
 
-export function VaultHostListSection({ ctx, welcome }: { ctx: VaultHostListSectionContext; welcome?: React.ReactNode }) {
+export function VaultHostListSection({ ctx, welcome, filteredEmpty }: {
+  ctx: VaultHostListSectionContext;
+  welcome?: React.ReactNode;
+  filteredEmpty?: React.ReactNode;
+}) {
   const { Badge, Boolean, Button, cancelInlineGroupEdit, CheckSquare, ClipboardCopy, Clock, cn, commitInlineGroupRename, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, Copy, displayedGroups, displayedHosts, DistroAvatar, Edit2, FileSymlink, FolderPlus, FolderTree, getDropTargetClasses, getEffectiveHostDistro, groupConfigs, groupedDisplayHosts, handleCopyCredentials, handleCopyHostname, handleDuplicateHost, handleEditGroupConfig, handleEditHost, handleHostConnect, handleOpenHostBrowser, hostClickBehavior: hostClickBehaviorProp, handleUnmanageGroup, hasHostsSidePanel, hostListScrollRef, HostTreeView, isHostsSectionActive, isMultiSelectMode, lastPinnedId, LayoutGrid, managedGroupPaths, moveGroup, moveHostToGroup, moveHostsToGroup, onConnectRemoteDesktop, onDeleteHost, onOpenSystemRemoteDesktop, Pin, pinnedHosts, Plug, recentHosts, reorderGroup, reorderHost, sanitizeHost, search, selectedGroupPath, selectedGroupPaths, selectedHostIds, selectedTags, sessionCount, setDeleteTargetPath, setDragOverDropTarget, setGroupDragOverDropTarget, setIsDeleteGroupOpen, setIsMultiSelectMode = noopSetMultiSelectMode, setIsNewFolderOpen, setLastPinnedId, setNewFolderName, setSelectedGroupPath, setSelectedHostIds = noopSetSelectedHostIds, setTargetParentPath, shouldHideEmptyRootHostsSection, showRecentHosts, sortMode, Square, Star, startInlineDeleteGroup, startInlineNewGroup, startInlineRenameGroup, t, toggleGroupSelection, toggleHostPinned, toggleHostSelection, Trash2, treeExpandedState, treeViewGroupTree, treeViewHosts, viewMode, visibleDisplayedHosts } = ctx;
   const hostClickBehavior: HostClickBehavior = hostClickBehaviorProp === 'select' ? 'select' : 'connect';
   const multiSelectedGroupPaths: Set<string> = selectedGroupPaths ?? EMPTY_GROUP_PATH_SET;
@@ -873,7 +877,7 @@ export function VaultHostListSection({ ctx, welcome }: { ctx: VaultHostListSecti
                     </div>
                   </div>
 
-                  {welcome ?? (viewMode === "tree" ? (
+                  {welcome ?? filteredEmpty ?? (viewMode === "tree" ? (
                     <HostTreeView
                       groupTree={treeViewGroupTree}
                       hosts={treeViewHosts}
@@ -946,7 +950,7 @@ export function VaultHostListSection({ ctx, welcome }: { ctx: VaultHostListSecti
 	                                renderHostCard(host, "grouped", `grouped:${group.name || "__ungrouped__"}:${host.id}`)
 	                              }
 	                            />
-	                        {groupedDisplayHosts.length === 0 && (
+	                        {displayedHosts.length === 0 && (
 	                          <div className="col-span-full flex flex-col items-center justify-center py-24 text-muted-foreground">
 	                            <div className="h-16 w-16 rounded-2xl bg-secondary/80 flex items-center justify-center mb-4">
 	                              <LayoutGrid size={32} className="opacity-60" />

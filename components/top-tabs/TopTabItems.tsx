@@ -491,7 +491,7 @@ export const RootTopTab: React.FC<RootTopTabProps> = memo(({ tabId, label, icon,
   // the active foreground for subtle feedback). Other root tabs (SFTP) keep the
   // normal filled active state.
   const suppressActiveBg = tabId === 'vault';
-  const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+  const handleClick = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     // Flat tabs never change their React-managed backgroundColor (transparent
     // when inactive AND active), so React can't diff transparent → transparent
     // to clear the hover fill that onMouseEnter wrote imperatively. Clicking
@@ -504,7 +504,10 @@ export const RootTopTab: React.FC<RootTopTabProps> = memo(({ tabId, label, icon,
   }, [tabId, suppressActiveBg]);
 
   return (
-    <div
+    <button
+      type="button"
+      aria-label={label}
+      aria-current={isActive ? 'page' : undefined}
       data-tab-id={tabId}
       data-tab-type="root"
       data-state={isActive ? 'active' : 'inactive'}
@@ -512,7 +515,7 @@ export const RootTopTab: React.FC<RootTopTabProps> = memo(({ tabId, label, icon,
       onClick={handleClick}
       className={cn(
         TOP_TAB_ITEM_CLASS,
-        "netcatty-tab relative h-7 overflow-hidden text-xs font-semibold cursor-pointer flex items-center app-no-drag transition-[padding,gap] duration-300 ease-out",
+        "netcatty-tab relative h-7 overflow-hidden text-xs font-semibold cursor-pointer flex items-center app-no-drag transition-[padding,gap] duration-300 ease-out text-left focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
         compact ? "px-2 gap-0" : "px-3 gap-2",
         className,
       )}
@@ -528,7 +531,7 @@ export const RootTopTab: React.FC<RootTopTabProps> = memo(({ tabId, label, icon,
       <span className={cn('top-tab-root-label', compact && 'top-tab-root-label-compact')}>
         {label}
       </span>
-    </div>
+    </button>
   );
 });
 RootTopTab.displayName = 'RootTopTab';

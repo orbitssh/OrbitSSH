@@ -1096,6 +1096,8 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
                 variant={showHiddenFiles ? "secondary" : "ghost"}
                 size="icon"
                 className={cn("h-6 w-6", showHiddenFiles && "text-primary")}
+                aria-label={t("settings.sftp.showHiddenFiles")}
+                aria-pressed={showHiddenFiles}
                 onClick={onToggleShowHiddenFiles}
               >
                 {showHiddenFiles ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -1108,7 +1110,7 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
         return (
           <Tooltip key={id}>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={onRefresh}>
+              <Button variant="ghost" size="icon" className="h-6 w-6" aria-label={t("common.refresh")} onClick={onRefresh}>
                 <RefreshCw
                   size={14}
                   className={

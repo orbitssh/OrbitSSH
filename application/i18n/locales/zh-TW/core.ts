@@ -832,6 +832,12 @@ Vaults 分頁維持扁平，不使用這塊背景。
   'vault.hosts.header.live': '{count} 個線上',
 
   // Vault hosts header/actions
+  "vault.hosts.filterTags": "按標籤篩選主機",
+  "vault.hosts.sortLabel": "主機排序",
+  "vault.hosts.searchLabel": "搜尋主機",
+  "vault.hosts.viewOptions": "主機檢視選項",
+  "vault.hosts.newHostOptions": "更多新增主機的方式",
+  "vault.hosts.clearFilters": "清除篩選",
   'vault.hosts.search.placeholder': '查詢主機或 ssh user@hostname / ssh -p 2222 user@hostname…',
   'vault.hosts.connect': '連線',
   'vault.hosts.openSftp': '開啟 SFTP',

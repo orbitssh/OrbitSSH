@@ -1428,6 +1428,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
             onBlur={syncUncommittedComposerText}
             onKeyDown={handleTextareaKeyDown}
             placeholder={placeholder || (isStreaming && canSteer ? t('ai.codex.steer.placeholder') : defaultPlaceholder)}
+            aria-label={t('ai.chat.inputLabel')}
             disabled={composerDisabled}
             className={[
               'field-sizing-fixed',
@@ -1444,7 +1445,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
             <div className="fixed inset-0 z-[999]" onClick={closeAllMenus} />
             <div
               role="listbox"
-              aria-label="Mention host"
+              aria-label={t('ai.chat.menuMentionHost')}
               aria-activedescendant={hosts[activeMenuIndex] ? `at-mention-${hosts[activeMenuIndex].sessionId}` : undefined}
               className="fixed z-[1000] overflow-hidden rounded-lg border border-border/50 bg-popover shadow-lg"
               style={{ left: inputPanelPos.left, bottom: inputPanelPos.bottom, width: 'auto', minWidth: Math.min(200, inputPanelPos.width), maxWidth: inputPanelPos.width }}
@@ -1683,7 +1684,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
                   <button
                     type="button"
                     role="menuitem"
-                    aria-label="Mention host"
+                    aria-label={t('ai.chat.menuMentionHost')}
                     onClick={() => openInputPanelMenu('atMention')}
                     className="w-full flex items-center gap-2.5 px-3 py-1.5 text-left text-[12px] hover:bg-muted/30 transition-colors cursor-pointer whitespace-nowrap"
                   >

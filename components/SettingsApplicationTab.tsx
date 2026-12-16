@@ -75,13 +75,13 @@ const ActionRow: React.FC<{
     onClick={onClick}
     className={cn(
       "w-full flex items-center gap-3 rounded-lg px-3 py-3 text-left",
-      "hover:bg-muted/50 transition-colors"
+      "hover:bg-muted/50 transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     )}
   >
     <div className="shrink-0 text-muted-foreground">{icon}</div>
     <div className="min-w-0">
       <div className="text-sm font-medium leading-tight">{title}</div>
-      <div className="text-xs text-muted-foreground mt-0.5 truncate">{subtitle}</div>
+      <div className="text-xs text-muted-foreground mt-0.5 break-words leading-snug">{subtitle}</div>
     </div>
   </button>
 );
@@ -161,6 +161,7 @@ export default function SettingsApplicationTab({ updateState, checkNow, openRele
 
   const issueUrl = useMemo(() => buildIssueUrl(appInfo), [appInfo]);
   const releasesUrl = getReleaseUrl();
+  const isChecking = updateState.isChecking || updateState.manualCheckStatus === 'checking';
   const discussionsUrl = `${REPO_URL}/discussions`;
 
   return (
@@ -205,16 +206,16 @@ export default function SettingsApplicationTab({ updateState, checkNow, openRele
               variant="secondary"
               className="gap-2"
               onClick={() => void handleCheckForUpdates()}
-              disabled={updateState.isChecking || updateState.manualCheckStatus === 'checking' || updateState.autoDownloadStatus === 'downloading' || updateState.autoDownloadStatus === 'ready'}
+              disabled={isChecking || updateState.autoDownloadStatus === 'downloading' || updateState.autoDownloadStatus === 'ready'}
             >
-              {updateState.isChecking ? (
+              {isChecking ? (
                 <Loader2 size={16} className="animate-spin" />
               ) : updateState.manualCheckStatus === 'up-to-date' ? (
                 <Check size={16} />
               ) : (
                 <RefreshCcw size={16} />
               )}
-              {updateState.isChecking
+              {isChecking
                 ? t("update.checking")
                 : t("settings.application.checkUpdates")
               }

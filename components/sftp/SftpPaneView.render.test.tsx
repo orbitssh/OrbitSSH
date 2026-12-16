@@ -609,3 +609,56 @@ test("SFTP list and tree menus show file shortcuts and keep basic navigation whe
     env.cleanup();
   }
 });
+
+test("SFTP keeps parent navigation and distinguishes filtered, loading, error, and empty panes", async () => {
+  const env = installSftpDom();
+  const { act } = await import("react");
+  const { createRoot } = await import("react-dom/client");
+  const { I18nProvider } = await import("../../application/i18n/I18nProvider.tsx");
+  const { TooltipProvider } = await import("../ui/tooltip.tsx");
+  const { SftpContextProvider } = await import("./SftpContext.tsx");
+  const { SftpPaneView } = await import("./SftpPaneView.tsx");
+  const callbacks = createNoopCallbacks();
+  const cleared: string[] = [];
+  callbacks.onSetFilter = (value) => { cleared.push(value); };
+  const root = createRoot(env.window.document.getElementById("root")!);
+  try {
+    for (const mode of ["list", "tree"] as const) {
+      const pane = createTrackedPane("filter-empty-" + mode, new Map());
+      const body = () => env.window.document.querySelector('[data-section="terminal-sftp-' + mode + '"]')!;
+      const render = (next: SftpPane) => act(async () => {
+        root.render(<I18nProvider locale="en"><TooltipProvider>
+          <SftpContextProvider hosts={[]} updateHosts={() => {}} draggedFiles={null}
+            dragCallbacks={{ onDragStart() {}, onDragEnd() {} }} leftCallbacks={callbacks} rightCallbacks={callbacks}>
+            <SftpPaneView key={pane.id} pane={next} side="left" dialogActionScopeId="filter-empty"
+              forceActive isPaneFocused sftpDefaultViewMode={mode} showHeader={false} showEmptyHeader={false} />
+          </SftpContextProvider>
+        </TooltipProvider></I18nProvider>);
+      });
+      await render({ ...pane, filter: "nonexistent" });
+      assert.match(body().textContent ?? "", /No results found/);
+      assert.ok(body().querySelector('[data-entry-name=".."]'));
+      const clear = Array.from(body().querySelectorAll("button")).find(button => button.textContent?.trim() === "Clear");
+      assert.ok(clear);
+      clear.focus();
+      assert.equal(env.window.document.activeElement, clear);
+      const enter = new env.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      await act(async () => { clear.dispatchEvent(enter); });
+      assert.equal(enter.defaultPrevented, false);
+      await act(async () => clear.click());
+      await render({ ...pane, filter: "readme" });
+      assert.ok(body().querySelector('[data-entry-name="readme.txt"]'));
+      assert.doesNotMatch(body().textContent ?? "", /No results found|Empty directory/);
+      await render({ ...pane, files: [], filter: "" });
+      assert.match(body().textContent ?? "", /Empty directory/);
+      for (const state of [{ loading: true }, { error: "Connection error" }]) {
+        await render({ ...pane, files: [], filter: "nonexistent", ...state });
+        assert.doesNotMatch(body().textContent ?? "", /No results found|Empty directory/);
+      }
+    }
+    assert.deepEqual(cleared, ["", ""]);
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});

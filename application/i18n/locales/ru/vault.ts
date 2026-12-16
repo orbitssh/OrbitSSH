@@ -78,6 +78,12 @@ export const ruVaultMessages: Messages = {
   'notes.export.exportAllZip': 'Экспортировать все в ZIP-архив',
 
   // Vault hosts header/actions
+  "vault.hosts.filterTags": "Фильтровать хосты по тегам",
+  "vault.hosts.sortLabel": "Сортировать хосты",
+  "vault.hosts.searchLabel": "Поиск хостов",
+  "vault.hosts.viewOptions": "Варианты отображения хостов",
+  "vault.hosts.newHostOptions": "Другие способы добавить хосты",
+  "vault.hosts.clearFilters": "Сбросить фильтры",
   'vault.hosts.search.placeholder': 'Найти хост или ssh user@hostname / ssh -p 2222 user@hostname...',
   'vault.hosts.connect': 'Подключиться',
   'vault.hosts.openSftp': 'Открыть SFTP',
@@ -1295,6 +1301,7 @@ export const ruVaultMessages: Messages = {
   'remoteDesktop.toolbar.mute': 'Выкл. звук',
   'remoteDesktop.toolbar.unmute': 'Вкл. звук',
   'remoteDesktop.toolbar.clipboard': 'Синхронизация буфера обмена',
+  "remoteDesktop.clipboard.dismissStatus": "Скрыть статус передачи",
   'remoteDesktop.toolbar.clipboardSync': 'Синхронизация буфера обмена',
   'remoteDesktop.toolbar.clipboardFiles': 'Файлы буфера обмена RDP',
   'remoteDesktop.toolbar.clipboardFilesHint': 'Скопируйте файлы на удалённом компьютере для скачивания или перетащите локальные файлы на рабочий стол.',

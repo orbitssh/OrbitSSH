@@ -2044,8 +2044,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
           ];
 
           return (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/85 p-4 backdrop-blur-sm">
-              <div className="w-[460px] max-w-[90vw] rounded-xl border border-border/70 bg-card/95 p-5 text-card-foreground shadow-xl space-y-4 animate-in fade-in-0 zoom-in-95 duration-200">
+            <div className="absolute inset-0 z-20 flex flex-col items-center overflow-auto bg-background/85 p-3 backdrop-blur-sm">
+              <div className="my-auto w-full min-w-0 max-w-[460px] shrink-0 space-y-4 rounded-xl border border-border/70 bg-card/95 p-4 text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-200">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <DistroAvatar
@@ -2146,8 +2146,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
           const displayError = sanitizeRemoteDesktopError(disconnectError);
           const hasError = Boolean(displayError);
           return (
-            <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/85 p-6 backdrop-blur-sm">
-              <div className="w-[460px] max-w-[90vw] rounded-xl border border-border/70 bg-card/95 p-5 text-card-foreground shadow-xl space-y-4 animate-in fade-in-0 zoom-in-95 duration-200">
+            <div className="absolute inset-0 z-20 flex flex-col items-center overflow-auto bg-background/85 p-3 backdrop-blur-sm">
+              <div className="my-auto w-full min-w-0 max-w-[460px] shrink-0 space-y-4 rounded-xl border border-border/70 bg-card/95 p-4 text-card-foreground shadow-xl animate-in fade-in-0 zoom-in-95 duration-200">
                 {/* Header */}
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -2231,12 +2231,12 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
                 {/* Clean status / error box */}
                 <div className="rounded-lg border border-border/50 bg-background/60 px-3 py-2.5 text-xs leading-relaxed">
                   {displayError ? (
-                    <div className="flex items-start gap-2 text-destructive">
+                    <div role="alert" className="flex items-start gap-2 text-destructive">
                       <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-destructive" />
-                      <span className="break-words">{displayError}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{displayError}</span>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2 text-muted-foreground">
+                    <div role="status" className="flex items-center gap-2 text-muted-foreground">
                       <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground/60" />
                       <span>{tr(t, 'remoteDesktop.disconnected.title', 'Session Disconnected')}</span>
                     </div>
@@ -2244,12 +2244,12 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
                 </div>
 
                 {/* Footer actions */}
-                <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+                    className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal py-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                     onClick={() => void handleOpenSystemClient()}
                   >
                     {isRdp ? (
@@ -2263,12 +2263,12 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
                         : tr(t, 'remoteDesktop.toolbar.openSystemVnc', 'Open in Screen Sharing')}
                     </span>
                   </Button>
-                  <div className="flex items-center gap-2">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="h-8 gap-1.5 px-3 text-xs"
+                      className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal py-1.5 px-3 text-xs"
                       onClick={() => {
                         setAuthErrorMessage(null);
                         setConnectionIntent('idle');
@@ -2281,7 +2281,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
                     <Button
                       type="button"
                       size="sm"
-                      className="h-8 gap-1.5 px-3.5 text-xs"
+                      className="h-auto min-h-8 max-w-full gap-1.5 whitespace-normal py-1.5 px-3.5 text-xs"
                       onClick={handleReconnect}
                     >
                       <RefreshCw size={13} />

@@ -509,6 +509,8 @@ const SftpPaneViewInner: React.FC<SftpPaneViewProps> = ({
     visibleColumns,
   ]);
 
+  const setPaneFilter = callbacks.onSetFilter;
+  const handleClearFilter = useCallback(() => setPaneFilter(''), [setPaneFilter]);
   const handleRefresh = useCallback(() => {
     callbacks.onRefresh();
     if (viewMode === 'tree') {
@@ -673,6 +675,7 @@ const SftpPaneViewInner: React.FC<SftpPaneViewProps> = ({
             onNavigateUp={callbacks.onNavigateUp}
             onNavigateTo={callbacks.onNavigateTo}
             onRefresh={handleRefresh}
+            onClearFilter={handleClearFilter}
             onOpenEntry={callbacks.onOpenEntry}
             onDragStart={onDragStart}
             onDragEnd={onDragEnd}
@@ -721,6 +724,7 @@ const SftpPaneViewInner: React.FC<SftpPaneViewProps> = ({
           isDragOverPane={isDragOverPane}
           draggedFiles={draggedFiles}
           onRefresh={handleRefresh}
+          onClearFilter={handleClearFilter}
           onNavigateTo={callbacks.onNavigateTo}
           onClearSelection={callbacks.onClearSelection}
           setShowNewFolderDialog={setShowNewFolderDialog}

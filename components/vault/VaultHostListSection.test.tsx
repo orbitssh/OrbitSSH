@@ -101,6 +101,7 @@ type RenderHostListOptions = {
   viewMode: "list" | "grid" | "tree";
   visibleDisplayedHosts?: Host[];
   welcome?: React.ReactNode;
+  filteredEmpty?: React.ReactNode;
 };
 
 const renderHostList = ({
@@ -120,9 +121,11 @@ const renderHostList = ({
   viewMode,
   visibleDisplayedHosts = [mainHost],
   welcome,
+  filteredEmpty,
 }: RenderHostListOptions) => renderToStaticMarkup(
   <VaultHostListSection
     welcome={welcome}
+    filteredEmpty={filteredEmpty}
     ctx={{
       Badge,
       Boolean,
@@ -588,4 +591,22 @@ test('a supplied first-run host card renders across list, grid, and tree without
     assert.match(renderHostList({ ...options, welcome: onboarding }), /data-first-run=""/);
     assert.doesNotMatch(renderHostList(options), /data-first-run=""/);
   }
+});
+
+test('filtered-empty content is available across all host views', () => {
+  for (const viewMode of ['list', 'grid', 'tree'] as const) {
+    const options = { viewMode, displayedGroups: [], displayedHosts: [], visibleDisplayedHosts: [] };
+    assert.match(renderHostList({ ...options, filteredEmpty: <div data-no-host-matches="">Clear filters</div> }),
+      /data-no-host-matches=""/);
+    assert.doesNotMatch(renderHostList(options), /data-no-host-matches=""/);
+  }
+});
+
+test('grouped view does not report an empty vault when a matching host is pinned', () => {
+  const markup = renderHostList({
+    viewMode: 'grid', sortMode: 'group', groupedDisplayHosts: [], displayedHosts: [mainHost],
+    displayedGroups: [], visibleDisplayedHosts: [], pinnedHosts: [mainHost],
+  });
+  assert.match(markup, /data-vault-grid-item="pinned:/);
+  assert.doesNotMatch(markup, /vault\.hosts\.empty\.title/);
 });

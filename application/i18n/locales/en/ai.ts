@@ -633,6 +633,8 @@ export const enAiMessages: Messages = {
   'ai.chat.placeholder': 'Message {agent} — @ to include context, / for commands',
   'ai.chat.placeholderDefault': 'Message OrbitSSH Agent...',
   'ai.chat.noModel': 'No model',
+  "ai.chat.inputLabel": "Message input",
+  "ai.chat.providerSetupHint": "Set up a model provider in Settings → AI → Providers before sending.",
   'ai.chat.noProviderModel': 'No default model — set one in Settings → AI → Providers.',
   'ai.chat.selectProvider': 'Select provider',
   'ai.chat.selectProviderAndModel': 'Select provider and model',

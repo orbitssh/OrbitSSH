@@ -632,6 +632,8 @@ export const ruAiMessages: Messages = {
   'ai.chat.placeholder': 'Сообщение {agent} — @ для добавления контекста, / для команд',
   'ai.chat.placeholderDefault': 'Сообщение агенту OrbitSSH...',
   'ai.chat.noModel': 'Нет модели',
+  "ai.chat.inputLabel": "Поле сообщения",
+  "ai.chat.providerSetupHint": "Перед отправкой настройте поставщика в разделе «Настройки → ИИ → Поставщики».",
   'ai.chat.noProviderModel': 'Модель по умолчанию не задана. Выберите её в разделе «Настройки → ИИ → Провайдеры».',
   'ai.chat.selectProvider': 'Выберите провайдера',
   'ai.chat.selectProviderAndModel': 'Выберите провайдера и модель',

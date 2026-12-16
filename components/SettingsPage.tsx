@@ -73,7 +73,7 @@ type SettingsState = AppLockGateRenderContext["settings"];
 type AppLockState = AppLockGateRenderContext["appLock"];
 
 const settingsTabTriggerClassName =
-    "w-full justify-start gap-2 px-3 py-2 text-sm data-[state=active]:bg-background hover:bg-background/60 rounded-md transition-colors overflow-hidden";
+    "w-full justify-start gap-2 px-3 py-2 text-sm data-[state=active]:bg-background hover:bg-background/60 rounded-md transition-colors overflow-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 const settingsTabIconClassName = "shrink-0";
 const settingsTabLabelClassName = "min-w-0 truncate";
 
@@ -464,9 +464,9 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
                 orientation="vertical"
                 className="flex-1 flex overflow-hidden"
             >
-                <div className="w-56 border-r border-border flex flex-col shrink-0 px-3 py-3">
+                <div className="w-[clamp(9rem,26vw,14rem)] border-r border-border flex flex-col shrink-0 px-3 py-3">
                     <SettingsSearchControl includePlugins={pluginRuntimeAvailable} />
-                    <TabsList className="flex flex-col h-auto bg-transparent gap-1 p-0 justify-start">
+                    <TabsList aria-label={t("settings.title")} className="flex min-h-0 flex-col h-auto bg-transparent gap-1 p-0 justify-start overflow-y-auto">
                         <TabsTrigger
                             value="application"
                             className={settingsTabTriggerClassName}

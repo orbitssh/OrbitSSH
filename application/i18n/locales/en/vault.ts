@@ -1272,6 +1272,7 @@ export const enVaultMessages: Messages = {
   'remoteDesktop.toolbar.mute': 'Mute',
   'remoteDesktop.toolbar.unmute': 'Unmute',
   'remoteDesktop.toolbar.clipboard': 'Clipboard Sync',
+  "remoteDesktop.clipboard.dismissStatus": "Dismiss transfer status",
   'remoteDesktop.toolbar.clipboardSync': 'Clipboard Sync',
   'remoteDesktop.toolbar.clipboardFiles': 'RDP Clipboard Files',
   'remoteDesktop.toolbar.clipboardFilesHint': 'Copy files on remote to download here, or drag local files onto the desktop to copy.',

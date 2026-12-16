@@ -1,10 +1,37 @@
 import React from "react";
-import { HardDrive, Monitor, Plus } from "lucide-react";
+import { Folder, HardDrive, Monitor, Plus } from "lucide-react";
 import { Button } from "../ui/button";
 import { SftpHostPicker } from "./SftpHostPicker";
 import type { Host } from "../../domain/models";
 import type { SftpConnectedHostEntry } from "../../domain/sftpConnectedHosts";
 import type { SftpConnectHostOptions, SftpConnectTarget } from "./SftpContext";
+
+export function SftpListingEmpty({ filter, onClearFilter, t }: {
+  filter: string;
+  onClearFilter?: () => void;
+  t: (key: string) => string;
+}) {
+  const filtered = Boolean(filter.trim());
+  return (
+    <div className="flex min-h-32 flex-col items-center justify-center gap-2 px-3 py-5 text-center text-muted-foreground">
+      <Folder size={26} aria-hidden="true" className="opacity-60" />
+      <p role="status" className="text-sm">{t(filtered ? 'common.noResultsFound' : 'sftp.emptyDirectory')}</p>
+      {filtered && onClearFilter && (
+        <Button type="button" variant="outline" size="sm"
+          className="focus-visible:ring-2 focus-visible:ring-ring"
+          onMouseDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+          onClick={(event) => {
+            event.stopPropagation();
+            event.currentTarget.closest<HTMLElement>('[tabindex="0"]')?.focus();
+            onClearFilter();
+          }}>
+          {t('common.clear')}
+        </Button>
+      )}
+    </div>
+  );
+}
 
 interface SftpPaneEmptyStateProps {
   side: "left" | "right";

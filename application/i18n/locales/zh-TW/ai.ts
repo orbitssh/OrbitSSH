@@ -632,6 +632,8 @@ export const zhTWAiMessages: Messages = {
   'ai.chat.placeholder': '向 {agent} 傳送訊息 — @ 引用上下文，/ 使用指令',
   'ai.chat.placeholderDefault': '向 OrbitSSH Agent 傳送訊息...',
   'ai.chat.noModel': '未選擇模型',
+  "ai.chat.inputLabel": "訊息輸入框",
+  "ai.chat.providerSetupHint": "傳送前，請在「設定 → AI → 提供商」設定模型提供商。",
   'ai.chat.noProviderModel': '未設定預設模型——前往 設定 → AI → 供應商 設定。',
   'ai.chat.selectProvider': '選擇供應商',
   'ai.chat.selectProviderAndModel': '選擇供應商與模型',

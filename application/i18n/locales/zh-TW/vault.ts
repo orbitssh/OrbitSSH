@@ -1266,6 +1266,7 @@ export const zhTWVaultMessages: Messages = {
   'remoteDesktop.toolbar.mute': '靜音',
   'remoteDesktop.toolbar.unmute': '取消靜音',
   'remoteDesktop.toolbar.clipboard': '剪貼簿同步',
+  "remoteDesktop.clipboard.dismissStatus": "關閉傳輸狀態提示",
   'remoteDesktop.toolbar.clipboardSync': '剪貼簿同步',
   'remoteDesktop.toolbar.clipboardFiles': 'RDP 剪貼簿檔案',
   'remoteDesktop.toolbar.clipboardFilesHint': '在遠端複製檔案即可在此下載，或將本機檔案拖放至桌面進行複製。',

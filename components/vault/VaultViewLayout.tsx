@@ -757,6 +757,22 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
   const openHostImport = () => {
     if (!isHostAsideOpen && !importBusy) setIsImportOpen(true);
   };
+  const showFilteredHostsEmpty = isHostsSectionActive && hasActiveHostFilters && !isSearchQuickConnect && (
+    viewMode === "tree"
+      ? treeViewHosts.length === 0 && treeViewGroupTree.length === 0
+      : displayedHosts.length === 0 && displayedGroups.length === 0
+        && pinnedHosts.length === 0 && (!showRecentHosts || recentHosts.length === 0)
+  );
+  const [viewMenuOpen, setViewMenuOpen] = React.useState(false);
+  const [newHostMenuOpen, setNewHostMenuOpen] = React.useState(false);
+  const selectViewMode = (mode: typeof viewMode) => {
+    setViewMenuOpen(false);
+    setViewMode(mode);
+  };
+  const runNewHostMenuAction = (action: () => void) => () => {
+    setNewHostMenuOpen(false);
+    action();
+  };
   const keyListRef = React.useRef(keys);
   keyListRef.current = keys;
   const hostSearchInputRef = React.useRef<HTMLInputElement>(null);
@@ -972,11 +988,11 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
             data-section="vault-main"
           >
             {pluginVault?.selected && <PluginVaultPage key={pluginVault.selected.key} model={pluginVault} />}
-            {hostPage && <div className="flex min-w-0 items-center gap-1 border-b border-border/60 px-4 py-2" role="group" aria-label={t('orbitTeams.space')}>
+            {hostPage && token && <div className="flex min-w-0 items-center gap-1 border-b border-border/60 px-4 py-2" role="group" aria-label={t('orbitTeams.space')}>
               <Button size="sm" variant={!showTeams ? 'secondary' : 'ghost'} aria-pressed={!showTeams}
                 onClick={() => setTeamSpace(false)}>{t('orbitTeams.personal')}</Button>
-              {token && <Button size="sm" variant={showTeams ? 'secondary' : 'ghost'} aria-pressed={showTeams}
-                onClick={() => setTeamSpace(true)}>{t('orbitTeams.shared')}</Button>}
+              <Button size="sm" variant={showTeams ? 'secondary' : 'ghost'} aria-pressed={showTeams}
+                onClick={() => setTeamSpace(true)}>{t('orbitTeams.shared')}</Button>
             </div>}
             {showTeams && token && <div className="min-h-0 flex-1 overflow-auto p-4" data-section="team-workspace">
               <OrbitTeamsPanel token={token} canCreate={account.account?.plan === 'team' && account.canUpload} workspace />
@@ -987,6 +1003,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
             >
               <VaultHeaderSearch
                 ref={hostSearchInputRef}
+                aria-label={t("vault.hosts.searchLabel")}
                 placeholder={t("vault.hosts.search.placeholder")}
                 className="flex-1"
                 inputClassName={cn(
@@ -1028,12 +1045,13 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
               </Button>
               {/* View mode, tag filter, and sort controls */}
               <div className="flex items-center gap-1 app-no-drag">
-                <Dropdown>
+                <Dropdown open={viewMenuOpen} onOpenChange={setViewMenuOpen}>
                   <DropdownTrigger asChild>
                     <Button
                       variant="ghost"
                       size="icon"
                       className={vaultHeaderIconButtonClass}
+                      aria-label={t("vault.hosts.viewOptions")}
                     >
                       {viewMode === "grid" ? (
                         <LayoutGrid size={16} />
@@ -1045,31 +1063,38 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                       <ChevronDown size={10} className="ml-0.5" />
                     </Button>
                   </DropdownTrigger>
-                  <DropdownContent className="w-32" align="end">
+                  <DropdownContent className="w-32" align="end" keyboardNavigation>
                     <Button
                       variant={viewMode === "grid" ? "secondary" : "ghost"}
                       className="w-full justify-start gap-2 h-9"
-                      onClick={() => setViewMode("grid")}
+                      role="menuitemradio"
+                      aria-checked={viewMode === "grid"}
+                      onClick={() => selectViewMode("grid")}
                     >
                       <LayoutGrid size={14} /> {t("vault.view.grid")}
                     </Button>
                     <Button
                       variant={viewMode === "list" ? "secondary" : "ghost"}
                       className="w-full justify-start gap-2 h-9"
-                      onClick={() => setViewMode("list")}
+                      role="menuitemradio"
+                      aria-checked={viewMode === "list"}
+                      onClick={() => selectViewMode("list")}
                     >
                       <List size={14} /> {t("vault.view.list")}
                     </Button>
                     <Button
                       variant={viewMode === "tree" ? "secondary" : "ghost"}
                       className="w-full justify-start gap-2 h-9"
-                      onClick={() => setViewMode("tree")}
+                      role="menuitemradio"
+                      aria-checked={viewMode === "tree"}
+                      onClick={() => selectViewMode("tree")}
                     >
                       <Network size={14} /> {t("vault.view.tree")}
                     </Button>
                   </DropdownContent>
                 </Dropdown>
                 <TagFilterDropdown
+                  triggerLabel={t("vault.hosts.filterTags")}
                   allTags={allTags}
                   selectedTags={selectedTags}
                   onChange={setSelectedTags}
@@ -1078,6 +1103,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                   className={vaultHeaderIconButtonClass}
                 />
                 <SortDropdown
+                  triggerLabel={t("vault.hosts.sortLabel")}
                   value={sortMode}
                   onChange={setSortMode}
                   className={vaultHeaderIconButtonClass}
@@ -1088,6 +1114,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                       variant={isMultiSelectMode ? "secondary" : "ghost"}
                       size="icon"
                       className={vaultHeaderIconButtonClass}
+                      aria-label={t("vault.hosts.multiSelect")}
+                      aria-pressed={isMultiSelectMode}
                       onClick={() => {
                         if (isMultiSelectMode) {
                           clearHostSelection();
@@ -1118,7 +1146,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                 aria-hidden={isHostAsideOpen ? true : undefined}
                 inert={isHostAsideOpen ? true : undefined}
               >
-                <Dropdown>
+                <Dropdown open={newHostMenuOpen} onOpenChange={setNewHostMenuOpen}>
                   <div className="flex items-center rounded-md bg-primary text-primary-foreground">
                     <Button
                       size="sm"
@@ -1133,6 +1161,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                       <Button
                         size="sm"
                         className="h-10 px-2 rounded-l-none bg-transparent hover:bg-white/10 border-l border-primary-foreground/20 shadow-none"
+                        aria-label={t("vault.hosts.newHostOptions")}
                         tabIndex={isHostAsideOpen ? -1 : 0}
                       >
                         <ChevronDown size={14} />
@@ -1140,11 +1169,12 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     </DropdownTrigger>
                   </div>
                   {/* Fixed w-44 flex-shrinks the shell icon when the label is longer than the siblings. */}
-                  <DropdownContent className="flex w-max min-w-44 flex-col" align="end" alignToParent>
+                  <DropdownContent className="flex w-max min-w-44 flex-col" align="end" alignToParent keyboardNavigation>
                     <Button
                       variant="ghost"
                       className="group justify-start gap-2.5"
-                      onClick={handleNewRdpHost}
+                      role="menuitem"
+                      onClick={runNewHostMenuAction(handleNewRdpHost)}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-blue-500/12 text-blue-500 group-hover:bg-current/15 group-hover:text-current">
                         <RdpProtocolIcon size={13} />
@@ -1154,7 +1184,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     <Button
                       variant="ghost"
                       className="group justify-start gap-2.5"
-                      onClick={handleNewVncHost}
+                      role="menuitem"
+                      onClick={runNewHostMenuAction(handleNewVncHost)}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-teal-500/12 text-teal-500 group-hover:bg-current/15 group-hover:text-current">
                         <VncProtocolIcon size={13} />
@@ -1164,7 +1195,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     <Button
                       variant="ghost"
                       className="group justify-start gap-2.5"
-                      onClick={handleNewLocalShellHost}
+                      role="menuitem"
+                      onClick={runNewHostMenuAction(handleNewLocalShellHost)}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-500/12 text-emerald-500 group-hover:bg-current/15 group-hover:text-current">
                         <TerminalSquare size={13} />
@@ -1174,11 +1206,12 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     <Button
                       variant="ghost"
                       className="group justify-start gap-2.5"
-                      onClick={() => {
+                      role="menuitem"
+                      onClick={runNewHostMenuAction(() => {
                         setTargetParentPath(selectedGroupPath);
                         setNewFolderName("");
                         setIsNewFolderOpen(true);
-                      }}
+                      })}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-500/12 text-amber-500 group-hover:bg-current/15 group-hover:text-current">
                         <FolderTree size={13} />
@@ -1189,7 +1222,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                       variant="ghost"
                       className="group justify-start gap-2.5"
                       disabled={importBusy}
-                      onClick={openHostImport}
+                      role="menuitem"
+                      onClick={runNewHostMenuAction(openHostImport)}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-violet-500/12 text-violet-500 group-hover:bg-current/15 group-hover:text-current">
                         <Upload size={13} />
@@ -1199,7 +1233,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     <Button
                       variant="ghost"
                       className="group justify-start gap-2.5"
-                      onClick={handleExportHosts}
+                      role="menuitem"
+                      onClick={runNewHostMenuAction(handleExportHosts)}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-sky-500/12 text-sky-500 group-hover:bg-current/15 group-hover:text-current">
                         <Download size={13} />
@@ -1350,6 +1385,16 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
             {/* Keep hosts mounted so switching sections does not reset scroll or remount the list. */}
 
             <VaultHostListSection
+              filteredEmpty={showFilteredHostsEmpty ? (
+                <div className="flex flex-col items-center gap-3 px-4 py-12 text-center">
+                  <p role="status" className="text-sm text-muted-foreground">{t("selectHost.noHostsFound")}</p>
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    setSearch("");
+                    setSelectedTags([]);
+                    hostSearchInputRef.current?.focus();
+                  }}>{t("vault.hosts.clearFilters")}</Button>
+                </div>
+              ) : undefined}
               welcome={showLocalHostsWelcome ? (
                 <VaultLocalHostsWelcome
                   onCreateHost={handleNewHost}

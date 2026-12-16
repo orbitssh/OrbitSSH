@@ -13,6 +13,7 @@ interface TagFilterDropdownProps {
     onEditTag?: (oldTag: string, newTag: string) => void;
     onDeleteTag?: (tag: string) => void;
     className?: string;
+    triggerLabel?: string;
 }
 
 export const TagFilterDropdown: React.FC<TagFilterDropdownProps> = ({
@@ -22,6 +23,7 @@ export const TagFilterDropdown: React.FC<TagFilterDropdownProps> = ({
     onEditTag,
     onDeleteTag,
     className,
+    triggerLabel,
 }) => {
     const [open, setOpen] = React.useState(false);
     const [searchQuery, setSearchQuery] = React.useState('');
@@ -118,6 +120,7 @@ export const TagFilterDropdown: React.FC<TagFilterDropdownProps> = ({
                 <Button
                     variant="ghost"
                     size="icon"
+                    aria-label={triggerLabel}
                     className={cn(
                         className || "h-8 w-8",
                         hasFilters && "text-primary"

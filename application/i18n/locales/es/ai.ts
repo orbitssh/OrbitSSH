@@ -633,6 +633,8 @@ export const esAiMessages: Messages = {
   'ai.chat.placeholder': 'Mensaje a {agent} — @ para incluir contexto, / para comandos',
   'ai.chat.placeholderDefault': 'Mensaje al agente OrbitSSH...',
   'ai.chat.noModel': 'Sin modelo',
+  "ai.chat.inputLabel": "Campo de mensaje",
+  "ai.chat.providerSetupHint": "Configura un proveedor en Ajustes → IA → Proveedores antes de enviar.",
   'ai.chat.noProviderModel': 'No hay modelo predeterminado: define uno en Configuración → IA → Proveedores.',
   'ai.chat.selectProvider': 'Seleccionar proveedor',
   'ai.chat.selectProviderAndModel': 'Seleccionar proveedor y modelo',

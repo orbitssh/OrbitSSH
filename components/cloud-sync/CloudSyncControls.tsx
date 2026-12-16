@@ -332,18 +332,18 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
 
     return (
         <div className={cn(
-            "flex items-center gap-4 p-4 rounded-lg border transition-colors",
+            "flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border p-4 transition-colors",
             isConnected ? "bg-card" : "bg-muted/30",
             error && "border-red-300 dark:border-red-900"
         )}>
             <div className={cn(
-                "w-12 h-12 rounded-lg flex items-center justify-center",
+                "h-12 w-12 shrink-0 rounded-lg flex items-center justify-center",
                 isConnected ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"
             )}>
                 {icon}
             </div>
 
-            <div className="flex-1 min-w-0">
+            <div className="min-w-[min(100%,10rem)] flex-1">
                 <div className="flex items-center gap-2">
                     <span className="font-medium">{name}</span>
                     <StatusDot status={status} />
@@ -383,7 +383,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                 )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
                 {isConnected ? (
                     <>
                         {onSync && <Button

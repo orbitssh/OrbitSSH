@@ -1274,6 +1274,7 @@ export const esVaultMessages: Messages = {
   'remoteDesktop.toolbar.mute': 'Silenciar',
   'remoteDesktop.toolbar.unmute': 'Activar sonido',
   'remoteDesktop.toolbar.clipboard': 'Sincronización de portapapeles',
+  "remoteDesktop.clipboard.dismissStatus": "Ocultar el estado de transferencia",
   'remoteDesktop.toolbar.clipboardSync': 'Sincronización de portapapeles',
   'remoteDesktop.toolbar.clipboardFiles': 'Archivos del portapapeles RDP',
   'remoteDesktop.toolbar.clipboardFilesHint': 'Copia archivos en el equipo remoto para descargarlos aquí, o arrastra archivos locales al escritorio para copiarlos.',

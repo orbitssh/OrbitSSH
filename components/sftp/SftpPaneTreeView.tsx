@@ -1,3 +1,4 @@
+import { SftpListingEmpty } from './SftpPaneEmptyState';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AlertCircle, Loader2, RefreshCw } from 'lucide-react';
 import { Button } from '../ui/button';
@@ -55,6 +56,7 @@ export const SftpPaneTreeView = React.memo<SftpPaneTreeViewProps>(({
   onNavigateUp,
   onNavigateTo,
   onRefresh,
+  onClearFilter,
   onOpenEntry,
   onDragStart,
   onDragEnd,
@@ -1138,6 +1140,9 @@ export const SftpPaneTreeView = React.memo<SftpPaneTreeViewProps>(({
                 style={visibleRange.virtualized ? { height: totalHeight } : undefined}
               >
                 {treeRows}
+                {!pane.loading && !pane.reconnecting && !pane.error && flatVisibleNodes.every(({ entry }) => entry.name === '..') && (
+                  <SftpListingEmpty filter={pane.filter} onClearFilter={onClearFilter} t={t} />
+                )}
               </div>
             )}
           </div>

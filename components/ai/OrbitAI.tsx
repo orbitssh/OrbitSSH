@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Cloud, ExternalLink, RefreshCw } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
 import { useOrbitAI, useOrbitAIAccount } from '../../application/state/useOrbitAI';
@@ -15,6 +15,7 @@ function Workspace({ account, selection }: {
   selection?: UploadedFile;
 }) {
   const { t, resolvedLocale } = useI18n();
+  const noteId = useId();
   const { quota, answer, error, sending, loading, refresh, send, cancel } = useOrbitAI(account.loadQuota);
   const [text, setText] = useState(() => selection ? decodeTerminalSelectionAttachment(selection) || '' : '');
   const [explain, setExplain] = useState(!!selection);
@@ -36,8 +37,9 @@ function Workspace({ account, selection }: {
       </div>
       {login && <OrbitAccountButton connection={account.connection} expired={error === 'login'} />}
       {problem && <p role="status" className="text-sm text-muted-foreground">{t('orbitAI.' + problem)}</p>}
-      <p className="text-xs text-muted-foreground">{t('orbitAI.note')}</p>
-      <textarea data-orbit-prompt="" aria-label={t('orbitAI.ask')} placeholder={t('orbitAI.ask')}
+      {!login && loading && !quota && <p role="status" className="text-xs text-muted-foreground">{t('orbitAI.loadingBalance')}</p>}
+      <p id={noteId} className="text-xs text-muted-foreground">{t('orbitAI.note')}</p>
+      <textarea data-orbit-prompt="" aria-label={t('orbitAI.ask')} aria-describedby={noteId} placeholder={t('orbitAI.ask')}
         className="block min-h-24 w-full resize-y rounded-md border bg-background p-3 text-sm"
         value={text} disabled={sending} onChange={e => setText(e.target.value)} />
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -82,13 +84,15 @@ export function OrbitAIChat({ files }: { files: UploadedFile[] }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const selection = files.filter(file => file.terminalSelection).at(-1);
+  const descriptionId = useId();
   return <>
     <Button type="button" variant="ghost" size="sm" data-orbit-chat="" className="w-full shrink-0 gap-2"
       onClick={() => setOpen(true)}><Cloud size={15} />Orbit Cloud AI{selection && ' · ' + t('orbitAI.explain')}</Button>
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[90vh] min-w-0 overflow-y-auto">
+      <DialogContent className="max-h-[90vh] min-w-0 overflow-y-auto" aria-describedby={descriptionId}
+        onPointerDownOutside={(event) => event.preventDefault()}>
         <DialogTitle>Orbit Cloud AI</DialogTitle>
-        <DialogDescription>{t('orbitAI.accountCredits')}</DialogDescription>
+        <DialogDescription id={descriptionId}>{t('orbitAI.accountCredits')}</DialogDescription>
         {open && <AccountWorkspace selection={selection} />}
       </DialogContent>
     </Dialog>
