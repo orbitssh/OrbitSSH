@@ -24,6 +24,7 @@ import { handleTabMiddleClickClose, handleTabMiddleMouseDown } from "../../lib/t
 import { useRenderTracker } from "../../lib/useRenderTracker";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "../../lib/utils";
+import { SFTP_TAB_BAR_FRAME_CLASSES } from "./SftpSplitChrome";
 import { useActiveTabId } from "./SftpContext";
 import {
   ContextMenu,
@@ -329,7 +330,8 @@ const SftpTabBarInner: React.FC<SftpTabBarProps> = ({
   return (
     <div
       className={cn(
-        "flex items-stretch h-8 bg-secondary/30 border-b border-border/40 transition-colors",
+        SFTP_TAB_BAR_FRAME_CLASSES,
+        "flex items-stretch transition-colors",
         isCrossPaneDragOver && "bg-primary/10 ring-1 ring-inset ring-primary/40",
       )}
       onDragOver={handleCrossPaneDragOver}

@@ -46,6 +46,7 @@ import { toast } from "./ui/toast";
 
 // Import extracted components
 import { SftpTabBar } from "./sftp";
+import { SftpPaneDivider, SftpTabBarSpacer } from "./sftp/SftpSplitChrome";
 import { SftpPaneView, SftpPaneWrapper } from "./sftp/SftpPaneView";
 import { SftpOverlays } from "./sftp/SftpOverlays";
 import { Loader2 } from "lucide-react";
@@ -639,7 +640,7 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
             />
           )}
           <div
-            className="absolute min-w-0 border-r border-border/70 bg-background flex flex-col transition-[left,top,width,height] duration-150 ease-out"
+            className="absolute min-w-0 bg-background flex flex-col transition-[left,top,width,height] duration-150 ease-out"
             style={resolveTwoPaneMagnificationStyle('left', isWideSplit, magnifiedSide === 'left')}
             data-sftp-pane-side="left"
             inert={magnifiedSide === 'right' ? true : undefined}
@@ -648,8 +649,7 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
           >
             {/* Focus indicator triangle */}
             <SftpPaneFocusIndicator side="left" />
-            {/* Left side tab bar - only show when there are tabs */}
-            {leftTabsInfo.length > 0 && (
+            {leftTabsInfo.length > 0 ? (
               <SftpTabBar
                 tabs={leftTabsInfo}
                 side="left"
@@ -660,6 +660,8 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
                 onMoveTabToOtherSide={handleMoveTabFromRightToLeft}
                 onDuplicateTab={handleDuplicateTabLeftWithFocus}
               />
+            ) : (
+              <SftpTabBarSpacer wide={isWideSplit} magnified={magnifiedSide !== null} otherHasTabs={rightTabsInfo.length > 0} />
             )}
             <div className="relative flex-1 min-h-0">
               {leftPanes.map((pane, idx) => (
@@ -701,8 +703,7 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
           >
             {/* Focus indicator triangle */}
             <SftpPaneFocusIndicator side="right" />
-            {/* Right side tab bar - only show when there are tabs */}
-            {rightTabsInfo.length > 0 && (
+            {rightTabsInfo.length > 0 ? (
               <SftpTabBar
                 tabs={rightTabsInfo}
                 side="right"
@@ -713,6 +714,8 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
                 onMoveTabToOtherSide={handleMoveTabFromLeftToRight}
                 onDuplicateTab={handleDuplicateTabRightWithFocus}
               />
+            ) : (
+              <SftpTabBarSpacer wide={isWideSplit} magnified={magnifiedSide !== null} otherHasTabs={leftTabsInfo.length > 0} />
             )}
             <div className="relative flex-1 min-h-0">
               {rightPanes.map((pane, idx) => (
@@ -744,6 +747,7 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
               )}
             </div>
           </div>
+          <SftpPaneDivider wide={isWideSplit} magnified={magnifiedSide !== null} />
           {magnifiedSide && showMagnificationHint && (
             <div
               className="pointer-events-none absolute bottom-4 right-4 z-[60] rounded border border-border/70 bg-background/90 px-2 py-1 text-[10px] text-muted-foreground shadow-sm animate-in fade-in duration-150"
