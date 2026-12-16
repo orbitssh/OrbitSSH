@@ -1054,6 +1054,8 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
             <TooltipTrigger asChild>
               <Button
                 variant={showFilterBar || pane.filter ? "secondary" : "ghost"}
+                aria-label={t("sftp.filter")}
+                aria-expanded={showFilterBar}
                 size="icon"
                 className={cn("h-6 w-6", pane.filter && "text-primary")}
                 onClick={handleToggleFilter}
@@ -1070,7 +1072,7 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
         return (
           <Tooltip key={id}>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={handleNewFolder}>
+              <Button variant="ghost" size="icon" className="h-6 w-6" aria-label={t("sftp.newFolder")} onClick={handleNewFolder}>
                 <FolderPlus size={14} />
               </Button>
             </TooltipTrigger>
@@ -1081,7 +1083,7 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
         return (
           <Tooltip key={id}>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-6 w-6" onClick={handleNewFile}>
+              <Button variant="ghost" size="icon" className="h-6 w-6" aria-label={t("sftp.newFile")} onClick={handleNewFile}>
                 <FilePlus size={14} />
               </Button>
             </TooltipTrigger>
@@ -1391,6 +1393,16 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
           <div className="flex-1 min-w-0">
             {pathEditor}
           </div>
+          {!showFilterBar && pane.filter.trim() && (
+            <Button type="button" size="sm" variant="secondary"
+              title={t("sftp.filter") + ": " + pane.filter.trim()}
+              aria-label={t("sftp.filter") + ": " + pane.filter.trim()}
+              className="h-5 max-w-[30%] shrink-0 gap-1 px-1.5 text-[10px] focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={handleToggleFilter}>
+              <Search size={11} aria-hidden="true" className="shrink-0" />
+              <span className="min-w-0 truncate">{pane.filter.trim()}</span>
+            </Button>
+          )}
         </div>
 
         <div
@@ -1435,6 +1447,7 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
             />
             <Input
               ref={filterInputRef}
+              aria-label={t("sftp.filter")}
               value={filterDraft}
               onChange={(e) => {
                 const superseded = resolveSupersededImeInputEvent({
@@ -1519,7 +1532,12 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
             />
             {filterDraft && (
               <button
-                onClick={() => commitFilterValue("")}
+                type="button"
+                aria-label={t("common.clear")}
+                onClick={() => {
+                  commitFilterValue("");
+                  filterInputRef.current?.focus();
+                }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
                 <X size={12} />
@@ -1532,6 +1550,7 @@ export const SftpPaneToolbar: React.FC<SftpPaneToolbarProps> = React.memo(({
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6 shrink-0"
+                aria-label={t("common.close")}
                 onClick={() => {
                   commitFilterValue("");
                   setShowFilterBar(false);

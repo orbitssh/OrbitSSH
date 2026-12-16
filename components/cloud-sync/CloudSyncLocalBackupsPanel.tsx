@@ -301,15 +301,15 @@ export const LocalBackupsPanel: React.FC<LocalBackupsPanelProps> = ({
                 </p>
 
                 {backups.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-border/60 p-4 text-sm text-muted-foreground">
-                        {t('cloudSync.localBackups.empty')}
+                    <div role={isLoading ? 'status' : undefined} className="rounded-lg border border-dashed border-border/60 p-4 text-sm text-muted-foreground">
+                        {t(isLoading ? 'systemManager.common.loading' : 'cloudSync.localBackups.empty')}
                     </div>
                 ) : (
                     <div className="space-y-2">
                         {backups.map((backup) => (
                             <div
                                 key={backup.id}
-                                className="flex items-center gap-3 rounded-lg border border-border/60 p-3"
+                                className="flex flex-wrap items-center gap-3 rounded-lg border border-border/60 p-3"
                             >
                                 <div className="flex-1 min-w-0">
                                     <div className="text-sm font-medium">

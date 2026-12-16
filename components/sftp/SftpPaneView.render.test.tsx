@@ -646,6 +646,8 @@ test("SFTP keeps parent navigation and distinguishes filtered, loading, error, a
       await act(async () => { clear.dispatchEvent(enter); });
       assert.equal(enter.defaultPrevented, false);
       await act(async () => clear.click());
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+      assert.equal(env.window.document.activeElement, env.window.document.querySelector('[data-section="terminal-sftp-filter-bar"] input'));
       await render({ ...pane, filter: "readme" });
       assert.ok(body().querySelector('[data-entry-name="readme.txt"]'));
       assert.doesNotMatch(body().textContent ?? "", /No results found|Empty directory/);

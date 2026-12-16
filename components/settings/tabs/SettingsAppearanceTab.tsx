@@ -221,9 +221,12 @@ function SettingsAppearanceTab(props: {
         <Tooltip key={preset.id}>
           <TooltipTrigger asChild>
             <button
+              type="button"
+              aria-label={preset.name}
+              aria-pressed={value === preset.id}
               onClick={() => onChange(preset.id)}
               className={cn(
-                "w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm border border-border/70",
+                "w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm border border-border/70 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-ring",
                 value === preset.id
                   ? "ring-2 ring-offset-2 ring-foreground scale-110"
                   : "hover:scale-105",
@@ -344,9 +347,11 @@ function SettingsAppearanceTab(props: {
             {THEME_OPTIONS.map((opt) => (
               <button
                 key={opt.value}
+                type="button"
+                aria-pressed={theme === opt.value}
                 onClick={() => setTheme(opt.value)}
                 className={cn(
-                  "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors",
+                  "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   theme === opt.value
                     ? "bg-background text-foreground shadow-sm"
                     : "text-muted-foreground hover:text-foreground"
@@ -380,6 +385,7 @@ function SettingsAppearanceTab(props: {
           <div className="flex items-center gap-2">
             <Toggle
               checked={accentMode === "custom"}
+              ariaLabel={t("settings.appearance.accentColor.mode")}
               onChange={(checked) => setAccentMode(checked ? "custom" : "theme")}
             />
           </div>
@@ -392,9 +398,12 @@ function SettingsAppearanceTab(props: {
                 <Tooltip key={c.name}>
                   <TooltipTrigger asChild>
                     <button
+                      type="button"
+                      aria-label={c.name}
+                      aria-pressed={customAccent === c.value}
                       onClick={() => setCustomAccent(c.value)}
                       className={cn(
-                        "w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm",
+                        "w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-ring",
                         customAccent === c.value
                           ? "ring-2 ring-offset-2 ring-foreground scale-110"
                           : "hover:scale-105",
@@ -411,7 +420,7 @@ function SettingsAppearanceTab(props: {
                 <TooltipTrigger asChild>
                   <label
                     className={cn(
-                      "w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm cursor-pointer",
+                      "w-6 h-6 rounded-full flex items-center justify-center transition-all shadow-sm cursor-pointer focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-ring",
                       "bg-gradient-to-br from-pink-500 via-purple-500 to-blue-500",
                       !ACCENT_COLORS.some((c) => c.value === customAccent)
                         ? "ring-2 ring-offset-2 ring-foreground scale-110"
@@ -420,6 +429,7 @@ function SettingsAppearanceTab(props: {
                   >
                     <input
                       type="color"
+                      aria-label={t("settings.appearance.customColor")}
                       className="sr-only"
                       onChange={(e) => setCustomAccent(hexToHsl(e.target.value))}
                     />
@@ -570,7 +580,7 @@ function SettingsAppearanceTab(props: {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={t("settings.appearance.customCss.help.ariaLabel")}
                 onClick={() => setCustomCssHelpOpen(true)}
               >
@@ -588,6 +598,7 @@ function SettingsAppearanceTab(props: {
             value={customCSS}
             onCommit={setCustomCSS}
             onDraftChange={applyCustomCssToDocument}
+            aria-label={t("settings.appearance.customCss")}
             placeholder={t("settings.appearance.customCss.placeholder")}
             className="w-full h-32 px-3 py-2 text-xs font-mono bg-muted/50 border border-border rounded-lg resize-y focus:outline-none focus:ring-2 focus:ring-primary/50"
             spellCheck={false}

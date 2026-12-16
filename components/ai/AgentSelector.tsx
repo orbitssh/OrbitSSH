@@ -205,6 +205,7 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
         <button
           type="button"
           disabled={disabled}
+          title={currentAgent.name}
           className="group flex h-6 min-w-0 max-w-[170px] items-center gap-1.5 rounded-md px-1.5 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/28 disabled:pointer-events-none disabled:opacity-50"
         >
           <AgentIconBadge

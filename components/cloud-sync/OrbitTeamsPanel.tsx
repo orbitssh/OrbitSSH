@@ -465,7 +465,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
                           {member.fingerprint ?? ''}
                         </div>
                         {member.pinState === 'mismatch' && (
-                          <div className="text-xs text-destructive">
+                          <div className="break-all text-xs text-destructive">
                             {t('orbitTeams.peerChanged')}{member.previousFingerprint ? ' · ' + member.previousFingerprint : ''}
                           </div>
                         )}
@@ -479,7 +479,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
                       )}
                       {canChange ? <>
                         <Select value={member.role} disabled={busy || !canEdit} onValueChange={role => confirmMemberChange(member, role as OrbitInviteRole)}>
-                          <SelectTrigger aria-label={roleName(member.role)} className="h-8 w-auto min-w-24"><SelectValue /></SelectTrigger>
+                          <SelectTrigger aria-label={t('orbitTeams.changeRole') + ' · ' + member.email} className="h-8 w-auto min-w-24"><SelectValue /></SelectTrigger>
                           <SelectContent>
                             {INVITE_ROLES.map(role => (
                               <SelectItem key={role} value={role}>{roleName(role)}</SelectItem>
@@ -496,8 +496,8 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
                   );
                 })}
                 {canManage && details.codes.filter(code => !code.usedAt && code.expiresAt > Date.now()).map(code => (
-                  <div key={code.codeId} className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
-                    <span>{t('orbitTeams.activeInvite', { role: roleName(code.role), date: new Date(code.expiresAt).toLocaleDateString(resolvedLocale) })}</span>
+                  <div key={code.codeId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
+                    <span className="min-w-0 break-words">{t('orbitTeams.activeInvite', { role: roleName(code.role), date: new Date(code.expiresAt).toLocaleDateString(resolvedLocale) })}</span>
                     <Button size="sm" variant="ghost" disabled={busy} onClick={() => void runAndRefresh({
                       kind: 'revokeInvite', teamId: team.id, codeId: code.codeId,
                     })}>{t('orbitTeams.revoke')}</Button>

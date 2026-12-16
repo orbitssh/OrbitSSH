@@ -315,6 +315,7 @@ export const stopCloseButtonDoubleClickPropagation = (
 
 // Custom window controls for Windows/Linux (frameless window)
 export const WindowControls: React.FC = memo(() => {
+  const { t } = useI18n();
   const { minimize, maximize, close, isMaximized: fetchIsMaximized } = useWindowControls();
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -352,6 +353,7 @@ export const WindowControls: React.FC = memo(() => {
 
   const controlClassName = 'window-control-btn app-no-drag';
   const closeControlClassName = 'window-control-btn window-control-btn--close app-no-drag';
+  const maximizeLabel = t(isMaximized ? 'topTabs.windowRestore' : 'topTabs.windowMaximize');
   // Mouse press would move DOM focus onto minimize/maximize. After restore
   // that leaves the terminal textarea unfocused, so keystrokes do nothing.
   // Close skips this so the active field still blurs (inline rename commits on blur).
@@ -361,13 +363,13 @@ export const WindowControls: React.FC = memo(() => {
 
   return (
     <div className="ml-2 flex h-7 items-center overflow-visible app-no-drag">
-      <button type="button" className={controlClassName} onMouseDown={preventWindowControlFocus} onClick={handleMinimize}>
+      <button type="button" className={controlClassName} aria-label={t('topTabs.windowMinimize')} title={t('topTabs.windowMinimize')} onMouseDown={preventWindowControlFocus} onClick={handleMinimize}>
         <Minus size={16} />
       </button>
-      <button type="button" className={controlClassName} onMouseDown={preventWindowControlFocus} onClick={handleMaximize}>
+      <button type="button" className={controlClassName} aria-label={maximizeLabel} title={maximizeLabel} onMouseDown={preventWindowControlFocus} onClick={handleMaximize}>
         {isMaximized ? <Copy size={14} /> : <Square size={14} />}
       </button>
-      <button type="button" className={closeControlClassName} onClick={handleClose}>
+      <button type="button" className={closeControlClassName} aria-label={t('topTabs.windowClose')} title={t('topTabs.windowClose')} onClick={handleClose}>
         <X size={16} />
       </button>
     </div>
@@ -445,7 +447,9 @@ export function scrollTopTabIntoComfortView(
   );
 
   if (Math.abs(container.scrollLeft - targetLeft) < 1) return;
-  container.scrollTo({ left: targetLeft, behavior });
+  const reduceMotion = behavior === 'smooth'
+    && container.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  container.scrollTo({ left: targetLeft, behavior: reduceMotion ? 'instant' : behavior });
 }
 
 interface ActiveTabAutoScrollerProps {
@@ -789,7 +793,8 @@ export const EditorTopTab: React.FC<EditorTopTabProps> = memo(({
             onMouseDown={handleTabCloseButtonMouseDown}
             onClick={handleClose}
             className="p-1 rounded-full hover:bg-destructive/10 hover:text-destructive transition-colors"
-            aria-label="Close editor tab"
+            type="button"
+            aria-label={t('topTabs.closeEditorTab', { title: editorTab.fileName })}
           >
             <X size={12} />
           </button>

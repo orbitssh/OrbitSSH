@@ -788,6 +788,11 @@ html.platform-win32 [data-top-tabs-root][data-remove-top-tabs-drag-area="true"] 
   transition: background-color 150ms ease;
 }
 
+[data-section="top-tabs"] .window-control-btn:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -3px;
+}
+
 [data-section="top-tabs"] .window-control-btn:hover::before {
   background: hsl(var(--foreground) / 0.1);
 }

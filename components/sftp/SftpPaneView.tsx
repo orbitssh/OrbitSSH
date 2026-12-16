@@ -32,6 +32,7 @@ import { useSftpPaneFiles } from "./hooks/useSftpPaneFiles";
 import { useSftpPanePath } from "./hooks/useSftpPanePath";
 import { useSftpPaneSorting, type UseSftpPaneSortingResult } from "../../application/state/sftp/useSftpPaneSorting";
 import { useSftpPaneVirtualList } from "./hooks/useSftpPaneVirtualList";
+import { sftpFilterFocusStore } from "../../application/state/sftp/sftpFilterFocusStore";
 import { sftpPaneViewModeStore } from "../../application/state/sftp/sftpPaneViewModeStore";
 import { useSftpDialogActionHandler } from "../../application/state/sftp/sftpDialogActionStore";
 import { useSftpBookmarks } from "./hooks/useSftpBookmarks";
@@ -510,7 +511,10 @@ const SftpPaneViewInner: React.FC<SftpPaneViewProps> = ({
   ]);
 
   const setPaneFilter = callbacks.onSetFilter;
-  const handleClearFilter = useCallback(() => setPaneFilter(''), [setPaneFilter]);
+  const handleClearFilter = useCallback(() => {
+    setPaneFilter('');
+    sftpFilterFocusStore.request(pane.id);
+  }, [pane.id, setPaneFilter]);
   const handleRefresh = useCallback(() => {
     callbacks.onRefresh();
     if (viewMode === 'tree') {

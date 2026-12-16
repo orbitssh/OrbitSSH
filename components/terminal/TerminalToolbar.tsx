@@ -1168,6 +1168,7 @@ export const TerminalToolbar: React.FC<TerminalToolbarProps> = ({
               size={menu.location === 'statusBar' ? 'sm' : 'icon'}
               className={menu.location === 'statusBar' ? 'h-6 gap-1 px-2 text-[11px]' : buttonBase}
               disabled={!menu.enabled}
+              aria-label={menu.title}
               aria-pressed={menu.checked}
               onClick={(event) => void pluginContributions.executeCommand(event.altKey && menu.alt ? menu.alt : menu.command, undefined, {
                 ...(menu.location === 'statusBar' ? statusBarContext : terminalContext),

@@ -776,6 +776,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
   const keyListRef = React.useRef(keys);
   keyListRef.current = keys;
   const hostSearchInputRef = React.useRef<HTMLInputElement>(null);
+  const hostSearchHintId = React.useId();
   const newHostActionsRef = React.useRef<HTMLDivElement>(null);
   const sessionActionsRef = React.useRef<HTMLDivElement>(null);
   const { handlePluginPreviewCommit, getPluginPreviewAnalysis } =
@@ -1001,8 +1002,11 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
               className={cn(!isHostsSectionActive && "hidden")}
               dataSection="vault-hosts-header"
             >
+              <span id={hostSearchHintId} className="sr-only">{t("vault.hosts.searchHint")}</span>
               <VaultHeaderSearch
                 ref={hostSearchInputRef}
+                aria-describedby={hostSearchHintId}
+                title={t("vault.hosts.searchHint")}
                 aria-label={t("vault.hosts.searchLabel")}
                 placeholder={t("vault.hosts.search.placeholder")}
                 className="flex-1"
@@ -1020,8 +1024,9 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                       {isSearchQuickConnect && <Zap size={14} className="text-primary" />}
                       <button
                         type="button"
-                        aria-label={t("common.clear")}
-                        className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+                        aria-label={t("vault.hosts.clearSearch")}
+                        title={t("vault.hosts.clearSearch")}
+                        className="grid size-6 cursor-pointer place-items-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                         onClick={() => {
                           setSearch("");
                           hostSearchInputRef.current?.focus();

@@ -23,7 +23,6 @@ export function SftpListingEmpty({ filter, onClearFilter, t }: {
           onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
           onClick={(event) => {
             event.stopPropagation();
-            event.currentTarget.closest<HTMLElement>('[tabindex="0"]')?.focus();
             onClearFilter();
           }}>
           {t('common.clear')}

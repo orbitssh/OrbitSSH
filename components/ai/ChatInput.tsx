@@ -1335,18 +1335,21 @@ const ChatInput: React.FC<ChatInputProps> = ({
                   </span>
                 ) : file.vaultNoteId ? (
                   <span className="min-w-0">
-                    <span className="block truncate max-w-[210px] text-foreground/82">
+                    <span className="block truncate max-w-[210px] text-foreground/82" title={file.vaultNoteTitle || file.filename}>
                       {file.vaultNoteTitle || file.filename}
                     </span>
                   </span>
                 ) : (
-                  <span className="truncate max-w-[80px]">{file.filename}</span>
+                  <span className="truncate max-w-[80px]" title={file.filename}>{file.filename}</span>
                 )}
                 <button
                   type="button"
+                  aria-label={t('ai.chat.removeAttachment', {
+                    name: file.terminalSelection ? t('ai.chat.terminalSelectionAttachment') : file.vaultNoteTitle || file.filename,
+                  })}
                   onClick={() => onRemoveFile?.(file.id)}
                   disabled={composerDisabled}
-                  className="h-3.5 w-3.5 rounded-sm flex items-center justify-center opacity-50 hover:opacity-100 hover:bg-muted/50 transition-opacity cursor-pointer shrink-0"
+                  className="h-5 w-5 rounded-sm flex items-center justify-center opacity-50 hover:opacity-100 hover:bg-muted/50 transition-opacity cursor-pointer shrink-0 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <X size={8} />
                 </button>
@@ -1398,7 +1401,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
                           onClick={() => onRemoveUserSkill?.(skill.slug)}
                           disabled={lockTurnConfiguration}
                           className="inline-flex h-4.5 w-4.5 items-center justify-center rounded-full text-foreground/42 hover:bg-primary/10 hover:text-foreground/72 transition-colors cursor-pointer"
-                          aria-label={`Remove skill ${skill.name || skill.slug}`}
+                          aria-label={t('ai.chat.removeSkill', { name: skill.name || skill.slug })}
                         >
                           <X size={9} />
                         </button>
@@ -1761,11 +1764,12 @@ const ChatInput: React.FC<ChatInputProps> = ({
                 <TooltipTrigger asChild>
                   <div
                     role="progressbar"
+                    tabIndex={0}
                     aria-label={contextUsageLabel}
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={Math.round(contextUsagePercent)}
-                    className="relative flex h-4 w-4 shrink-0 items-center justify-center"
+                    className="relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <svg
                       aria-hidden="true"
@@ -1928,12 +1932,11 @@ const ChatInput: React.FC<ChatInputProps> = ({
                 </Tooltip>
                 {showPermPicker && menuPos && createPortal(
                   <>
-                    <div className="fixed inset-0 z-[999]" onClick={closeAllMenus} />
                     <div className="fixed inset-0 z-[999] cursor-default" onClick={closeAllMenus} />
                     <div
                       role="listbox"
-                      aria-label="Permission mode"
-                      className="fixed z-[1000] w-[200px] max-w-[calc(100vw-16px)] rounded-lg border border-border/50 bg-popover shadow-lg py-1"
+                      aria-label={t('ai.safety.permissionMode')}
+                      className="fixed z-[1000] w-[200px] max-w-[calc(100vw-16px)] max-h-[45dvh] overflow-y-auto rounded-lg border border-border/50 bg-popover shadow-lg py-1"
                       style={{ left: menuPos.left, bottom: menuPos.bottom }}
                     >
                       {([
@@ -1951,16 +1954,16 @@ const ChatInput: React.FC<ChatInputProps> = ({
                             onPermissionModeChange(mode);
                             closeAllMenus();
                           }}
-                          className="w-full flex items-center gap-2 px-2.5 py-1.5 text-left text-[12px] hover:bg-muted/30 transition-colors cursor-pointer"
+                          className="w-full flex items-start gap-2 px-2.5 py-2 text-left text-[12px] hover:bg-muted/30 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring transition-colors cursor-pointer"
                         >
                           {permissionMode === mode
                             ? <Check size={11} className="text-primary shrink-0" />
                             : <span className="w-[11px] shrink-0" />
                           }
                           <Icon size={12} className={`${color} shrink-0`} />
-                          <div className="flex-1 min-w-0 flex items-baseline gap-1.5">
-                            <span className="text-foreground/85 shrink-0">{label}</span>
-                            <span className="text-[11px] text-muted-foreground/45 truncate">{desc}</span>
+                          <div className="min-w-0 flex-1">
+                            <span className="block break-words text-foreground/85">{label}</span>
+                            <span className="block break-words text-[11px] leading-snug text-muted-foreground">{desc}</span>
                           </div>
                         </button>
                       ))}

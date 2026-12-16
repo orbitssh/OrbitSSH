@@ -381,6 +381,9 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                         {isConnecting ? t('cloudSync.provider.connecting') : t('cloudSync.provider.notConnected')}
                     </p>
                 )}
+                {isConnected && account && error && (
+                    <p role="status" className="mt-1 break-words text-xs text-destructive">{t('cloudSync.sync.failed')}</p>
+                )}
             </div>
 
             <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">

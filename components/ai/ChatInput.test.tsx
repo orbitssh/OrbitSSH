@@ -190,6 +190,7 @@ test('allows terminal-selection-only steering submissions', () => {
   );
 
   assert.match(html, /<form[^>]*data-allow-empty-submit="true"/);
+  assert.match(html, /aria-label="ai\.chat\.removeAttachment"/);
   assert.match(html, /aria-label="ai\.codex\.steer\.addInstruction"/);
   assert.doesNotMatch(
     html,
@@ -215,7 +216,7 @@ test('renders the Catty context usage ring after the model chip', () => {
     </TooltipProvider>,
   );
 
-  assert.match(html, /role="progressbar"/);
+  assert.match(html, /role="progressbar" tabindex="0"/);
   assert.match(html, /stroke-dasharray=/);
   assert.match(html, /stroke-dashoffset=/);
   assert.match(html, /class="h-4 w-4"/);

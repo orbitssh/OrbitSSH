@@ -1625,6 +1625,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                         <div className="flex items-center justify-between border-t border-border/50 pt-1 text-[10px] text-muted-foreground">
                           <span>{tr(t, 'remoteDesktop.sharedFolders.readOnly', 'Read-only')}</span>
                           <Switch
+                            aria-label={tr(t, 'remoteDesktop.sharedFolders.readOnly', 'Read-only') + ': ' + folder.name}
                             checked={folder.readOnly}
                             onCheckedChange={(ro) => onToggleSharedFolderReadOnly(folder.id, ro)}
                           />
@@ -2140,6 +2141,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                         </span>
                       </span>
                       <Switch
+                        aria-label={tr(t, 'ai.vision.privacyLockOff', 'Allow AI to read screen')}
                         checked={!aiReadBlocked}
                         onCheckedChange={(allow) => onToggleAiReadBlocked(!allow)}
                       />
