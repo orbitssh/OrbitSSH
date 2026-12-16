@@ -1,0 +1,62 @@
+name: OrbitSSH Apple Silicon test package
+on:
+  push:
+    branches: [build/macos-arm64-test-0e486b9]
+
+permissions:
+  contents: read
+
+jobs:
+  mac-arm64:
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      ELECTRON_BUILDER_PUBLISH: "never"
+      NODE_OPTIONS: "--disable-warning=DEP0190"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build OrbitSSH for Apple Silicon
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          unset CSC_LINK CSC_KEY_PASSWORD CSC_NAME CSC_KEYCHAIN APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_KEYCHAIN_PROFILE
+          npm ci
+          npm run build
+          cat > .mac-arm64-test.config.cjs <<'CONFIG'
+          const config = require('./electron-builder.config.cjs');
+          module.exports = {
+            ...config,
+            directories: { ...config.directories, output: 'mac-arm64-test-output' },
+            publish: null,
+            mac: { ...config.mac, target: [{ target: 'dmg', arch: ['arm64'] }], identity: null, notarize: false, hardenedRuntime: false },
+          };
+          CONFIG
+          ./node_modules/.bin/electron-builder --config .mac-arm64-test.config.cjs --mac dmg --arm64 --publish never
+      - name: Verify disk image, application signature and architecture
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          images=(mac-arm64-test-output/*.dmg)
+          test "${#images[@]}" -eq 1
+          app="mac-arm64-test-output/mac-arm64/OrbitSSH.app"
+          test "$(lipo -archs "$app/Contents/MacOS/OrbitSSH")" = arm64
+          codesign --verify --deep --strict "$app"
+          hdiutil verify "${images[0]}"
+          mkdir mac-arm64-test-artifact
+          cp "${images[0]}" mac-arm64-test-artifact/
+          (cd mac-arm64-test-artifact; shasum -a 256 *.dmg > SHA256SUMS.txt; cat SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: OrbitSSH-macOS-arm64-test
+          path: mac-arm64-test-artifact/
+          if-no-files-found: error
+          retention-days: 7
