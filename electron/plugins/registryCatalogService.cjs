@@ -29,7 +29,9 @@ class RegistryCatalogService extends PluginCatalogService {
     this.refreshing = (async () => {
       try {
         // No redirects: only this exact registry endpoint can replace the catalog.
+        this.sourceGuard();
         const distribution = await fetchDistribution(this.fetch, this.origin);
+        this.sourceGuard();
         const next = prepareSnapshot(distribution.entries, distribution.resources, this.marketSource);
         // Publish only after full validation, clones and every token succeeded.
         this.entries = next.entries;
@@ -79,10 +81,14 @@ class RegistryCatalogService extends PluginCatalogService {
       sourceId: this.marketSource.id, version: entry.version, archiveSha256: entry.artifact?.sha256 ?? null };
   }
   async readme(id, token) {
+    this.sourceGuard();
     const entry = this.selected(id, token);
     const resource = this.resources.get(tuple(entry))?.readme;
     if (!resource) throw new Error("No published README snapshot is available. Refresh the catalog or open its source link.");
-    return (await fetchVerified(resource, this.fetch, this.origin)).toString("utf8");
+    const bytes = await fetchVerified(resource, this.fetch, this.origin);
+    this.sourceGuard();
+    this.selected(id, token);
+    return bytes.toString("utf8");
   }
   async readmeImages(id, token) {
     this.sourceGuard();

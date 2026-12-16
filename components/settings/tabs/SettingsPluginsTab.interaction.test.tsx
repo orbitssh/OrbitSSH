@@ -25,6 +25,8 @@ test('landing settings entry targets the declared plugin and a manager tab round
     source: { id: 'local', kind: 'local', name: 'Local import', origin: null },
     manifest: { manifestVersion: 1, id: 'com.example.alpha', name: 'Alpha', version: '1.0.0', publisher: 'example', engines: { netcatty: '>=0.0.0', api: '>=0.1.0-internal <0.2.0' }, main: { browser: 'index.js' }, contributes: { settings: [{ id: 'com.example.alpha.setting', label: 'Alpha setting', control: 'text', scope: 'application' }] } },
     runtime: { status: 'stopped', kind: null, lastError: null, quarantinedAt: null } };
+  let netcattyEnabled = false;
+  const catalogRequests: string[] = [];
   Object.assign(dom.window, { netcatty: {
     async getPluginRuntimeStatus() { return { available: true, experimental: true, credentialStorageAvailable: true }; },
     async listPlugins() { return [plugin]; },
@@ -32,8 +34,18 @@ test('landing settings entry targets the declared plugin and a manager tab round
     async getPluginLogStatus() { return { saveToDisk: false, verbose: false, droppedRecords: 0, writeErrors: 0, pendingBytes: 0, maxBytes: 3145728, retentionDays: 7 }; },
     async getPluginContributions() { return { locale: 'en', plugins: [{ id: plugin.id, version: '1.0.0', displayName: 'Alpha', description: 'Synthetic plugin', commands: [], keybindings: [], menus: [], views: [], settings: [{ id: 'com.example.alpha.setting', label: 'Alpha setting', control: 'text', scope: 'application', scopeId: 'application', value: 'synthetic', visible: true, configured: true }] }] }; },
     async getPluginScopeCatalog() { return { workspace: [], host: [], session: [], device: [] }; },
-    async listPluginSources() { return []; },
-    async listPluginCatalog() { return { entries: [], source: 'builtin', error: null }; },
+    async listPluginSources() { return [{ id: 'official', kind: 'official', name: 'Netcatty', origin: 'https://plugins.netcatty.app', enabled: netcattyEnabled }]; },
+    async updatePluginSource(source: { id: string; name: string; enabled: boolean }) {
+      assert.equal(source.id, 'official');
+      assert.equal(source.name, 'Netcatty');
+      netcattyEnabled = source.enabled;
+    },
+    async listPluginCatalog(id: string) {
+      assert.equal(netcattyEnabled, true, 'the upstream catalog must never be queried without opt-in');
+      assert.equal(id, 'official');
+      catalogRequests.push(id);
+      return { entries: [], source: 'builtin', error: null };
+    },
     async getPluginPermissions() { return { grants: [], audit: [] }; },
   } });
   const settle = () => new Promise((resolve) => setTimeout(resolve, 25));
@@ -53,7 +65,20 @@ test('landing settings entry targets the declared plugin and a manager tab round
     await act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle(); });
     const browse = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Browse')!;
     await act(async () => { browse.focus(); browse.click(); await settle(); });
-    await selectTab('Official');
+    assert.deepEqual(catalogRequests, [], 'opening the manager does not browse Netcatty');
+    await selectTab('Netcatty plugin source');
+    assert.deepEqual(catalogRequests, [], 'opening the disabled tab does not browse Netcatty');
+    const findButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === label)!;
+    assert.ok(findButton('Install from GitHub'), 'GitHub install remains a separate entry');
+    assert.ok(document.querySelector('[role=dialog] [role=tab]:last-child')?.textContent?.includes('Third-party'));
+    await act(async () => { findButton('Enable Netcatty source').click(); await settle(); });
+    assert.deepEqual(catalogRequests, ['official']);
+    await act(async () => { findButton('Disable Netcatty source').click(); await settle(); });
+    assert.ok(findButton('Enable Netcatty source'));
+    assert.equal(document.querySelector('[role=dialog] .plugin-marketplace'), null);
+    await selectTab('Installed');
+    await selectTab('Netcatty plugin source');
+    assert.deepEqual(catalogRequests, ['official'], 'disabled source stays idle on remount');
     await selectTab('Installed');
     assert.equal(document.querySelector('[data-plugin-detail]'), null, 'returning to Installed shows the grid, not a stale deep-link detail');
     assert.equal(document.querySelector('input[aria-label="Alpha setting"]'), null);

@@ -132,7 +132,9 @@ test("installed presentation requires exact source/version/package/manifest and 
   const entry = structuredClone(catalog[0]); entry.artifact = { sha256: "a".repeat(64), url: `${OFFICIAL_SOURCE.origin}/assets/${"a".repeat(64)}.ncpkg` };
   let plugin = { id: entry.id, activeVersion: entry.version, archiveSha256: entry.artifact.sha256, source: OFFICIAL_SOURCE, manifest: entry.manifest, runtime: {} };
   const requests = []; const files = filesFor([entry]);
-  const database = { getActivePlugin: () => plugin, db: { prepare: () => ({ get: () => undefined }) } };
+  const database = { getActivePlugin: () => plugin, db: { prepare: () => ({
+    get: (key) => key === "netcatty-plugin-source-enabled-v1" ? { value_json: "true" } : undefined,
+  }) } };
   const service = new MarketSourcesService({ database, fetch: async (url) => { requests.push(url); return new Response(files.get(new URL(url).pathname)); } });
   const query = { kind: "installed", pluginId: entry.id };
   assert.equal((await service.author(query)).officialMaintained, false); assert.equal(requests.length, 0);

@@ -1,5 +1,6 @@
 "use strict";
 const { PluginSourceRegistry } = require("./sourceRegistry.cjs");
+const { OFFICIAL_SOURCE } = require("./sourceIdentity.cjs");
 const { RegistryCatalogService } = require("./registryCatalogService.cjs");
 const { createSourceFetch } = require("./sourceFetch.cjs");
 const { isDeepStrictEqual } = require("node:util");
@@ -14,6 +15,7 @@ class MarketSourcesService {
     this.catalogs = new Map();
     this.catalogIdentities = new Map();
     this.changeListeners = new Set();
+    this.netcattyRequests = null;
   }
   onDidChange(listener) {
     this.changeListeners.add(listener);
@@ -26,9 +28,21 @@ class MarketSourcesService {
     const source = this.registry.get(sourceId);
     let catalog = this.catalogs.get(source.id);
     if (!catalog) {
+      if (source.id === OFFICIAL_SOURCE.id) this.netcattyRequests = new AbortController();
+      const signal = source.id === OFFICIAL_SOURCE.id ? this.netcattyRequests.signal : null;
+      const guard = () => {
+        signal?.throwIfAborted();
+        this.registry.get(source.id);
+      };
       catalog = new RegistryCatalogService({ ...this.options, source,
-        fetch: source.id === "official" ? this.options.fetch : (this.options.createSourceFetch ?? createSourceFetch)(source.origin),
-        sourceGuard: () => this.registry.get(source.id),
+        // Check consent at each fetch, not just when starting the catalogue
+        // operation: one refresh can request several documents or assets.
+        fetch: signal ? (url, options) => {
+          guard();
+          const signals = options?.signal ? [signal, options.signal] : [signal];
+          return (this.options.fetch ?? fetch)(url, { ...options, signal: AbortSignal.any(signals) });
+        } : (this.options.createSourceFetch ?? createSourceFetch)(source.origin),
+        sourceGuard: guard,
       });
       this.catalogs.set(source.id, catalog);
     }
@@ -43,7 +57,12 @@ class MarketSourcesService {
     }
   }
   list(sourceId = "official") {
-    return this.#catalog(sourceId).list().then((snapshot) => {
+    const activeCatalogue = this.#catalog(sourceId);
+    return activeCatalogue.list().then((snapshot) => {
+      const catalogue = this.catalogs.get(sourceId);
+      this.registry.get(sourceId);
+      // Ignore responses from a source generation revoked during the fetch.
+      if (catalogue !== activeCatalogue) throw new Error("This market source changed; retry the request");
       this.#publishCatalogIdentity(sourceId, snapshot.entries);
       return snapshot;
     });
@@ -83,12 +102,24 @@ class MarketSourcesService {
     const catalog = this.#catalog(sourceId);
     return catalog.install(id, token).finally(() => {
       // A rejected stale selection can still have published a newer snapshot.
-      this.#publishCatalogIdentity(sourceId, catalog.publicEntries);
+      if (this.catalogs.get(sourceId) === catalog) this.#publishCatalogIdentity(sourceId, catalog.publicEntries);
     });
   }
   listSources() { return this.registry.list(); }
   addSource(payload) { return this.manager.changeMarketSource(() => this.registry.add(payload?.name, payload?.address)); }
   async updateSource(payload) {
+    if (payload?.id === OFFICIAL_SOURCE.id) {
+      // Revoking network consent must not wait behind queued package operations.
+      const source = this.registry.update(payload.id, undefined, payload.enabled);
+      if (!source.enabled) {
+        this.netcattyRequests?.abort();
+        this.netcattyRequests = null;
+        this.catalogs.delete(source.id);
+        this.catalogIdentities.delete(source.id);
+      }
+      this.#changed(source.id);
+      return source;
+    }
     const source = await this.manager.changeMarketSource(() => this.registry.update(payload?.id, payload?.name, payload?.enabled));
     this.#changed(source.id);
     return source;

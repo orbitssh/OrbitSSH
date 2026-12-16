@@ -50,8 +50,9 @@ test('mounted installed authors follow actual catalog/update/source entrypoints 
   const manager = { initialize: async () => {}, list: async () => database.listPlugins(),
     changeMarketSource: async (change: () => unknown) => change() };
   let avatarReads = 0;
+  let netcattyRequests = 0;
   const service = new MarketSourcesService({ database, manager,
-    fetch: async (url: string) => { assert.equal(new URL(url).origin, OFFICIAL_SOURCE.origin); assert.ok(!new URL(url).pathname.endsWith('.ncpkg'), 'rejected selection never downloads a package'); return new Response(files.get(new URL(url).pathname)); },
+    fetch: async (url: string) => { netcattyRequests++; assert.equal(new URL(url).origin, OFFICIAL_SOURCE.origin); assert.ok(!new URL(url).pathname.endsWith('.ncpkg'), 'rejected selection never downloads a package'); return new Response(files.get(new URL(url).pathname)); },
     createSourceFetch: (origin: string) => async (url: string) => { assert.equal(new URL(url).origin, origin); return new Response(files.get(new URL(url).pathname)); },
     resolveAvatar: async () => { avatarReads++; return 'data:image/png;base64,eA=='; } });
   const ipcMain = { handlers: new Map(), handle(channel: string, handler: unknown) { this.handlers.set(channel, handler); }, on() {} };
@@ -78,6 +79,12 @@ test('mounted installed authors follow actual catalog/update/source entrypoints 
     assert.equal(row().dataset.author, entry.manifest.publisher); assert.equal(row().dataset.official, 'false');
     assert.equal(avatarReads, 0, 'opening installed rows never fetches a catalog/avatar');
     await act(async () => { await checkPluginUpdates(api); });
+    assert.equal(netcattyRequests, 0, 'checking an installed upstream plugin never opts in for the user');
+    assert.equal(row().dataset.official, 'false');
+    await act(async () => {
+      await api.updatePluginSource({ id: 'official', name: 'Netcatty', enabled: true });
+      await checkPluginUpdates(api);
+    });
     assert.equal(row().dataset.author, entry.author); assert.equal(row().dataset.official, 'true');
     assert.match(row().dataset.avatar!, /^data:image\/png/);
     assert.equal(events.listenerCount(CHANNELS.catalogChanged), 1, 'rows share one preload subscription');

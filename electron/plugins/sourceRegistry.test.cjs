@@ -28,6 +28,31 @@ test("sources persist, rename without changing identity, and fail closed when di
   registry.remove(source.id);
   assert.throws(() => registry.get(source.id), /removed or disabled/);
   assert.throws(() => registry.remove("official"));
-  assert.throws(() => registry.update("official", "Impersonated", false));
-  assert.equal(registry.get("official").origin, "https://plugins.netcatty.app");
+  assert.throws(() => registry.get("official"), /disabled/);
+  assert.throws(() => registry.update("official", "Impersonated", "true"), /boolean/);
+});
+
+test("Netcatty source consent is off by default and persists across database restarts", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "netcatty-source-preference-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const file = path.join(root, "db.sqlite");
+  const withRegistry = (operation) => {
+    const db = new PluginDatabase(file);
+    try { return operation(new PluginSourceRegistry(db)); } finally { db.close(); }
+  };
+  withRegistry((registry) => {
+    assert.equal(registry.list()[0].enabled, false);
+    assert.throws(() => registry.get("official"), /disabled/);
+    assert.deepEqual(registry.update("official", "Impersonated", true), {
+      id: "official", kind: "official", name: "Netcatty", origin: "https://plugins.netcatty.app", enabled: true,
+    });
+  });
+  withRegistry((registry) => {
+    assert.equal(registry.get("official").enabled, true);
+    registry.update("official", undefined, false);
+  });
+  withRegistry((registry) => {
+    assert.equal(registry.list()[0].enabled, false);
+    assert.throws(() => registry.get("official"), /disabled/);
+  });
 });

@@ -78,7 +78,7 @@ test('information previews on hover/focus, pins on click and Escape returns focu
     function StatusHarness() {
       const [offline, setOffline] = useState(true);
       const [noVault, setNoVault] = useState(true);
-      return <I18nProvider locale="en"><PluginStatus noVault={noVault} offlineError={offline ? 'Network unavailable' : null} retry={() => setOffline(false)} /><button onClick={() => setNoVault(false)}>Restore vault</button></I18nProvider>;
+      return <I18nProvider locale="en"><PluginStatus sourceKind="official" noVault={noVault} offlineError={offline ? 'Network unavailable' : null} retry={() => setOffline(false)} /><button onClick={() => setNoVault(false)}>Restore vault</button></I18nProvider>;
     }
     await act(async () => { root.render(<StatusHarness />); await settle(); });
     const status = document.querySelector<HTMLButtonElement>('button[aria-label$="Notices: 2"]')!;
@@ -90,7 +90,7 @@ test('information previews on hover/focus, pins on click and Escape returns focu
     assert.equal(retry.textContent, 'Retry');
     assert.equal(status.textContent, '2', 'only the number badge is visible, not a second text label');
     assert.equal(document.querySelectorAll('button[aria-label*="Notices:"]').length, 1);
-    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updates are manual/);
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Enabling it connects to plugins\.netcatty\.app/);
     assert.ok(document.querySelector('[role="dialog"] hr'));
     await act(async () => { retry.click(); await settle(); });
     assert.ok(document.querySelector('button[aria-label$="Notices: 1"]'));
@@ -102,7 +102,7 @@ test('information previews on hover/focus, pins on click and Escape returns focu
     assert.ok(healthy, 'one information control remains when healthy');
     assert.equal(healthy.querySelector('span[aria-hidden="true"]'), null, 'healthy control has no count badge');
     await act(async () => { healthy.click(); await settle(); });
-    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Updates are manual/);
+    assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /Enabling it connects to plugins\.netcatty\.app/);
     await act(async () => { document.querySelector('[role="dialog"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle(); });
     const thirdParty: NetcattyPluginSource = { id: 'third-party:synthetic', kind: 'third-party', name: 'Independent source', origin: 'https://example.com' };
     await act(async () => { root.render(<I18nProvider locale="en"><PluginMarketplaceContent marketSource={thirdParty} catalog={{ ...catalog, entries: [], listError: 'ECONNREFUSED', source: 'cached' }} installed={[]} selected={null} onSelect={() => {}} /></I18nProvider>); await settle(); });

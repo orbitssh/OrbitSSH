@@ -71,7 +71,7 @@ export function PluginMarketplaceContent({ catalog, installed, selected, onSelec
     });
   };
   const refresh = !entry && <Button variant="outline" size="sm" disabled={catalog.listStatus === 'loading'} onClick={catalog.retryList}>{t('common.refresh')}</Button>;
-  return <section className="plugin-marketplace space-y-4" aria-label={t('settings.plugins.market.title')}>
+  return <section className="plugin-marketplace space-y-4" aria-label={t(marketSource?.kind === 'official' ? 'settings.plugins.sources.official' : 'settings.plugins.market.title')}>
     {toolbarContainer ? createPortal(<><PluginStatus sourceKind={marketSource?.kind} noVault={noVault} offlineError={catalog.listError} retry={catalog.retryList} />{refresh}</>, toolbarContainer) : <div className="flex items-center gap-2"><PluginStatus sourceKind={marketSource?.kind} noVault={noVault} offlineError={catalog.listError} retry={catalog.retryList} />{refresh}</div>}
     {catalog.error && <p role="alert" className="text-xs text-destructive">{catalog.error}</p>}
     <div className="plugin-marketplace-browser">
