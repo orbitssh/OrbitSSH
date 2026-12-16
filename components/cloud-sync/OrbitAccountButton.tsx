@@ -54,7 +54,10 @@ export function OrbitAccountButton({ connection, expired = false, sidebarCollaps
     </Button>
   );
   const trigger = signedIn ? <PopoverTrigger asChild>{button}</PopoverTrigger> : button;
-  const entry = sidebar ? (
+  // Expanded sign-in already shows the full action label. A signed-in
+  // account can still need the tooltip when its address is truncated.
+  const showTooltip = sidebar && (sidebarCollapsed || signedIn);
+  const entry = showTooltip ? (
     <Tooltip>
       <TooltipTrigger asChild>{trigger}</TooltipTrigger>
       <TooltipContent side="right">{label}</TooltipContent>

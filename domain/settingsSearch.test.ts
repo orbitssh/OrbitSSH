@@ -64,6 +64,13 @@ test("settings search catalog has unique ids", () => {
   assert.equal(new Set(ids).size, ids.length);
 });
 
+test("the fixed OrbitSSH icon does not appear in settings search", () => {
+  for (const [query, labels] of [["app icon", en], ["应用图标", zhCN], ["應用程式圖示", zhTW]] as const) {
+    const entries = filterSettingsSearchCatalog(query, (key) => labels[key] ?? key, { limit: 500 });
+    assert.ok(!entries.some(({ entry }) => entry.id === "appearance-app-icon"), query);
+  }
+});
+
 test("newly indexed gated settings retain visible parent destinations in search", () => {
   const fallbacks = {
     "terminal-hibernate-hidden-tabs-delay": "terminal-hibernate-hidden-tabs",

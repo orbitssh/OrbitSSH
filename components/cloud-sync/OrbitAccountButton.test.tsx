@@ -65,24 +65,35 @@ test('Orbit account supports both sidebar widths, login, account menu, expiry an
     assert.ok(button.querySelector('svg'));
     return button;
   };
+  const assertTooltip = async (button: HTMLButtonElement, expected: boolean) => {
+    await act(async () => button.focus());
+    assert.equal(document.querySelector('[role="tooltip"]')?.textContent, expected ? button.getAttribute('aria-label') : undefined);
+    await act(async () => button.blur());
+  };
   try {
     for (const collapsed of [false, true]) {
       const login = await render(collapsed);
       assert.equal(login.getAttribute('aria-label'), 'Sign in to Orbit Cloud');
       assert.equal(login.textContent, collapsed ? '' : 'Sign in to Orbit Cloud');
+      assert.equal(login.getAttribute('data-state'), collapsed ? 'closed' : null);
+      await assertTooltip(login, collapsed);
       await act(async () => login.click());
       assert.ok(document.getElementById('orbit-cloud-email'));
       const account = await render(collapsed, true);
       assert.equal(account.getAttribute('aria-label'), connection.account.email);
       assert.equal(account.textContent, collapsed ? '' : connection.account.email);
+      await assertTooltip(account, true);
       await act(async () => account.click());
       assert.ok(document.querySelector('[role="dialog"]')?.textContent?.includes('Sign out'));
     }
+    await assertTooltip(await render(false, true, true), false);
     const expired = await render(true, true, true);
+    await assertTooltip(expired, true);
     await act(async () => expired.click());
     assert.equal((document.getElementById('orbit-cloud-email') as HTMLInputElement).value, connection.account.email);
     const settings = await render();
     assert.equal(settings.textContent, 'Sign in to Orbit Cloud');
+    await assertTooltip(settings, false);
     await act(async () => settings.click());
     assert.ok(document.getElementById('orbit-cloud-email'));
     const dialog = document.querySelector('[role="dialog"]');

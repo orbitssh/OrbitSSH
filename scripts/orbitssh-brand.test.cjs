@@ -5,6 +5,16 @@ const { test } = require("node:test");
 
 const root = path.resolve(__dirname, "..");
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
+const upstreamPluginSourceCopy = new Set([
+  "settings.plugins.author.official",
+  "settings.plugins.author.officialMeaning",
+  "settings.plugins.market.note",
+  "settings.plugins.market.offline",
+  "settings.plugins.sources.official",
+  "settings.plugins.sources.short.official",
+  "settings.plugins.sources.upstreamEnable",
+  "settings.plugins.sources.upstreamDisable",
+]);
 
 test("desktop identity is consistent from splash to packaged app", () => {
   const manifest = require("../package.json");
@@ -29,7 +39,16 @@ test("translations use the desktop product name in every locale", () => {
     for (const source of sources) {
       if (!source.endsWith(".ts") || source.endsWith(".test.ts")) continue;
       // The lowercase protocol, file names and preference keys remain compatible.
-      assert.doesNotMatch(read(source), /Net[Cc]atty|\bCatty\b/, source);
+      const copy = read(source);
+      // Provenance copy may name the optional upstream Netcatty plugin
+      // source. Keep the desktop brand assertion strict everywhere else.
+      const desktopCopy = path.basename(source) === "core.ts"
+        ? copy.split("\n").map(line => {
+            const key = /^\s*["']([^"']+)["']\s*:/.exec(line)?.[1];
+            return upstreamPluginSourceCopy.has(key) ? line.replace(/\bNetcatty\b/g, "") : line;
+          }).join("\n")
+        : copy;
+      assert.doesNotMatch(desktopCopy, /Net[Cc]atty|\bCatty\b/, source);
     }
   }
 });

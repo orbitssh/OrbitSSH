@@ -23,7 +23,6 @@ import { resolveNoteFontSelectionFamily, resolveNoteFontSelectionId } from "../.
 import { DEFAULT_AUTO_IMPORT_SYSTEM_KNOWN_HOSTS } from "../../../domain/systemKnownHostsAutoImport";
 import { cn, isMacPlatform } from "../../../lib/utils";
 import { SectionHeader, SettingsAnchor, SettingsTabContent, SettingRow, Toggle, Select } from "../settings-ui";
-import { AppLogo } from "../../AppLogo";
 import { FontSelect } from "../FontSelect";
 import { TerminalFontSelect } from "../TerminalFontSelect";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
@@ -446,12 +445,6 @@ function SettingsAppearanceTab(props: {
           </div>
         )}
       </div>
-
-      <SectionHeader title={t("settings.appearance.appIcon")} />
-      <SettingsAnchor anchorId="appearance-app-icon" className="flex items-center gap-3 rounded-lg border bg-card px-4 py-3">
-        <AppLogo className="size-11 shrink-0" />
-        <span className="text-sm font-medium">OrbitSSH</span>
-      </SettingsAnchor>
 
       <SectionHeader title={t("settings.vault.title")} />
       <div className="space-y-0 divide-y divide-border rounded-lg border bg-card px-4">
