@@ -322,6 +322,11 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
 
                 <TabsContent value="providers" className="space-y-3">
                     <SettingsAnchor anchorId="sync-providers" className="space-y-3">
+                    {(!orbitConnected || orbitAccount.status === 'expired') && (
+                        <p className="rounded-lg border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+                            {t('cloudSync.orbit.entryNote')}
+                        </p>
+                    )}
                     <ProviderCard
                         provider="webdav"
                         name={t('cloudSync.orbit.title')}

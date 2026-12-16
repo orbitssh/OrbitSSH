@@ -896,6 +896,8 @@ Vaults 标签保持扁平，不使用这块背景。
   'vault.hosts.dragSelectionCount': '{count} 个主机',
   'vault.hosts.moveToGroup.success': '已将 {host} 移动到 {group}',
   'vault.hosts.errors.nameRequired': '主机名称不能为空。',
+  'vault.hosts.localWelcome.title': '连接第一台主机',
+  'vault.hosts.localWelcome.description': '新建或导入主机即可使用 SSH 和 SFTP，无需登录 OrbitSSH。',
   'vault.hosts.empty.title': '设置你的主机',
   'vault.hosts.empty.desc': '保存主机以快速连接到你的服务器、虚拟机和容器。',
   'deepLink.ssh.invalid': '无效的 ssh:// 链接',

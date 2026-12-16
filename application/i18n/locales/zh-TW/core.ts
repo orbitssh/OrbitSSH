@@ -873,6 +873,8 @@ Vaults 分頁維持扁平，不使用這塊背景。
   'vault.hosts.dragSelectionCount': '{count} 個主機',
   'vault.hosts.moveToGroup.success': '已將 {host} 移動到 {group}',
   'vault.hosts.errors.nameRequired': '主機名稱不能為空。',
+  'vault.hosts.localWelcome.title': '連線到第一台主機',
+  'vault.hosts.localWelcome.description': '新增或匯入主機即可使用 SSH 和 SFTP，無需登入 OrbitSSH。',
   'vault.hosts.empty.title': '設定你的主機',
   'vault.hosts.empty.desc': '儲存主機以快速連線到你的伺服器、虛擬機器和容器。',
   'deepLink.ssh.invalid': '無效的 ssh:// 連結',

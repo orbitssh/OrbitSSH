@@ -593,7 +593,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                   disabled={!canSendCurrentAgent}
                   providerName={providerDisplayName}
                   modelName={modelDisplayName}
-                  agentName={currentAgentId === 'catty' ? 'OrbitSSH Agent' : externalAgents.find(a => a.id === currentAgentId)?.name}
+                  agentName={currentAgentId === 'catty' ? t('ai.defaultAgent.catty') : externalAgents.find(a => a.id === currentAgentId)?.name}
                   modelPresets={agentModelPresets}
                   modelCatalogLoading={modelCatalogLoading}
                   modelCatalogSource={modelCatalogSource}

@@ -88,7 +88,7 @@ export function OrbitAIChat({ files }: { files: UploadedFile[] }) {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[90vh] min-w-0 overflow-y-auto">
         <DialogTitle>Orbit Cloud AI</DialogTitle>
-        <DialogDescription>{t('orbitAI.ask')}</DialogDescription>
+        <DialogDescription>{t('orbitAI.accountCredits')}</DialogDescription>
         {open && <AccountWorkspace selection={selection} />}
       </DialogContent>
     </Dialog>

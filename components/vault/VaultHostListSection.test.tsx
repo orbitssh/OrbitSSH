@@ -100,6 +100,7 @@ type RenderHostListOptions = {
   treeViewHosts?: Host[];
   viewMode: "list" | "grid" | "tree";
   visibleDisplayedHosts?: Host[];
+  welcome?: React.ReactNode;
 };
 
 const renderHostList = ({
@@ -118,8 +119,10 @@ const renderHostList = ({
   treeViewHosts = [],
   viewMode,
   visibleDisplayedHosts = [mainHost],
+  welcome,
 }: RenderHostListOptions) => renderToStaticMarkup(
   <VaultHostListSection
+    welcome={welcome}
     ctx={{
       Badge,
       Boolean,
@@ -575,4 +578,14 @@ test("VaultHostListSection preserves section-specific card differences across pi
   });
   assert.match(groupedMarkup, /data-vault-grid-item="grouped:__ungrouped__:ungrouped-host"/);
   assert.match(groupedMarkup, />managed</);
+});
+
+
+test('a supplied first-run host card renders across list, grid, and tree without falling back to generic emptiness', () => {
+  for (const viewMode of ['list', 'grid', 'tree'] as const) {
+    const options = { viewMode, displayedGroups: [], displayedHosts: [], visibleDisplayedHosts: [] };
+    const onboarding = <div data-first-run="">Connect a host</div>;
+    assert.match(renderHostList({ ...options, welcome: onboarding }), /data-first-run=""/);
+    assert.doesNotMatch(renderHostList(options), /data-first-run=""/);
+  }
 });

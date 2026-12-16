@@ -1166,9 +1166,9 @@ export const CloudSyncSettings: React.FC<CloudSyncSettingsProps> = (props) => {
     if (securityState === 'NO_KEY') {
         return (
             <div className="space-y-6">
-                <div className="flex items-center justify-between gap-3 rounded-xl border bg-card p-4">
-                    <div className="min-w-0">
-                        <h3 className="text-sm font-medium">OrbitSSH</h3>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+                    <div className="min-w-0 flex-1 basis-56">
+                        <h3 className="text-sm font-medium">{t('cloudSync.orbit.title')}</h3>
                         <p className="mt-1 text-xs text-muted-foreground">{t('cloudSync.orbit.entryNote')}</p>
                     </div>
                     <OrbitAccountButton connection={isOrbitCloudConnection(config) && isProviderReadyForSync(providers.webdav)

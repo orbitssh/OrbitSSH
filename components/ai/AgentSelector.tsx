@@ -36,16 +36,6 @@ interface AgentSelectorProps {
   disabled?: boolean;
 }
 
-const BUILTIN_AGENTS: AgentInfo[] = [
-  {
-    id: 'catty',
-    name: 'OrbitSSH Agent',
-    type: 'builtin',
-    description: 'Built-in terminal assistant',
-    available: true,
-  },
-];
-
 const SectionLabel: React.FC<{ children: React.ReactNode; action?: React.ReactNode }> = ({ children, action }) => (
   <div className="flex items-center justify-between px-3 pb-1.5 pt-1.5">
     <span className="text-[10px] font-medium tracking-wide text-muted-foreground/52">
@@ -132,6 +122,12 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
 }) => {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const builtinAgent = useMemo<AgentInfo>(() => ({
+    id: 'catty',
+    name: t('ai.defaultAgent.catty'),
+    type: 'builtin',
+    available: true,
+  }), [t]);
 
   useEffect(() => {
     if (parked || disabled) setOpen(false);
@@ -170,13 +166,13 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
   );
 
   const allAgents = useMemo(
-    () => [...BUILTIN_AGENTS, ...enabledExternalAgents],
-    [enabledExternalAgents],
+    () => [builtinAgent, ...enabledExternalAgents],
+    [builtinAgent, enabledExternalAgents],
   );
 
   const currentAgent = useMemo(
-    () => allAgents.find((agent) => agent.id === currentAgentId) ?? BUILTIN_AGENTS[0],
-    [allAgents, currentAgentId],
+    () => allAgents.find((agent) => agent.id === currentAgentId) ?? builtinAgent,
+    [allAgents, builtinAgent, currentAgentId],
   );
 
   const handleSelect = useCallback(
@@ -235,14 +231,12 @@ const AgentSelector: React.FC<AgentSelectorProps> = ({
         sideOffset={6}
         className="w-[256px] overflow-hidden rounded-md border border-border/50 bg-popover p-0 text-foreground shadow-lg supports-[backdrop-filter]:backdrop-blur-sm"
       >
-        {BUILTIN_AGENTS.map((agent) => (
-          <AgentMenuRow
-            key={agent.id}
-            agent={agent}
-            isActive={currentAgentId === agent.id}
-            onClick={() => handleSelect(agent.id)}
-          />
-        ))}
+        <AgentMenuRow
+          agent={builtinAgent}
+          isActive={currentAgentId === builtinAgent.id}
+          subtitle={t('ai.defaultAgent.cattyProvider')}
+          onClick={() => handleSelect(builtinAgent.id)}
+        />
 
         {enabledExternalAgents.length > 0 && (
           <>

@@ -82,9 +82,12 @@ test('Orbit account supports both sidebar widths, login, account menu, expiry an
     await act(async () => expired.click());
     assert.equal((document.getElementById('orbit-cloud-email') as HTMLInputElement).value, connection.account.email);
     const settings = await render();
-    assert.equal(settings.textContent, 'Sign in to OrbitSSH');
+    assert.equal(settings.textContent, 'Sign in to Orbit Cloud');
     await act(async () => settings.click());
     assert.ok(document.getElementById('orbit-cloud-email'));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.match(dialog?.textContent ?? '', /Orbit Cloud backups and team spaces/);
+    assert.match(dialog?.textContent ?? '', /save personal hosts or connect over SSH and SFTP/);
   } finally {
     await act(async () => root.unmount());
     // Radix restores focus on the next task after unmount.

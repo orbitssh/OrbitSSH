@@ -118,6 +118,8 @@ export const ruVaultMessages: Messages = {
   'vault.hosts.moveMultiple.success': 'Перемещено {count} хостов в {group}',
   'vault.hosts.dragSelectionCount': '{count} хостов',
   'vault.hosts.moveToGroup.success': 'Хост {host} перемещён в {group}',
+  'vault.hosts.localWelcome.title': 'Подключитесь к первому хосту',
+  'vault.hosts.localWelcome.description': 'Добавьте или импортируйте хост для работы по SSH и SFTP. Аккаунт OrbitSSH не нужен.',
   'vault.hosts.empty.title': 'Настройте свои хосты',
   'vault.hosts.empty.desc': 'Сохраняйте хосты, чтобы быстро подключаться к серверам, виртуальным машинам и контейнерам.',
 

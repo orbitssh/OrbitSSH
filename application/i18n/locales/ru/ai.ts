@@ -397,7 +397,8 @@ export const ruAiMessages: Messages = {
   // AI Default Agent
   'ai.defaultAgent': 'Агент по умолчанию',
   'ai.defaultAgent.description': 'Агент, который будет использоваться при запуске нового сеанса ИИ',
-  'ai.defaultAgent.catty': 'OrbitSSH (встроенный)',
+  'ai.defaultAgent.cattyProvider': "Использует выбранную вами модель",
+  'ai.defaultAgent.catty': "Терминальный помощник",
   'ai.defaultAgent.unavailable': 'Недоступен',
   'ai.toolAccess.title': 'Доступ к инструментам',
   'ai.toolAccess.mode': 'Режим доступа OrbitSSH',

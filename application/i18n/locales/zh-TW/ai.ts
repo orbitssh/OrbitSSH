@@ -397,7 +397,8 @@ export const zhTWAiMessages: Messages = {
   // AI Default Agent
   'ai.defaultAgent': '預設 Agent',
   'ai.defaultAgent.description': '建立新 AI 工作階段時使用的 Agent',
-  'ai.defaultAgent.catty': 'OrbitSSH（內建）',
+  'ai.defaultAgent.cattyProvider': "使用你設定的模型",
+  'ai.defaultAgent.catty': "終端助理",
   'ai.defaultAgent.unavailable': '暫時無法使用',
   'ai.toolAccess.title': '工具介接',
   'ai.toolAccess.mode': 'OrbitSSH 介接模式',

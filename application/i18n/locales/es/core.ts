@@ -1320,6 +1320,8 @@ Resalta el panel dividido enfocado:
   'vault.hosts.dragSelectionCount': '{count} hosts',
   'vault.hosts.moveToGroup.success': 'Se movió {host} a {group}',
   'vault.hosts.errors.nameRequired': 'Se requiere el nombre del host.',
+  'vault.hosts.localWelcome.title': 'Conéctate a tu primer host',
+  'vault.hosts.localWelcome.description': 'Añade o importa un host para usar SSH y SFTP. No necesitas una cuenta de OrbitSSH.',
   'vault.hosts.empty.title': 'Configura tus hosts',
   'vault.hosts.empty.desc': 'Guarda hosts para conectarte rápidamente a tus servidores, VMs y contenedores.',
   'deepLink.ssh.invalid': 'Enlace ssh:// inválido',

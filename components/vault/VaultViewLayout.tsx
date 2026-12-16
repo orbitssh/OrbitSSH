@@ -19,6 +19,7 @@ import { isProviderReadyForSync, type WebDAVConfig } from "../../domain/sync";
 import { OrbitAccountButton } from "../cloud-sync/OrbitAccountButton";
 import { OrbitTeamsPanel } from "../cloud-sync/OrbitTeamsPanel";
 import { VaultHostListSection } from "./VaultHostListSection";
+import { VaultLocalHostsWelcome } from "./VaultLocalHostsWelcome";
 import { VAULT_HOST_GRID_MIN_CARD_WIDTH } from "./vaultHostGridLayout";
 const LocalShellHostDetailsPanel = React.lazy(() =>
   import("../LocalShellHostDetailsPanel").then((mod) => ({ default: mod.LocalShellHostDetailsPanel })),
@@ -750,6 +751,12 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
   React.useEffect(() => { setTeamSpace(false); }, [token]);
   const showTeams = hostPage && !!token && teamSpace;
   const isHostsSectionActive = hostPage && !showTeams;
+  const showLocalHostsWelcome = isHostsSectionActive && hosts.length === 0 && displayedGroups.length === 0
+    && !selectedGroupPath && !hasActiveHostFilters && !isMultiSelectMode && !pluginVault?.selected;
+  const importBusy = importProgress?.status === "running";
+  const openHostImport = () => {
+    if (!isHostAsideOpen && !importBusy) setIsImportOpen(true);
+  };
   const keyListRef = React.useRef(keys);
   keyListRef.current = keys;
   const hostSearchInputRef = React.useRef<HTMLInputElement>(null);
@@ -1181,11 +1188,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                     <Button
                       variant="ghost"
                       className="group justify-start gap-2.5"
-                      disabled={importProgress?.status === "running"}
-                      onClick={() => {
-                        if (importProgress?.status === "running") return;
-                        setIsImportOpen(true);
-                      }}
+                      disabled={importBusy}
+                      onClick={openHostImport}
                     >
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-violet-500/12 text-violet-500 group-hover:bg-current/15 group-hover:text-current">
                         <Upload size={13} />
@@ -1346,6 +1350,14 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
             {/* Keep hosts mounted so switching sections does not reset scroll or remount the list. */}
 
             <VaultHostListSection
+              welcome={showLocalHostsWelcome ? (
+                <VaultLocalHostsWelcome
+                  onCreateHost={handleNewHost}
+                  onImportHosts={openHostImport}
+                  disabled={isHostAsideOpen}
+                  importBusy={importBusy}
+                />
+              ) : undefined}
               ctx={{
                 Badge,
                 Boolean,

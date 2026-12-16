@@ -21,7 +21,11 @@ export function OrbitCloudLoginDialog(props: OrbitCloudLoginOptions) {
         <DialogHeader>
           <img src="/icon.png" alt="" className="mb-2 h-11 w-11 self-center sm:self-start" />
           <DialogTitle className="text-xl">{t('cloudSync.orbit.loginTitle')}</DialogTitle>
-          <DialogDescription>{t(challenge ? 'cloudSync.orbit.verifyDescription' : 'cloudSync.orbit.loginHint')}</DialogDescription>
+          <DialogDescription>
+            {challenge ? t('cloudSync.orbit.verifyDescription') : (
+              <>{t('cloudSync.orbit.loginHint')}{' '}{t('cloudSync.orbit.entryNote')}</>
+            )}
+          </DialogDescription>
         </DialogHeader>
         <form aria-busy={busy} onSubmit={submit} className="space-y-4">
           {challenge ? (

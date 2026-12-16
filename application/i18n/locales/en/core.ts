@@ -1343,6 +1343,8 @@ Highlight the focused split pane:
   'vault.hosts.dragSelectionCount': '{count} hosts',
   'vault.hosts.moveToGroup.success': 'Moved {host} to {group}',
   'vault.hosts.errors.nameRequired': 'Host name is required.',
+  'vault.hosts.localWelcome.title': 'Connect to your first host',
+  'vault.hosts.localWelcome.description': 'Add or import a host to start using SSH and SFTP. You don’t need an OrbitSSH account.',
   'vault.hosts.empty.title': 'Set up your hosts',
   'vault.hosts.empty.desc': 'Save hosts to quickly connect to your servers, VMs, and containers.',
   'deepLink.ssh.invalid': 'Invalid ssh:// link',

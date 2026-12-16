@@ -397,7 +397,8 @@ export const enAiMessages: Messages = {
   // AI Default Agent
   'ai.defaultAgent': 'Default Agent',
   'ai.defaultAgent.description': 'Agent to use when starting a new AI session',
-  'ai.defaultAgent.catty': 'OrbitSSH (Built-in)',
+  'ai.defaultAgent.cattyProvider': "Uses your configured model",
+  'ai.defaultAgent.catty': "Terminal assistant",
   'ai.defaultAgent.unavailable': 'Unavailable',
   'ai.toolAccess.title': 'Tool Access',
   'ai.toolAccess.mode': 'OrbitSSH Access Mode',
