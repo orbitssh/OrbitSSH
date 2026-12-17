@@ -830,3 +830,19 @@ test('ChatMessageList tints user prompt bubbles with theme accent while keeping 
 
   await act(async () => { renderer!.unmount(); });
 });
+
+test("ChatMessageList presents old OpenCode tool labels without rewriting the recorded tool name", () => {
+  const name = "netcatty-remote-hosts_sftp_mkdir";
+  const messages: ChatMessage[] = [{
+    id: "old-result", role: "tool", content: "", timestamp: 1,
+    toolResults: [{ toolCallId: "mkdir-1", toolName: name, content: "directory created" }],
+  }];
+  const markup = renderToStaticMarkup(
+    <I18nProvider locale="en">
+      <TooltipProvider><ChatMessageList messages={messages} /></TooltipProvider>
+    </I18nProvider>,
+  );
+  assert.match(markup, /OrbitSSH · Create remote directory/);
+  assert.doesNotMatch(markup, /netcatty-remote-hosts/);
+  assert.equal(messages[0].toolResults?.[0]?.toolName, name);
+});

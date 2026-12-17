@@ -1,6 +1,21 @@
 import type { Messages } from '../types';
 
 export const zhCNAiMessages: Messages = {
+  'ai.toolDisplay.builtIn': "OrbitSSH 内置工具",
+  'ai.toolDisplay.terminalExecute': "执行终端命令",
+  'ai.toolDisplay.terminalStart': "启动终端任务",
+  'ai.toolDisplay.terminalPoll': "查看终端任务进度",
+  'ai.toolDisplay.terminalStop': "停止终端任务",
+  'ai.toolDisplay.terminalRead': "读取终端输出",
+  'ai.toolDisplay.loadTools': "加载内置工具",
+  'ai.toolDisplay.getEnvironment': "获取会话信息",
+  'ai.toolDisplay.openHost': "打开已保存的主机",
+  'ai.toolDisplay.makeDirectory': "创建远程目录",
+  'ai.toolDisplay.listFiles': "列出远程文件",
+  'ai.toolDisplay.uploadFile': "上传文件",
+  'ai.toolDisplay.downloadFile': "下载文件",
+  'ai.toolDisplay.listForwardRules': "查看端口转发规则",
+  'ai.toolDisplay.createForwardRule': "创建端口转发规则",
   'ai.grok.chooseModeAndSend': '选择 Grok 模式并发送…',
   'ai.chat.iterationLimitReached': '已达到工具循环上限（{limit} 次迭代）。你可以在此对话中继续，正在运行的终端任务不会停止。',
   'ai.chat.continue': '继续',

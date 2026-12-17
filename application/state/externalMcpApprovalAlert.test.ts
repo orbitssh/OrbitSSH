@@ -88,3 +88,19 @@ test('always approval alerts notify even while a window may be focused', () => {
     whenUnfocused: false,
   }]);
 });
+
+test('a namespaced built-in approval has a display name without changing the requested tool or deduplication id', () => {
+  const toolName = 'netcatty-remote-hosts_sftp_mkdir';
+  const dedupeKey = 'mcp_approval_namespaced';
+  const calls: Array<{ body: string; dedupeKey: string }> = [];
+  const request = {
+    toolName, dedupeKey, mode: 'always' as const,
+    t: (key: string, values?: Parameters<typeof t>[1]) =>
+      key === 'ai.toolDisplay.makeDirectory' ? 'Create remote directory' : t(key, values),
+    notify: (payload: { body: string; dedupeKey: string }) => calls.push(payload),
+  };
+  assert.equal(presentExternalMcpApprovalNotification(request), true);
+  assert.equal(calls[0].body, 'OrbitSSH · Create remote directory is waiting for approval');
+  assert.equal(calls[0].dedupeKey, dedupeKey);
+  assert.equal(request.toolName, toolName);
+});

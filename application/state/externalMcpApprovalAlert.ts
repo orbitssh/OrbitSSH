@@ -1,3 +1,4 @@
+import { formatAiToolDisplayName } from '../i18n/aiToolDisplayName';
 import type { ApprovalRequest } from '../../infrastructure/ai/shared/approvalGate';
 import toolNameIndex from '../../infrastructure/ai/harness/generated/toolNameIndex.json';
 import { netcattyBridge } from '../../infrastructure/services/netcattyBridge';
@@ -45,7 +46,7 @@ export function presentExternalMcpApprovalNotification(options: {
   notify: (payload: ExternalMcpApprovalNotification) => void;
 }): boolean {
   if (options.mode === 'off') return false;
-  const tool = externalMcpApprovalToolLabel(options.toolName);
+  const tool = formatAiToolDisplayName(externalMcpApprovalToolLabel(options.toolName), options.t);
   const host = options.hostLabel?.trim() || '';
   const body = host
     ? options.t('ai.externalMcp.approvalAlert.notificationBodyOnHost', { tool, host })

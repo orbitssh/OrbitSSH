@@ -1,6 +1,21 @@
 import type { Messages } from '../types';
 
 export const ruAiMessages: Messages = {
+  'ai.toolDisplay.builtIn': "Встроенные инструменты OrbitSSH",
+  'ai.toolDisplay.terminalExecute': "Выполнить команду в терминале",
+  'ai.toolDisplay.terminalStart': "Запустить задачу в терминале",
+  'ai.toolDisplay.terminalPoll': "Проверить статус задачи",
+  'ai.toolDisplay.terminalStop': "Остановить задачу в терминале",
+  'ai.toolDisplay.terminalRead': "Читать вывод терминала",
+  'ai.toolDisplay.loadTools': "Загрузить встроенные инструменты",
+  'ai.toolDisplay.getEnvironment': "Получить сведения о сеансе",
+  'ai.toolDisplay.openHost': "Открыть сохранённый хост",
+  'ai.toolDisplay.makeDirectory': "Создать удалённый каталог",
+  'ai.toolDisplay.listFiles': "Показать удалённые файлы",
+  'ai.toolDisplay.uploadFile': "Загрузить файл на сервер",
+  'ai.toolDisplay.downloadFile': "Скачать файл",
+  'ai.toolDisplay.listForwardRules': "Показать правила переадресации портов",
+  'ai.toolDisplay.createForwardRule': "Создать правило переадресации портов",
   'ai.grok.chooseModeAndSend': 'Выбрать режим Grok и отправить…',
   'ai.chat.iterationLimitReached': 'Достигнут лимит цикла инструментов ({limit} итераций). Можно продолжить в этом чате. Запущенные задачи терминала не останавливаются.',
   'ai.chat.continue': 'Продолжить',

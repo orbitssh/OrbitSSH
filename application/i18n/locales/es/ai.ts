@@ -1,6 +1,21 @@
 import type { Messages } from '../types';
 
 export const esAiMessages: Messages = {
+  'ai.toolDisplay.builtIn': "Herramientas integradas de OrbitSSH",
+  'ai.toolDisplay.terminalExecute': "Ejecutar comando en terminal",
+  'ai.toolDisplay.terminalStart': "Iniciar tarea de terminal",
+  'ai.toolDisplay.terminalPoll': "Consultar tarea de terminal",
+  'ai.toolDisplay.terminalStop': "Detener tarea de terminal",
+  'ai.toolDisplay.terminalRead': "Leer salida de terminal",
+  'ai.toolDisplay.loadTools': "Cargar herramientas integradas",
+  'ai.toolDisplay.getEnvironment': "Consultar el contexto de la sesión",
+  'ai.toolDisplay.openHost': "Abrir un host guardado",
+  'ai.toolDisplay.makeDirectory': "Crear directorio remoto",
+  'ai.toolDisplay.listFiles': "Listar archivos remotos",
+  'ai.toolDisplay.uploadFile': "Subir archivo",
+  'ai.toolDisplay.downloadFile': "Descargar archivo",
+  'ai.toolDisplay.listForwardRules': "Listar reglas de reenvío de puertos",
+  'ai.toolDisplay.createForwardRule': "Crear regla de reenvío de puertos",
   'ai.grok.chooseModeAndSend': 'Elegir el modo de Grok y enviar…',
   'ai.chat.iterationLimitReached': 'Se alcanzó el límite del bucle de herramientas ({limit} iteraciones). Puedes continuar en este chat. Las tareas de terminal en ejecución no se detienen.',
   'ai.chat.continue': 'Continuar',

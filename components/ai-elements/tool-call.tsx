@@ -5,6 +5,7 @@ import { Check, ChevronDown, ChevronRight, CheckCircle2, Copy, Loader2, Monitor,
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
+import { formatAiToolDisplayName } from '../../application/i18n/aiToolDisplayName';
 import { useI18n } from '../../application/i18n/I18nProvider';
 import { cancelApprovalTimeout } from '../../infrastructure/ai/shared/approvalGate';
 import { extractRemoteDesktopPendingLabel } from '../ai/toolArtifacts/remoteDesktopToolArtifact';
@@ -123,12 +124,12 @@ export function extractDisplayCommand(args: Record<string, unknown> | undefined)
         return inner;
       }
     }
-    if (sub === 'job-poll') return 'netcatty: poll job';
-    if (sub === 'job-stop') return 'netcatty: stop job';
-    if (sub === 'session') return 'netcatty: inspect session';
-    if (sub === 'env') return 'netcatty: list sessions';
-    if (sub === 'status') return 'netcatty: status';
-    if (sub) return `netcatty: ${sub}`;
+    if (sub === 'job-poll') return 'OrbitSSH · Poll job';
+    if (sub === 'job-stop') return 'OrbitSSH · Stop job';
+    if (sub === 'session') return 'OrbitSSH · Inspect session';
+    if (sub === 'env') return 'OrbitSSH · List sessions';
+    if (sub === 'status') return 'OrbitSSH · Status';
+    if (sub) return `OrbitSSH · ${sub}`;
   }
 
   return cmdString;
@@ -514,7 +515,7 @@ export const ToolCall = ({
             <span className="truncate font-medium">{remoteDesktopPending.label}</span>
           </span>
         ) : (
-          <span className="font-mono text-muted-foreground/70 truncate">{name}</span>
+          <span className="text-muted-foreground/80 truncate">{formatAiToolDisplayName(name, t)}</span>
         )}
         <span className="flex-1" />
         {/* Approval badge for resolved approvals */}

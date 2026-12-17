@@ -1,6 +1,21 @@
 import type { Messages } from '../types';
 
 export const enAiMessages: Messages = {
+  'ai.toolDisplay.builtIn': "OrbitSSH built-in tools",
+  'ai.toolDisplay.terminalExecute': "Run terminal command",
+  'ai.toolDisplay.terminalStart': "Start terminal task",
+  'ai.toolDisplay.terminalPoll': "Check terminal task",
+  'ai.toolDisplay.terminalStop': "Stop terminal task",
+  'ai.toolDisplay.terminalRead': "Read terminal output",
+  'ai.toolDisplay.loadTools': "Load built-in tools",
+  'ai.toolDisplay.getEnvironment': "Get session context",
+  'ai.toolDisplay.openHost': "Open saved host",
+  'ai.toolDisplay.makeDirectory': "Create remote directory",
+  'ai.toolDisplay.listFiles': "List remote files",
+  'ai.toolDisplay.uploadFile': "Upload file",
+  'ai.toolDisplay.downloadFile': "Download file",
+  'ai.toolDisplay.listForwardRules': "List port forwarding rules",
+  'ai.toolDisplay.createForwardRule': "Create port forwarding rule",
   'ai.grok.chooseModeAndSend': 'Choose Grok mode and send…',
   'ai.chat.iterationLimitReached': 'Tool-loop limit ({limit} iterations) reached. You can continue in this chat. Running terminal jobs are not stopped.',
   'ai.chat.continue': 'Continue',

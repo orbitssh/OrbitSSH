@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { I18nProvider } from '../../application/i18n/I18nProvider';
+import { TooltipProvider } from '../ui/tooltip';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -12,6 +16,7 @@ import {
   isNestedInteractiveApprovalTarget,
   MAX_TOOL_COMMAND_TOOLTIP_CHARS,
   truncateToolCommandTooltip,
+  ToolCall,
 } from './tool-call';
 
 const toolCallSource = readFileSync(
@@ -45,7 +50,7 @@ test('codex Skills+CLI session subcommand -> friendly title', () => {
     extractDisplayCommand({
       command: `/bin/zsh -lc '"/abs/netcatty-tool-cli" session --session X'`,
     }),
-    'netcatty: inspect session',
+    'OrbitSSH · Inspect session',
   );
 });
 
@@ -81,7 +86,7 @@ test('netcatty-tool-cli.cmd wrapper still unwraps to remote command', () => {
 });
 
 test('netcatty-tool-cli env -> list sessions', () => {
-  assert.equal(extractDisplayCommand({ command: 'netcatty-tool-cli env' }), 'netcatty: list sessions');
+  assert.equal(extractDisplayCommand({ command: 'netcatty-tool-cli env' }), 'OrbitSSH · List sessions');
 });
 
 test('array shell-wrap shape still unwraps (regression)', () => {
@@ -218,4 +223,23 @@ test('args overflow block re-arms review timers on scroll/wheel while pending', 
     toolCallSource,
     /onScroll=\{isPendingApproval \? markReviewing : undefined\}[\s\S]{0,80}onWheel=\{isPendingApproval \? markReviewing : undefined\}[\s\S]{0,80}JSON\.stringify\(args/,
   );
+});
+
+test('pending built-in tool approval shows the branded action and preserves the command', () => {
+  const approvalId = 'mcp_approval_original';
+  const mark = renderToStaticMarkup(
+    <I18nProvider locale="en"><TooltipProvider>
+      <ToolCall name="netcatty-remote-hosts_sftp_mkdir" approvalId={approvalId}
+        approvalStatus="pending" args={{ path: "new-folder" }} />
+    </TooltipProvider></I18nProvider>,
+  );
+  assert.match(mark, /OrbitSSH · Create remote directory/);
+  assert.doesNotMatch(mark, /netcatty-remote-hosts/);
+  const withCommand = renderToStaticMarkup(
+    <I18nProvider locale="en"><TooltipProvider>
+      <ToolCall name="netcatty-remote-hosts_terminal_execute" approvalId={approvalId}
+        approvalStatus="pending" args={{ command: "printf example" }} />
+    </TooltipProvider></I18nProvider>,
+  );
+  assert.match(withCommand, /printf example/);
 });

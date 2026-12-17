@@ -1,6 +1,21 @@
 import type { Messages } from '../types';
 
 export const zhTWAiMessages: Messages = {
+  'ai.toolDisplay.builtIn': "OrbitSSH 內建工具",
+  'ai.toolDisplay.terminalExecute': "執行終端機指令",
+  'ai.toolDisplay.terminalStart': "啟動終端機工作",
+  'ai.toolDisplay.terminalPoll': "查看終端機工作進度",
+  'ai.toolDisplay.terminalStop': "停止終端機工作",
+  'ai.toolDisplay.terminalRead': "讀取終端機輸出",
+  'ai.toolDisplay.loadTools': "載入內建工具",
+  'ai.toolDisplay.getEnvironment': "取得工作階段資訊",
+  'ai.toolDisplay.openHost': "開啟已儲存的主機",
+  'ai.toolDisplay.makeDirectory': "建立遠端目錄",
+  'ai.toolDisplay.listFiles': "列出遠端檔案",
+  'ai.toolDisplay.uploadFile': "上傳檔案",
+  'ai.toolDisplay.downloadFile': "下載檔案",
+  'ai.toolDisplay.listForwardRules': "查看連接埠轉送規則",
+  'ai.toolDisplay.createForwardRule': "建立連接埠轉送規則",
   'ai.grok.chooseModeAndSend': '選擇 Grok 模式並傳送…',
   'ai.chat.iterationLimitReached': '已達到工具迴圈上限（{limit} 次迭代）。你可以在此對話中繼續，正在執行的終端工作不會停止。',
   'ai.chat.continue': '繼續',
