@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -26,6 +27,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -122,7 +124,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        enableEdgeToEdge()
+        // Midnight stays dark even when Android's system theme is light.
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(OrbitMidnight.Stage.toArgb()),
+        )
         vault = LocalWorkspaceVault(this)
         configured = vault.isConfigured()
         val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
@@ -130,7 +136,7 @@ class MainActivity : ComponentActivity() {
         else @Suppress("DEPRECATION") registerReceiver(screenOff, filter)
         setContent {
             OrbitMidnightTheme {
-                Box(Modifier.fillMaxSize().background(OrbitMidnight.Stage)
+                Box(Modifier.fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
                     if (workspace == null) {
                         LockPage(configured, busy, error, ::unlock)

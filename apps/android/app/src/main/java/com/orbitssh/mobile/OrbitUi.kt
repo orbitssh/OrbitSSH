@@ -69,7 +69,10 @@ fun OrbitMidnightTheme(content: @Composable () -> Unit) {
         surfaceVariant = OrbitMidnight.Control, onSurfaceVariant = OrbitMidnight.Secondary,
         outline = OrbitMidnight.Leader, outlineVariant = OrbitMidnight.Leader,
         error = Color(0xFFFFB4AB), onError = OrbitMidnight.Stage,
-    ), shapes = Shapes(small = ControlShape, medium = PanelShape, large = RoundedCornerShape(16.dp)), content = content)
+    ), shapes = Shapes(small = ControlShape, medium = PanelShape, large = RoundedCornerShape(16.dp))) {
+        // The palette alone does not set a default text color for plain layouts.
+        Surface(Modifier.fillMaxSize(), color = OrbitMidnight.Stage, contentColor = OrbitMidnight.Text, content = content)
+    }
 }
 
 @Composable
