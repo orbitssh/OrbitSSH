@@ -118,12 +118,14 @@ fun OrbitApp(hosts: List<OrbitHostUi>, sessions: List<OrbitSessionUi>, onAddHost
     val visible = remember(hosts, search, filter) { filteredSavedHosts(hosts, search, filter) }
     val hostsById = remember(hosts) { hosts.associateBy(OrbitHostUi::id) }
     Column(Modifier.fillMaxSize().background(OrbitMidnight.Stage)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(OrbitMidnight.Panel).padding(horizontal = OrbitMidnight.Page),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Image(painterResource(R.drawable.orbitssh_logo), null, Modifier.size(28.dp))
-            Text("OrbitSSH", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (selected != Tab.HOSTS) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(OrbitMidnight.Panel).padding(horizontal = OrbitMidnight.Page),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Image(painterResource(R.drawable.orbitssh_logo), null, Modifier.size(28.dp))
+                Text("OrbitSSH", color = OrbitMidnight.Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            HorizontalDivider(color = OrbitMidnight.Leader)
         }
-        HorizontalDivider(color = OrbitMidnight.Leader)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(OrbitMidnight.Page),
             verticalArrangement = Arrangement.spacedBy(0.dp)) {
             when (selected) {
@@ -235,7 +237,7 @@ private fun OrbitHostUi.displayEndpoint(): String {
 private fun PageHeader(title: String, subtitle: String? = null, action: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = OrbitMidnight.Title)
+            Text(title, color = OrbitMidnight.Ink, style = OrbitMidnight.Title)
             if (subtitle != null) Text(subtitle, color = OrbitMidnight.Secondary, style = MaterialTheme.typography.bodySmall)
         }
         action?.invoke()
@@ -333,7 +335,7 @@ private fun RowMark(mark: Mark) {
 @Composable
 private fun RowText(label: String, subtitle: String?, modifier: Modifier, mono: Boolean = true) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(label, color = OrbitMidnight.Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         subtitle?.let { Text(it, style = if (mono) OrbitMidnight.Datum else MaterialTheme.typography.bodySmall,
             color = OrbitMidnight.Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis) }
     }
