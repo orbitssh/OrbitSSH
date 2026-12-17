@@ -92,6 +92,21 @@ const { execFile } = require("node:child_process");
 // Separate profile selection from renderer loading. In particular, source
 // builds serving dist/ still need a non-production profile.
 const { configureAppProfile } = require("./appProfile.cjs");
+const { configureOrbitStaging } = require("./orbitStaging.cjs");
+let stagingOrigin;
+try {
+  stagingOrigin = configureOrbitStaging({
+    dist: path.resolve(__dirname, "../dist"),
+    packaged: app.isPackaged,
+    packageOrigin: require("../package.json").orbitEmergencyStagingOrigin,
+    hasDevServer: !app.isPackaged && Boolean(process.env.VITE_DEV_SERVER_URL),
+  });
+} catch {
+  // Fail before opening any renderer/profile, even when the staged bundle is incomplete.
+  electronModule.dialog?.showErrorBox?.("OrbitSSH", "The emergency staging build configuration could not be verified.");
+  app.exit(1);
+  return;
+}
 const { applyPortableDataDirectory } = require("./portableData.cjs");
 const {
   LOCK_FILE, withoutHandoffArgs, createWorkspacePaths, consumeWorkspaceHandoff,
@@ -129,7 +144,7 @@ const {
 } = require("./bridges/orbitBackupProtection.cjs");
 const workspaceProtection = createOrbitBackupProtection((url, options) => electronModule.net.fetch(url, options));
 const { isDev, effectiveDevServerUrl } = configureAppProfile(app, process.env.VITE_DEV_SERVER_URL, (primary) => {
-  portableData = applyPortableDataDirectory({ app });
+  portableData = stagingOrigin ? null : applyPortableDataDirectory({ app });
   const paths = portableData ? null : createWorkspacePaths(primary);
   if (paths) {
     fs.mkdirSync(paths.handoffs, { recursive: true, mode: 0o700 });
@@ -141,7 +156,7 @@ const { isDev, effectiveDevServerUrl } = configureAppProfile(app, process.env.VI
   gotLock = acquireWorkspaceLock(app, process.argv);
   if (!gotLock) return null;
   if (!paths) return portableData.dataDirectory;
-  if (process.platform === "darwin" && app.isPackaged) {
+  if (!stagingOrigin && process.platform === "darwin" && app.isPackaged) {
     try {
       const appData = app.getPath("appData");
       const expected = path.join(require("node:os").userInfo().homedir, "Library", "Application Support");
@@ -166,7 +181,7 @@ const { isDev, effectiveDevServerUrl } = configureAppProfile(app, process.env.VI
   workspaceHandoff = consumeWorkspaceHandoff(paths, process.argv);
   managedWorkspace = paths;
   return workspaceHandoff ? paths.cover : paths.primary;
-});
+}, { stagingOrigin });
 if (!gotLock) {
   app.quit();
   return;
@@ -873,7 +888,7 @@ async function createAndShowMainWindow() {
   return mainWindowStartupPromise;
 }
 
-let sshDeepLinkEnabled = readSshDeepLinkEnabledPreference({ app });
+let sshDeepLinkEnabled = !stagingOrigin && readSshDeepLinkEnabledPreference({ app });
 // PuTTY-style CLI args (-ssh user@host -P 22 -pw pass) are an explicit launch
 // method for bastion/PAM callers (#3044). They must connect even when Netcatty
 // is not the registered ssh:// protocol client (or that registration failed),
@@ -894,12 +909,12 @@ let flushingOpenTerminalPaths = false;
 // Only scheme-originated requests are invalidated by the protocol preference.
 let sshSchemeDeliveryGeneration = 0;
 
-let jmsDeepLinkEnabled = readJmsDeepLinkEnabledPreference({ app });
+let jmsDeepLinkEnabled = !stagingOrigin && readJmsDeepLinkEnabledPreference({ app });
 const pendingJmsDeepLinkUrls = jmsDeepLinkEnabled ? collectJmsDeepLinkUrls(process.argv) : [];
 let flushingJmsDeepLinks = false;
 let jmsDeepLinkDeliveryGeneration = 0;
 
-let explorerContextMenuEnabled = resolveExplorerContextMenuEnabled({ app }).enabled === true;
+let explorerContextMenuEnabled = !stagingOrigin && resolveExplorerContextMenuEnabled({ app }).enabled === true;
 
 function queueSshDeepLink(rawUrl, { viaCommandLine = false, tabName } = {}) {
   if (!viaCommandLine && !sshDeepLinkEnabled) return;
@@ -953,6 +968,7 @@ function dropSchemePendingDeepLinks() {
 }
 
 ipcMain?.handle?.("netcatty:deepLink:ssh:setEnabled", async (_event, payload) => {
+  if (stagingOrigin) return { enabled: false, supported: false };
   const enabled = payload?.enabled !== false;
   const result = updateSshDeepLinkEnabledPreference({
     currentEnabled: sshDeepLinkEnabled,
@@ -977,6 +993,7 @@ function queueJmsDeepLink(rawUrl) {
 }
 
 ipcMain?.handle?.("netcatty:deepLink:jms:setEnabled", async (_event, payload) => {
+  if (stagingOrigin) return { enabled: false, supported: false };
   const enabled = payload?.enabled !== false;
   const result = updateJmsDeepLinkEnabledPreference({
     currentEnabled: jmsDeepLinkEnabled,
@@ -995,6 +1012,7 @@ ipcMain?.handle?.("netcatty:deepLink:jms:setEnabled", async (_event, payload) =>
 ipcMain?.handle?.("netcatty:deepLink:jms:getEnabled", async () => jmsDeepLinkEnabled);
 
 ipcMain?.handle?.("netcatty:explorerContextMenu:setEnabled", async (_event, payload) => {
+  if (stagingOrigin) return { enabled: false, supported: false };
   const enabled = payload?.enabled !== false;
   const launchSpec = resolveExplorerContextMenuLaunchSpec();
   const result = updateExplorerContextMenuEnabledPreference({
@@ -1021,7 +1039,7 @@ ipcMain?.handle?.("netcatty:explorerContextMenu:getEnabled", async () => ({
   supported: process.platform === "win32",
 }));
 
-if (ipcMain) registerAutoLaunchHandlers(ipcMain, { app });
+if (ipcMain && !stagingOrigin) registerAutoLaunchHandlers(ipcMain, { app });
 
 // Cold-start only: true when the OS login item launched us hidden (--hidden
 // on Windows, wasOpenedAsHidden on macOS). Consumed exactly once by whichever
@@ -1510,7 +1528,7 @@ function showStartupError(err) {
     perfTrace.mark("main:when-ready");
     registerAppProtocol();
     registerMediaProtocol();
-    const initialSshDeepLinkPreference = applyInitialSshDeepLinkPreference({
+    const initialSshDeepLinkPreference = stagingOrigin ? { enabled: false } : applyInitialSshDeepLinkPreference({
       enabled: sshDeepLinkEnabled,
       applyPreference: (enabled) => applySshProtocolClientPreference({ app, enabled, isDev }),
       // Failed protocol registration must not drop command-line launch intents
@@ -1590,7 +1608,7 @@ function showStartupError(err) {
     });
     appLockController.syncIdleTimer?.();
 
-    const initialJmsDeepLinkPreference = applyInitialJmsDeepLinkPreference({
+    const initialJmsDeepLinkPreference = stagingOrigin ? { enabled: false } : applyInitialJmsDeepLinkPreference({
       enabled: jmsDeepLinkEnabled,
       applyPreference: (enabled) => applyJmsProtocolClientPreference({ app, enabled, isDev }),
       clearPending: () => {
@@ -1601,7 +1619,7 @@ function showStartupError(err) {
     jmsDeepLinkEnabled = initialJmsDeepLinkPreference.enabled;
 
     const explorerLaunchSpec = resolveExplorerContextMenuLaunchSpec();
-    const initialExplorerContextMenuPreference = applyInitialExplorerContextMenuPreference({
+    const initialExplorerContextMenuPreference = stagingOrigin ? { enabled: false } : applyInitialExplorerContextMenuPreference({
       app,
       executablePath: explorerLaunchSpec.executablePath,
       appArgs: explorerLaunchSpec.appArgs,

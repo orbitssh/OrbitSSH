@@ -1,4 +1,5 @@
 /* eslint-disable no-undef */
+const { isOrbitStaging } = require("../../orbitStaging.cjs");
 function createExternalWindowApi(ctx) {
   with (ctx) {
     const fallbackBrowserWindows = new Set();
@@ -159,6 +160,7 @@ function createExternalWindowApi(ctx) {
      * available.
      */
     async function tryOpenExternalWithFallback(shell, url, options = {}) {
+      if (isOrbitStaging()) return;
       if (!url || typeof url !== "string" || !/^https?:/i.test(url)) {
         throw new Error("openExternal: invalid URL");
       }
@@ -200,6 +202,7 @@ function createExternalWindowApi(ctx) {
     
     function createExternalOnlyWindowOpenHandler(shell, options = {}) {
       return (details) => {
+        if (isOrbitStaging()) return { action: "deny" };
         const targetUrl = details?.url;
         if (targetUrl && typeof targetUrl === "string" && /^https?:/i.test(targetUrl)) {
           // Run async fallback path without blocking the window-open decision.
@@ -242,6 +245,7 @@ function createExternalWindowApi(ctx) {
       };
     
       return (details) => {
+        if (isOrbitStaging()) return { action: "deny" };
         const targetUrl = details?.url;
         const currentIcon = resolveAppIconFromOptions({ appIcon, getAppIcon });
         if (!targetUrl || typeof targetUrl !== "string" || !/^https?:/i.test(targetUrl)) {

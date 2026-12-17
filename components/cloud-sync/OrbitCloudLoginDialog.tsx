@@ -1,3 +1,4 @@
+import { ORBIT_EMERGENCY_STAGING_ORIGIN } from '../../domain/orbitCloudBackup';
 import { useI18n } from '../../application/i18n/I18nProvider';
 import { useOrbitCloudLogin, type OrbitCloudLoginOptions } from '../../application/state/useOrbitCloudLogin';
 import { Button } from '../ui/button';
@@ -22,6 +23,9 @@ export function OrbitCloudLoginDialog(props: OrbitCloudLoginOptions) {
           <img src="/icon.png" alt="" className="mb-2 h-11 w-11 self-center sm:self-start" />
           <DialogTitle className="text-xl">{t('cloudSync.orbit.loginTitle')}</DialogTitle>
           <DialogDescription>
+            {ORBIT_EMERGENCY_STAGING_ORIGIN && (
+              <span className="mb-2 block font-medium">STAGING · Test accounts only / 仅限测试账号</span>
+            )}
             {challenge ? t('cloudSync.orbit.verifyDescription') : (
               <>{t('cloudSync.orbit.loginHint')}{' '}{t('cloudSync.orbit.entryNote')}</>
             )}

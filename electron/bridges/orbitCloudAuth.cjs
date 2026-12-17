@@ -2,11 +2,11 @@ const { pbkdf2 } = require("node:crypto");
 const { promisify } = require("node:util");
 
 const derive = promisify(pbkdf2);
-const ORBIT_CLOUD_ORIGIN = "https://orbitssh.com";
+const { PRODUCTION_ORIGIN: ORBIT_CLOUD_ORIGIN, orbitCloudOrigin } = require("../orbitStaging.cjs");
 const BACKUP_PATH = "/api/sync/desktop/v1/vault";
 const MFA_METHODS = new Set(["totp", "yubiotp"]);
 
-function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
+function createOrbitCloudAuth(fetch, origin = orbitCloudOrigin()) {
   async function request(path, { body, token, locale, method = "POST" } = {}) {
     let response;
     try {
@@ -58,6 +58,10 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
     async login(input) {
       const email = typeof input?.email === "string" ? input.email.trim().toLowerCase() : "";
       const password = input?.password;
+      if (origin !== ORBIT_CLOUD_ORIGIN &&
+          !/@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:invalid|test)$/.test(email)) {
+        throw new Error("BAD_CREDENTIALS");
+      }
       if (!email || email.length > 320 || typeof password !== "string" || !password || password.length > 4096) {
         throw new Error("BAD_CREDENTIALS");
       }
@@ -65,7 +69,7 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
       let data;
       try {
         data = await request("/api/auth/login", {
-          body: { email, authKey: key.toString("base64"), deviceName: "OrbitSSH Desktop" },
+          body: { email, authKey: key.toString("base64"), deviceName: origin === ORBIT_CLOUD_ORIGIN ? "OrbitSSH Desktop" : "OrbitSSH Emergency Stage" },
           locale: input.locale,
         });
       } finally {

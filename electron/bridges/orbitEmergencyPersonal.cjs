@@ -1,4 +1,4 @@
-const { ORBIT_CLOUD_ORIGIN } = require('./orbitCloudAuth.cjs');
+const { orbitCloudOrigin } = require("../orbitStaging.cjs");
 const BASE = '/api/sync/mobile/v1/personal-hosts';
 const ETAG = /^"[A-Za-z0-9_-]{1,128}"$/;
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -41,7 +41,7 @@ function createOrbitEmergencyPersonal(fetchCloud) {
     const deadline = AbortSignal.timeout(12000);
     const active = signal ? AbortSignal.any([deadline,signal]) : deadline;
     let response;
-    try { response = await fetchCloud(ORBIT_CLOUD_ORIGIN+path,{method,headers,body,credentials:'omit',redirect:'error', cache:'no-store',signal:active}); }
+    try { response = await fetchCloud(orbitCloudOrigin()+path,{method,headers,body,credentials:'omit',redirect:'error', cache:'no-store',signal:active}); }
     catch { fail(active.aborted ? 'CANCELLED' : 'UNAVAILABLE'); }
     const cancel = () => { try { Promise.resolve(response.body?.cancel()).catch(() => {}); } catch {} };
     if (active.aborted) { cancel(); fail('CANCELLED'); }

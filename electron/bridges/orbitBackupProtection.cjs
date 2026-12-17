@@ -1,11 +1,11 @@
-const { ORBIT_CLOUD_ORIGIN } = require("./orbitCloudAuth.cjs");
+const { orbitCloudOrigin } = require("../orbitStaging.cjs");
 
 const TICKET = /^[A-Za-z0-9_-]{43}$/;
 const HIDE_HOURS = new Set([0, 24, 72, 168, 720]);
 const DEFAULT_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 const DEFAULT_ONLINE_POLL_MS = 5_000;
 
-function createOrbitBackupProtection(fetch, origin = ORBIT_CLOUD_ORIGIN) {
+function createOrbitBackupProtection(fetch, origin = orbitCloudOrigin()) {
   function request(path, token, body) {
     return fetch(new URL(path, origin).href, {
       method: "POST",

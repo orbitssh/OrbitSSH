@@ -3,6 +3,12 @@ const { etExtraResources } = require('./scripts/et-extra-resources.cjs');
 const releaseRepository = require('./infrastructure/config/releaseRepository.json');
 const nodeProcess = require('node:process');
 const processEnv = nodeProcess.env;
+const path = require('node:path');
+const { parseStagingOrigin, readRendererStage } = require('./electron/orbitStaging.cjs');
+const stagingOrigin = parseStagingOrigin(processEnv.ORBIT_EMERGENCY_STAGING_ORIGIN);
+if (readRendererStage(path.join(__dirname, 'dist')) !== stagingOrigin) {
+    throw new Error('OrbitSSH staging packaging requires a matching Vite build');
+}
 const includeWindowsHelloHelper = processEnv.NETCATTY_SKIP_WINDOWS_HELLO_HELPER !== '1';
 
 // IronRDP WASM and the AudioWorklet script are bundled into dist/ by Vite, so
@@ -20,10 +26,14 @@ const REMOTE_DESKTOP_DUPLICATE_EXCLUSIONS = [
  * @type {import('electron-builder').Configuration}
  */
 module.exports = {
-    appId: 'com.orbitssh.desktop',
-    productName: 'OrbitSSH',
+    appId: stagingOrigin ? 'com.orbitssh.desktop.emergency.stage' : 'com.orbitssh.desktop',
+    productName: stagingOrigin ? 'OrbitSSH Emergency Stage' : 'OrbitSSH',
+    ...(stagingOrigin ? {
+        executableName: 'orbitssh-emergency-stage',
+        extraMetadata: { name: 'orbitssh-emergency-stage', orbitEmergencyStagingOrigin: stagingOrigin },
+    } : {}),
     artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
-    protocols: [
+    protocols: stagingOrigin ? [] : [
         {
             name: 'SSH URL',
             schemes: ['ssh']
@@ -53,7 +63,7 @@ module.exports = {
     npmRebuild: true,
     directories: {
         buildResources: 'build',
-        output: 'release'
+        output: stagingOrigin ? 'release-emergency-stage' : 'release'
     },
     files: [
         'dist/**/*',
@@ -408,7 +418,7 @@ module.exports = {
         artifactName: '${productName}-${version}-portable-${os}-${arch}.${ext}',
     },
     nsis: {
-        include: 'build/installer.nsh',
+        include: stagingOrigin ? null : 'build/installer.nsh',
         oneClick: false,
         perMachine: false,
         allowElevation: true,
@@ -417,7 +427,7 @@ module.exports = {
         // and updates never recreate a shortcut the user deleted or opted out of.
         createDesktopShortcut: false,
         createStartMenuShortcut: true,
-        shortcutName: 'OrbitSSH'
+        shortcutName: stagingOrigin ? 'OrbitSSH Emergency Stage' : 'OrbitSSH'
     },
     linux: {
         // Linux .deb/.rpm/AppImage icons come from build/icons/* (see
@@ -468,5 +478,5 @@ module.exports = {
         afterInstall: 'scripts/linux/after-install.tpl',
         afterRemove: 'scripts/linux/after-remove.tpl',
     },
-    publish: { provider: 'github', ...releaseRepository }
+    publish: stagingOrigin ? null : { provider: 'github', ...releaseRepository }
 };

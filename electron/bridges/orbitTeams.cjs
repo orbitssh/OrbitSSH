@@ -2,7 +2,7 @@ const { MOBILE_TEAM_COMMANDS, runTeamMobile } = require("./orbitTeamMobile.cjs")
 "use strict";
 
 const { randomBytes } = require("node:crypto");
-const { ORBIT_CLOUD_ORIGIN } = require("./orbitCloudAuth.cjs");
+const { orbitCloudOrigin } = require("../orbitStaging.cjs");
 const {
   createIdentity, restoreIdentity, deriveAccountKey, sealFor, openTeamKey, newInviteCode,
   inviteSecrets, sealInvite, openInvite, inviteTag, fingerprint,
@@ -78,7 +78,7 @@ async function readJson(response) {
   }
 }
 
-function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost, teamMobileEnabled = () => false }) {
+function createOrbitTeams({ fetch, trust, origin = orbitCloudOrigin(), openHost, teamMobileEnabled = () => false }) {
   const sessions = new Map();
   const inFlight = new Map();
   const background = new WeakSet();

@@ -1,6 +1,9 @@
 import type { WebDAVConfig } from './sync';
 
-const ORBIT_CLOUD_ORIGIN = 'https://orbitssh.com';
+declare const __ORBIT_STAGE_ORIGIN__: string | null;
+export const ORBIT_EMERGENCY_STAGING_ORIGIN =
+  typeof __ORBIT_STAGE_ORIGIN__ === 'undefined' ? null : __ORBIT_STAGE_ORIGIN__;
+const ORBIT_CLOUD_ORIGIN = ORBIT_EMERGENCY_STAGING_ORIGIN ?? 'https://orbitssh.com';
 const ORBIT_CLOUD_ENDPOINT = `${ORBIT_CLOUD_ORIGIN}/api/sync/desktop/v1/vault`;
 export const ORBIT_CLOUD_ACCOUNT_URL = `${ORBIT_CLOUD_ORIGIN}/account.html`;
 

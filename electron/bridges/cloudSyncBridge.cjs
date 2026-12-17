@@ -352,11 +352,14 @@ const wrapS3Error = (operation, error, config) => {
   return buildError(`S3 ${operation} failed: ${message}`, details);
 };
 
-const fetchCloud = (url, options) => {
+const { orbitCloudOrigin, PRODUCTION_ORIGIN, guardStagingFetch } = require("../orbitStaging.cjs");
+const cloudOrigin = orbitCloudOrigin();
+const stagingOrigin = cloudOrigin === PRODUCTION_ORIGIN ? null : cloudOrigin;
+const fetchCloud = guardStagingFetch((url, options) => {
   return electronModuleRef?.net?.fetch
     ? electronModuleRef.net.fetch(url, options)
     : fetch(url, options);
-};
+}, stagingOrigin);
 
 const orbitBackupTransport = createOrbitBackupTransport(fetchCloud);
 const orbitCloudAuth = createOrbitCloudAuth(fetchCloud);
@@ -531,7 +534,7 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
   beforeOrbitBackupRef = typeof teamOptions.beforeOrbitBackup === "function"
     ? teamOptions.beforeOrbitBackup
     : null;
-  const emergencyEnabled = process.env.ORBIT_MOBILE_EMERGENCY === "1";
+  const emergencyEnabled = Boolean(stagingOrigin) || process.env.ORBIT_MOBILE_EMERGENCY === "1";
   const runEmergency = createOrbitEmergencyPersonal(fetchCloud);
   const emergencyJobs = new Map();
   const emergencySenders = new WeakSet();
@@ -579,7 +582,9 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     openHost: teamOptions.openHost,
     teamMobileEnabled: allowEmergency,
   });
-  const orbitAI = require("./orbitCloudAI.cjs").registerOrbitAI(ipcMain, fetchCloud, teamOptions);
+  const orbitAI = stagingOrigin ? { reset() {} }
+    : require("./orbitCloudAI.cjs").registerOrbitAI(ipcMain, fetchCloud, teamOptions);
+  if (stagingOrigin) ipcMain.handle("netcatty:orbit:ai", () => ({ error: "unavailable" }));
   const teamSenders = new WeakSet();
   teamOptions.subscribeLock?.((state) => {
     if (state.locked) { teams.lockAll(); cancelEveryEmergency(); }
@@ -617,29 +622,40 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     return orbitCloudAuth.logout(token);
   });
 
+  const requireStageOrbitBackup = (config) => {
+    if (stagingOrigin && !isOrbitBackup(config)) throw new Error("ORBIT_STAGING_ONLY");
+  };
   ipcMain.handle("netcatty:cloudSync:webdav:initialize", async (_event, payload) => {
+    requireStageOrbitBackup(payload?.config);
     return handleWebdavInitialize(payload?.config);
   });
   ipcMain.handle("netcatty:cloudSync:webdav:upload", async (_event, payload) => {
+    requireStageOrbitBackup(payload?.config);
     return handleWebdavUpload(payload?.config, payload?.syncedFile, payload?.expected);
   });
   ipcMain.handle("netcatty:cloudSync:webdav:download", async (_event, payload) => {
+    requireStageOrbitBackup(payload?.config);
     return handleWebdavDownload(payload?.config, payload?.etag);
   });
   ipcMain.handle("netcatty:cloudSync:webdav:delete", async (_event, payload) => {
+    requireStageOrbitBackup(payload?.config);
     return handleWebdavDelete(payload?.config, payload?.expected);
   });
 
   ipcMain.handle("netcatty:cloudSync:s3:initialize", async (_event, payload) => {
+    if (stagingOrigin) throw new Error("ORBIT_STAGING_ONLY");
     return handleS3Initialize(payload?.config);
   });
   ipcMain.handle("netcatty:cloudSync:s3:upload", async (_event, payload) => {
+    if (stagingOrigin) throw new Error("ORBIT_STAGING_ONLY");
     return handleS3Upload(payload?.config, payload?.syncedFile);
   });
   ipcMain.handle("netcatty:cloudSync:s3:download", async (_event, payload) => {
+    if (stagingOrigin) throw new Error("ORBIT_STAGING_ONLY");
     return handleS3Download(payload?.config);
   });
   ipcMain.handle("netcatty:cloudSync:s3:delete", async (_event, payload) => {
+    if (stagingOrigin) throw new Error("ORBIT_STAGING_ONLY");
     return handleS3Delete(payload?.config);
   });
 };

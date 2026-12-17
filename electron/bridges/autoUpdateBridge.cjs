@@ -73,6 +73,8 @@ function getLinuxPackageType() {
  * (macOS zip/dmg, Windows NSIS, Linux AppImage/deb/rpm/pacman).
  */
 function isAutoUpdateSupported() {
+  const { orbitCloudOrigin, PRODUCTION_ORIGIN } = require("../orbitStaging.cjs");
+  if (orbitCloudOrigin() !== PRODUCTION_ORIGIN) return false;
   const { app } = _deps?.electronModule || {};
   if (app?.isPackaged) {
     const fs = require("node:fs");
@@ -108,6 +110,7 @@ let _isChecking = false;
  */
 let _lastStatus = { status: 'idle', percent: 0, error: null, version: null, isChecking: false };
 function getAutoUpdater() {
+  if (require("../orbitStaging.cjs").isOrbitStaging()) return null;
   if (_autoUpdater) return _autoUpdater;
   try {
     const { autoUpdater } = require("electron-updater");

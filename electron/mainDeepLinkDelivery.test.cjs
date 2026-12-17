@@ -15,7 +15,7 @@ function section(start, end) {
 
 // Execute the main process's actual queue, preference handler, and delivery
 // functions. Only desktop services and renderer readiness are controlled here.
-function createHarness() {
+function createHarness(stagingOrigin = null) {
   const handlers = new Map();
   const deliveries = [];
   const waiting = [];
@@ -26,6 +26,7 @@ function createHarness() {
     app: { isReady: () => false },
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     isDev: false,
+    stagingOrigin,
     readSshDeepLinkEnabledPreference: () => true,
     readJmsDeepLinkEnabledPreference: () => false,
     resolveOpenTerminalRequestsFromArgs: () => [],
@@ -57,7 +58,7 @@ function createHarness() {
     deliveries,
     timers,
     async setEnabled(enabled) {
-      await handlers.get("netcatty:deepLink:ssh:setEnabled")(null, { enabled });
+      return await handlers.get("netcatty:deepLink:ssh:setEnabled")(null, { enabled });
     },
     async nextDelivery() {
       for (let attempt = 0; attempt < 20 && waiting.length === 0; attempt++) await Promise.resolve();
@@ -154,3 +155,12 @@ for (const protocol of ["ssh", "telnet"]) {
     assert.equal(queue.pending[0].rawUrl, `${protocol}://cli.example`);
   });
 }
+
+test("staging never enables the shared OS protocol handler", async () => {
+  const h = createHarness("https://stage.example.invalid");
+  assert.equal((await h.setEnabled(true)).supported, false);
+  h.launch.ssh.queue("ssh://staging-link.example");
+  await h.launch.ssh.flush();
+  assert.equal(h.launch.ssh.pending.length, 0);
+  assert.deepEqual(h.deliveries, []);
+});

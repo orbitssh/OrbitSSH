@@ -1,4 +1,4 @@
-const { ORBIT_CLOUD_ORIGIN } = require("./orbitCloudAuth.cjs");
+const { orbitCloudOrigin } = require("../orbitStaging.cjs");
 const { randomUUID } = require("node:crypto");
 const validCount = n => Number.isSafeInteger(n) && n >= 0;
 
@@ -50,7 +50,7 @@ function createOrbitAI(fetchCloud) {
     }
     const seq = session.seq = (session.seq || 0) + 1;
     try {
-      const response = await fetchCloud(ORBIT_CLOUD_ORIGIN + (quota ? "/api/ai/quota" : "/api/ai/chat"), {
+      const response = await fetchCloud(orbitCloudOrigin() + (quota ? "/api/ai/quota" : "/api/ai/chat"), {
         method: quota ? "GET" : "POST", redirect: "error", credentials: "omit", cache: "no-store",
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
         body: payload && JSON.stringify(payload),

@@ -1,9 +1,11 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
+const staging = createRequire(import.meta.url)('./electron/orbitStaging.cjs');
 
 // Custom plugin to suppress monaco-editor source map warnings
 const suppressMonacoSourcemapWarning = () => ({
@@ -178,10 +180,23 @@ export function computeLocalCjsOptimizeHash(
   return hash.digest('hex').slice(0, 16);
 }
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
+    const stagingOrigin = staging.parseStagingOrigin(process.env.ORBIT_EMERGENCY_STAGING_ORIGIN);
+    if (stagingOrigin && command !== 'build') throw new Error('OrbitSSH staging requires a bundled renderer');
+    const stagingMarker: Plugin = {
+      name: 'orbit-emergency-staging-marker',
+      apply: 'build',
+      transformIndexHtml(html) {
+        return stagingOrigin ? html.replace('<title>OrbitSSH</title>', '<title>OrbitSSH Emergency Stage</title>') : html;
+      },
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: staging.STAGE_MARKER, source: JSON.stringify({ version: 1, origin: stagingOrigin }) });
+      },
+    };
     const localCjsHash = computeLocalCjsOptimizeHash(__dirname, PREBUNDLED_LOCAL_CJS_ENTRIES);
     return {
       base: "./",
+      define: { __ORBIT_STAGE_ORIGIN__: JSON.stringify(stagingOrigin) },
       // Some renderer modules read import.meta.env dynamically. Expose only public OAuth IDs.
       envPrefix: ['VITE_SYNC_GITHUB_CLIENT_ID', 'VITE_SYNC_GOOGLE_CLIENT_ID', 'VITE_SYNC_ONEDRIVE_CLIENT_ID'],
       server: {
@@ -225,7 +240,7 @@ export default defineConfig(() => {
           },
         },
       },
-      plugins: [suppressMonacoSourcemapWarning(), devContentSecurityPolicyPlugin(), warnOnOutdatedOptimizeDep(), stripFontsourceWoffPlugin(), tailwindcss(), react()],
+      plugins: [stagingMarker, suppressMonacoSourcemapWarning(), devContentSecurityPolicyPlugin(), warnOnOutdatedOptimizeDep(), stripFontsourceWoffPlugin(), tailwindcss(), react()],
       optimizeDeps: {
         exclude: [
           '@netcatty/ironrdp-wasm',

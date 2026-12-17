@@ -1,6 +1,7 @@
 "use strict";
 
 let cloudSyncSessionPassword = null;
+const { isOrbitStaging } = require("../orbitStaging.cjs");
 const perfTrace = require("../perfTrace.cjs");
 const { readClipboardFiles, readClipboardImage, readClipboardImagePngBytes, hasClipboardImage } = require("../bridges/clipboardFiles.cjs");
 const { registerSystemNotificationHandlers } = require("../bridges/systemNotification.cjs");
@@ -795,10 +796,12 @@ function createBridgeRegistrar(context) {
       process,
     });
     systemManagerBridge.registerHandlers(ipcMain, { terminalWorkerManager });
-    oauthBridge.setupOAuthBridge(ipcMain);
-    githubAuthBridge.registerHandlers(ipcMain, electronModule);
-    googleAuthBridge.registerHandlers(ipcMain, electronModule);
-    onedriveAuthBridge.registerHandlers(ipcMain, electronModule);
+    if (!isOrbitStaging()) {
+      oauthBridge.setupOAuthBridge(ipcMain);
+      githubAuthBridge.registerHandlers(ipcMain, electronModule);
+      googleAuthBridge.registerHandlers(ipcMain, electronModule);
+      onedriveAuthBridge.registerHandlers(ipcMain, electronModule);
+    }
     cloudSyncBridge.registerHandlers(ipcMain, electronModule, {
       beforeOrbitBackup,
       isPrimaryUnlocked: () => {
@@ -844,7 +847,7 @@ function createBridgeRegistrar(context) {
     registerTotpHandlers(ipcMain, electronModule);
     autoUpdateBridge.init(deps);
     autoUpdateBridge.registerHandlers(ipcMain);
-    aiBridge.registerHandlers(ipcMain);
+    if (!isOrbitStaging()) aiBridge.registerHandlers(ipcMain);
     httpNetworkProxyBridge.registerHandlers(ipcMain, electronModule);
     crashLogBridge.registerHandlers(ipcMain);
     const aiSessionsBackupBridge = require("../bridges/aiSessionsBackupBridge.cjs");
