@@ -4,7 +4,7 @@ Standalone Compose app under the desktop repository. It does not change or depen
 
 ## Build
 
-JDK 17, Gradle 8.13, Android platform 35 and build tools 35.0.0 are needed. From this directory:
+JDK 17, Gradle 8.14.3, Android platform 35 and build tools 35.0.0 are needed. From this directory:
 
 ```sh
 gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
