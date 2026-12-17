@@ -28,3 +28,8 @@ The debug APK is produced under `app/build/outputs/apk/debug/`. It is not a Play
 - No RDP/VNC, AI, plugin marketplace, jump host, port forwarding, deployment, or decorative metrics in this build.
 
 SSH transport uses ConnectBot cbssh; terminal renderer uses the pinned repository versions of xterm.js and addon-fit. Licenses for bundled renderer files are in `app/src/main/assets/terminal`.
+
+## Development status: transfers and cloud
+
+- SFTP supports transfer direction, file name, byte count and progress, manual retry through a fresh Android picker, and creating directories. It does not automatically replay writes, resume transfers, or replace an existing remote file.
+- Orbit Cloud sync is not enabled in this build. The personal encrypted inventory and team read-only policy are separate from desktop vault access. See [personal](../../docs/orbit-emergency-host-snapshot-v1.md) and [team](../../docs/android-team-emergency-contract.md) contracts.

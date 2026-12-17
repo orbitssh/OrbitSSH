@@ -29,12 +29,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.orbitssh.mobile.ssh.OrbitSftp
 import com.orbitssh.mobile.ssh.SftpEntry
+import com.orbitssh.mobile.ssh.isSafeSftpComponent
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
-
-private fun safeName(name: String) = name.isNotBlank() && name !in setOf(".", "..") &&
-    name.none { it == '/' || it == '\\' || it.isISOControl() }
 
 private sealed interface DirectoryRead {
     object Loading : DirectoryRead
@@ -42,9 +42,19 @@ private sealed interface DirectoryRead {
     data class Ready(val files: List<SftpEntry>) : DirectoryRead
 }
 
+private enum class TransferDirection(val label: String) { Upload("上传"), Download("下载") }
+private data class TransferRetry(val direction: TransferDirection, val folder: String, val item: SftpEntry? = null)
+private class ActiveTransfer(val request: TransferRetry) {
+    val bytes = AtomicLong(0)
+    val total = AtomicLong(request.item?.size?.takeIf { it >= 0 } ?: -1)
+    val name = AtomicReference(request.item?.name)
+    val localCleanupFailed = AtomicBoolean(false)
+}
+
 @Composable
 fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Modifier, hostLabel: String? = null) {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
     val scope = rememberCoroutineScope()
     var folders by remember(backend) { mutableStateOf(emptyList<String>()) }
     val path = if (folders.isEmpty()) "." else "./${folders.joinToString("/")}"
@@ -56,12 +66,19 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
     var job by remember(backend) { mutableStateOf<Job?>(null) }
     var download by remember(backend) { mutableStateOf<SftpEntry?>(null) }
     var uploadPath by remember(backend) { mutableStateOf<String?>(null) }
-    var transfer by remember(backend) { mutableStateOf<AtomicLong?>(null) }
+    var transfer by remember(backend) { mutableStateOf<ActiveTransfer?>(null) }
+    var retry by remember(backend) { mutableStateOf<TransferRetry?>(null) }
     var bytes by remember(transfer) { mutableLongStateOf(0L) }
+    var total by remember(transfer) { mutableLongStateOf(transfer?.total?.get() ?: -1) }
+    var transferName by remember(transfer) { mutableStateOf(transfer?.name?.get()) }
+    var folderOpen by remember(backend, path) { mutableStateOf(false) }
+    var folderName by remember(backend, path) { mutableStateOf("") }
+    var folderError by remember(backend, path) { mutableStateOf<String?>(null) }
+    var creatingFolder by remember(backend, path) { mutableStateOf(false) }
 
     LaunchedEffect(backend, path, reload) {
         try {
-            val files = backend.list(path).filter { safeName(it.name) }.distinctBy { it.name }
+            val files = backend.list(path).filter { isSafeSftpComponent(it.name) }.distinctBy { it.name }
                 .sortedWith(compareByDescending<SftpEntry> { it.isDirectory }.thenBy { it.name.lowercase() }.thenBy { it.name })
             ensureActive()
             directory = DirectoryRead.Ready(files)
@@ -73,32 +90,60 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
         }
     }
     LaunchedEffect(transfer) {
-        val count = transfer ?: return@LaunchedEffect
-        while (isActive) { bytes = count.get(); delay(100) }
+        val state = transfer ?: return@LaunchedEffect
+        while (isActive) {
+            bytes = state.bytes.get()
+            total = state.total.get()
+            transferName = state.name.get()
+            delay(100)
+        }
     }
-    fun start(action: String, operation: suspend (AtomicLong) -> Unit) {
-        if (job?.isActive == true) return
-        val count = AtomicLong()
-        transfer = count
+    fun start(request: TransferRetry, operation: suspend (ActiveTransfer) -> Unit) {
+        if (transfer != null || creatingFolder) return
+        val state = ActiveTransfer(request)
+        val label = request.direction.label
+        transfer = state
         notice = null
-        job = scope.launch {
-            try { operation(count); notice = "$action 完成。"; reload++ }
-            catch (e: CancellationException) { notice = "$action 已取消。"; throw e }
-            catch (_: Exception) { notice = "$action 失败，请检查连接和文件权限。" }
-            finally { transfer = null; job = null }
+        retry = null
+        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                operation(state)
+                notice = "$label 完成。"
+                if (request.direction == TransferDirection.Upload) reload++
+            } catch (e: CancellationException) {
+                notice = if (request.direction == TransferDirection.Upload) "已停止上传，请刷新确认远程文件是否已写入。"
+                else "下载已取消。" + if (state.localCleanupFailed.get()) "请在文件管理器中移除未完成的文件。" else ""
+                throw e
+            } catch (_: Exception) {
+                notice = if (request.direction == TransferDirection.Upload)
+                    "上传失败。请检查连接、远程权限及是否已有同名文件。"
+                else "下载失败。请检查连接和文件保存权限。" + if (state.localCleanupFailed.get()) "请在文件管理器中移除未完成的文件。" else ""
+                retry = request
+            } finally {
+                transfer = null
+                job = null
+            }
         }
     }
     val pickUpload = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val folder = uploadPath
         uploadPath = null
-        if (uri != null && folder != null) start("上传") { count ->
+        if (uri != null && folder != null) start(TransferRetry(TransferDirection.Upload, folder)) { state ->
             withContext(Dispatchers.IO) {
-                val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getString(index) else null
-                }?.takeIf(::safeName) ?: throw IOException("Invalid document name")
+                val metadata = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                    ?.use { cursor ->
+                        val nameColumn = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (!cursor.moveToFirst() || nameColumn < 0 || cursor.isNull(nameColumn)) null else {
+                            val size = if (sizeColumn < 0 || cursor.isNull(sizeColumn)) null else cursor.getLong(sizeColumn).takeIf { it >= 0 }
+                            cursor.getString(nameColumn) to size
+                        }
+                    }
+                val (name, size) = metadata?.takeIf { isSafeSftpComponent(it.first) } ?: throw IOException("Invalid document name")
+                state.name.set(name)
+                state.total.set(size ?: -1)
                 (resolver.openInputStream(uri) ?: throw IOException("Cannot read file")).use { input ->
-                    backend.upload("${folder.trimEnd('/')}/$name", input) { count.set(it) }
+                    backend.upload("${folder.trimEnd('/')}/$name", input, size) { state.bytes.set(it) }
                 }
             }
         }
@@ -106,32 +151,62 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
     val pickDownload = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         val item = download
         download = null
-        if (uri != null && item != null) start("下载") { count ->
+        if (uri != null && item != null) start(TransferRetry(TransferDirection.Download, path, item)) { state ->
+            var safeToDelete = false
+            var attemptedWrite = false
             try {
                 withContext(Dispatchers.IO) {
+                    val size = runCatching {
+                        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                            val i = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (i >= 0 && cursor.moveToFirst() && !cursor.isNull(i)) cursor.getLong(i) else null
+                        }
+                    }.getOrNull()
+                    if (size != null && size > 0L) throw IOException("Refusing to overwrite a nonempty document")
+                    // ACTION_CREATE_DOCUMENT returns a new document. Guard cleanup on a
+                    // confirmed empty target in case a provider reports ambiguous metadata.
+                    safeToDelete = size == 0L && DocumentsContract.isDocumentUri(context, uri)
+                    attemptedWrite = true
                     (resolver.openOutputStream(uri, "w") ?: throw IOException("Cannot write file")).use {
-                        backend.download(item.path, it) { n -> count.set(n) }
+                        backend.download(item.path, it) { n -> state.bytes.set(n) }
                     }
                 }
             } catch (e: Exception) {
-                val deleted = withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { DocumentsContract.deleteDocument(resolver, uri) }.getOrDefault(false)
+                if (attemptedWrite) {
+                    val deleted = safeToDelete && withContext(NonCancellable + Dispatchers.IO) {
+                        runCatching { DocumentsContract.deleteDocument(resolver, uri) }.getOrDefault(false)
+                    }
+                    state.localCleanupFailed.set(!deleted)
                 }
-                if (!deleted && e !is CancellationException) throw IOException("Partial destination retained")
                 throw e
             }
         }
     }
+    fun chooseUpload() {
+        uploadPath = path
+        runCatching { pickUpload.launch(arrayOf("*/*")) }.onFailure {
+            uploadPath = null
+            notice = "无法打开系统文件选择器。"
+        }
+    }
+    fun chooseDownload(item: SftpEntry) {
+        download = item
+        runCatching { pickDownload.launch(item.name) }.onFailure {
+            download = null
+            notice = "无法打开系统文件选择器。"
+        }
+    }
     fun up() {
-        if (transfer != null || uploadPath != null || download != null) return
+        if (transfer != null || uploadPath != null || download != null || creatingFolder || folderOpen) return
         if (folders.isEmpty()) onBack() else {
             notice = null
+            retry = null
             folders = folders.dropLast(1)
         }
     }
     BackHandler { up() }
     val pickerIdle = uploadPath == null && download == null
-    val directoryIdle = transfer == null && pickerIdle
+    val directoryIdle = transfer == null && pickerIdle && !creatingFolder && !folderOpen
     val files = (directory as? DirectoryRead.Ready)?.files.orEmpty()
     val colors = MaterialTheme.colorScheme
     Column(modifier.fillMaxSize()) {
@@ -151,12 +226,7 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("远程目录", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                Button(onClick = {
-                    uploadPath = path
-                    runCatching { pickUpload.launch(arrayOf("*/*")) }.onFailure {
-                        uploadPath = null; notice = "无法打开系统文件选择器。"
-                    }
-                }, enabled = directoryIdle && directory is DirectoryRead.Ready, shape = RoundedCornerShape(8.dp),
+                Button(onClick = ::chooseUpload, enabled = directoryIdle && directory is DirectoryRead.Ready, shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 12.dp)) {
                     FileIcon(FileMark.Upload, LocalContentColor.current)
                     Spacer(Modifier.width(6.dp))
@@ -188,11 +258,38 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
                 is DirectoryRead.Ready -> if (current.files.isEmpty())
                     Text("此目录为空。", Modifier.padding(vertical = 12.dp), color = colors.onSurfaceVariant)
             }
-            if (transfer != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("已传输 $bytes 字节", Modifier.weight(1f), style = OrbitMidnight.Datum)
-                TextButton({ job?.cancel() }) { Text("取消") }
+            transfer?.let { state ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(state.request.direction.label + (transferName?.let { " · $it" } ?: ""),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(if (total > 0) "$bytes / $total 字节" else "已传输 $bytes 字节", style = OrbitMidnight.Datum)
+                        }
+                        TextButton({ job?.cancel() }) { Text("取消") }
+                    }
+                    if (total > 0) LinearProgressIndicator(progress = { (bytes.toDouble() / total).coerceIn(0.0, 1.0).toFloat() },
+                        modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
             }
-            notice?.let { Text(it, Modifier.padding(vertical = 8.dp), color = colors.onSurfaceVariant) }
+            notice?.let { status ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(status, Modifier.weight(1f), color = colors.onSurfaceVariant)
+                    val failed = retry
+                    if (failed != null && failed.folder == path && directoryIdle && directory is DirectoryRead.Ready) {
+                        TextButton(onClick = {
+                            if (failed.direction == TransferDirection.Upload) chooseUpload()
+                            else failed.item?.let(::chooseDownload)
+                        }) { Text("重试${failed.direction.label}") }
+                    }
+                }
+            }
+            if (directory is DirectoryRead.Ready) TextButton(onClick = {
+                folderName = ""
+                folderError = null
+                folderOpen = true
+            }, enabled = directoryIdle) { Text("新建目录") }
             if (files.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), color = colors.surface,
@@ -201,12 +298,11 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
                         items(files, key = { it.name }) { item ->
                             val action: (() -> Unit)? = if (!directoryIdle) null else ({
                                 if (item.isDirectory) {
-                                    notice = null; folders = folders + item.name
+                                    notice = null
+                                    retry = null
+                                    folders = folders + item.name
                                 } else {
-                                    download = item
-                                    runCatching { pickDownload.launch(item.name) }.onFailure {
-                                        download = null; notice = "无法打开系统文件选择器。"
-                                    }
+                                    chooseDownload(item)
                                 }
                             })
                             SftpFileRow(item, action)
@@ -216,6 +312,35 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
                 }
             }
         }
+    }
+    if (folderOpen) {
+        val valid = isSafeSftpComponent(folderName)
+        fun dismissFolder() { if (!creatingFolder) folderOpen = false }
+        AlertDialog(onDismissRequest = ::dismissFolder, title = { Text("新建目录") }, text = {
+            Column {
+                OutlinedTextField(folderName, { folderName = it.take(255); folderError = null },
+                    label = { Text("目录名称") }, singleLine = true, enabled = !creatingFolder,
+                    isError = folderError != null)
+                folderError?.let { Text(it, color = colors.error) }
+            }
+        }, dismissButton = { TextButton(::dismissFolder, enabled = !creatingFolder) { Text("取消") } },
+            confirmButton = { TextButton(onClick = {
+                val name = folderName
+                creatingFolder = true
+                scope.launch {
+                    try {
+                        backend.createDirectory(path, name)
+                        folderOpen = false
+                        notice = "目录已创建。"
+                        retry = null
+                        reload++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        folderError = "无法创建目录。请检查名称、同名目录和权限。"
+                    } finally { creatingFolder = false }
+                }
+            }, enabled = valid && !creatingFolder) { Text(if (creatingFolder) "创建中…" else "创建") } })
     }
 }
 

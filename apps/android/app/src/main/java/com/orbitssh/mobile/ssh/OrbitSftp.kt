@@ -7,6 +7,10 @@ import java.io.OutputStream
 import java.util.UUID
 
 private const val CHUNK = 32768
+internal fun isSafeSftpComponent(name: String): Boolean =
+    name.isNotBlank() && name !in setOf(".", "..") &&
+        name.none { it == '/' || it == '\\' || it.isISOControl() } &&
+        Charsets.UTF_8.newEncoder().canEncode(name) && name.toByteArray(Charsets.UTF_8).size <= 255
 data class SftpEntry(val name: String, val path: String, val isDirectory: Boolean, val size: Long?)
 class OrbitSftp internal constructor(private val open: suspend () -> SftpClient) {
     suspend fun list(path: String): List<SftpEntry> = operation(path) { sftp ->
@@ -74,6 +78,12 @@ class OrbitSftp internal constructor(private val open: suspend () -> SftpClient)
             value(sftp.rename(temp, path)); committed = true
         } finally { if (created && !committed) cleanup { sftp.remove(temp) } }
     }
+    suspend fun createDirectory(parent: String, name: String) {
+        require(isSafeSftpComponent(name))
+        val path = "${parent.trimEnd('/')}/$name"
+        operation(path) { sftp -> value(sftp.mkdir(path, SftpAttributes())) }
+    }
+
     private suspend fun <T> operation(path: String, block: suspend (SftpClient) -> T): T = translated(SshProblem.SFTP) {
         require(path.isNotEmpty() && path.length <= 4096 && path.none(Char::isISOControl))
         val sftp = open()
