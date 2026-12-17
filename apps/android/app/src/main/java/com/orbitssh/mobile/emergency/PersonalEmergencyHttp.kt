@@ -36,7 +36,7 @@ internal class PersonalEmergencyHttp(
     ): PersonalSyncResult {
         if (workspace != PersonalSyncWorkspace.PRIMARY) return PersonalSyncResult.Unavailable
         val endpoint = configuredEndpoint ?: return PersonalSyncResult.Unavailable
-        if (endpoint.toString() != "https://orbitssh.com/api/sync/mobile/v1/personal-hosts") {
+        if (endpoint.toString() != PERSONAL_READ_URL) {
             return PersonalSyncResult.Unavailable
         }
         if (scopedBearer == null || !canonicalPersonalCode(scopedBearer, "oper1_")) {

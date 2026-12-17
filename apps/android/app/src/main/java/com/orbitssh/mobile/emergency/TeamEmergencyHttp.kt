@@ -1,5 +1,6 @@
 package com.orbitssh.mobile.emergency
 
+import com.orbitssh.mobile.BuildConfig
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.CookieHandler
@@ -62,7 +63,7 @@ internal class TeamEmergencyHttp(
     }
     private fun post(route: String, json: String, limit: Int): Pair<Int,ByteArray> {
         check(route == "challenge" || route == "refresh")
-        val conn = opener(URL("https://orbitssh.com/api/sync/mobile/v1/team-hosts/$route"))
+        val conn = opener(URL("${BuildConfig.EMERGENCY_CLOUD_ORIGIN}/api/sync/mobile/v1/team-hosts/$route"))
         return try {
             conn.requestMethod = "POST"; conn.doOutput = true; conn.useCaches = false; conn.instanceFollowRedirects = false
             conn.connectTimeout = 8000; conn.readTimeout = 8000

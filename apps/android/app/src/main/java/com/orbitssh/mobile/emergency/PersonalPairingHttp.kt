@@ -1,12 +1,13 @@
 package com.orbitssh.mobile.emergency
 
+import com.orbitssh.mobile.BuildConfig
 import java.io.IOException
 import java.net.CookieHandler
 import java.net.URL
 import java.util.Base64
 import javax.net.ssl.HttpsURLConnection
 
-internal const val PERSONAL_READ_URL = "https://orbitssh.com/api/sync/mobile/v1/personal-hosts"
+internal const val PERSONAL_READ_URL = "${BuildConfig.EMERGENCY_CLOUD_ORIGIN}/api/sync/mobile/v1/personal-hosts"
 internal const val PERSONAL_READ_SCOPE = "orbit.mobile.personal-hosts.read"
 internal const val PERSONAL_TTL_MS = 7L * 24 * 60 * 60 * 1000
 private const val PERSONAL_PAIR_URL = "$PERSONAL_READ_URL/grants/exchange"

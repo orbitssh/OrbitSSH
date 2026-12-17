@@ -1,3 +1,11 @@
+import java.security.AlgorithmParameters
+import java.security.KeyFactory
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -8,11 +16,41 @@ val emergencyTeamIssuerSpki = providers.gradleProperty("orbitEmergencyTeamIssuer
 require(emergencyTeamIssuerSpki.isEmpty() || emergencyTeamIssuerSpki.matches(Regex("[A-Za-z0-9_-]{100,200}"))) {
     "Invalid Orbit Cloud team issuer public SPKI encoding"
 }
+val emergencyProductionOrigin = "https://orbitssh.com"
+val emergencyStagingOrigin = providers.gradleProperty("orbitEmergencyStagingOrigin").orNull
+val emergencyStaging = emergencyStagingOrigin != null
+if (emergencyStagingOrigin != null) {
+    val label = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    val domain = "(?:$label[.])+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])"
+    require(emergencyStagingOrigin.length <= 261 &&
+        Regex("https://$domain").matches(emergencyStagingOrigin) &&
+        emergencyStagingOrigin !in setOf(emergencyProductionOrigin, "https://www.orbitssh.com")) {
+        "Staging must use an approved, distinct canonical HTTPS DNS origin (no path, port or user information)"
+    }
+    require(emergencyCloudEnabled) { "Staging requires -PorbitEmergencyCloud=true" }
+    require(runCatching {
+        val bytes = Base64.getUrlDecoder().decode(emergencyTeamIssuerSpki)
+        val key = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(bytes)) as ECPublicKey
+        val expected = AlgorithmParameters.getInstance("EC").apply {
+            init(ECGenParameterSpec("secp256r1"))
+        }.getParameterSpec(ECParameterSpec::class.java)
+        Base64.getUrlEncoder().withoutPadding().encodeToString(key.encoded) == emergencyTeamIssuerSpki &&
+            key.params.curve == expected.curve && key.params.generator == expected.generator &&
+            key.params.order == expected.order && key.params.cofactor == expected.cofactor
+    }.getOrDefault(false)) { "Staging requires its own canonical P-256 team issuer public SPKI" }
+}
+val emergencyOrigin = emergencyStagingOrigin ?: emergencyProductionOrigin
+val applicationLabel = if (emergencyStaging) "OrbitSSH Staging" else "OrbitSSH"
+
 android {
     namespace = "com.orbitssh.mobile"
     compileSdk = 35
     defaultConfig {
-        applicationId = "com.orbitssh.mobile"
+        applicationId = if (emergencyStaging) "com.orbitssh.mobile.staging" else "com.orbitssh.mobile"
+        manifestPlaceholders["orbitApplicationLabel"] = applicationLabel
+        buildConfigField("String", "ORBIT_APPLICATION_LABEL", "\"$applicationLabel\"")
+        buildConfigField("String", "EMERGENCY_CLOUD_ORIGIN", "\"$emergencyOrigin\"")
+        buildConfigField("boolean", "EMERGENCY_STAGING", emergencyStaging.toString())
         minSdk = 26
         targetSdk = 35
         buildConfigField("boolean", "EMERGENCY_CLOUD_ENABLED", emergencyCloudEnabled.toString())

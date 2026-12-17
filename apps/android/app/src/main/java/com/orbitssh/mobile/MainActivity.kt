@@ -423,8 +423,8 @@ private fun LockPage(configured: Boolean, busy: Boolean, error: String?, onSubmi
     val valid = pass.length in 8..128 && (configured ||
         pass == confirm && (alternate.isEmpty() || alternate.length in 8..128 && alternate != pass && alternate == altConfirm))
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OrbitMidnight.Page)) {
-        MidnightBrandHeader("OrbitSSH", logo = true)
-        Text(if (configured) "解锁 OrbitSSH" else "设置应用锁",
+        MidnightBrandHeader(BuildConfig.ORBIT_APPLICATION_LABEL, logo = true)
+        Text(if (configured) "解锁 ${BuildConfig.ORBIT_APPLICATION_LABEL}" else "设置应用锁",
             fontSize = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 14.dp))
         Surface(color = OrbitMidnight.Panel, shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, OrbitMidnight.Leader), modifier = Modifier.fillMaxWidth()) {

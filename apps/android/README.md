@@ -33,3 +33,24 @@ SSH transport uses ConnectBot cbssh; terminal renderer uses the pinned repositor
 
 - SFTP supports transfer direction, file name, byte count and progress, manual retry through a fresh Android picker, and creating directories. It does not automatically replay writes, resume transfers, or replace an existing remote file.
 - The emergency sync clients are gated off in standard builds. See [staging and release](../../docs/android-emergency-sync-staging.md) for the desktop and Android pairing workflows and release requirements. Emergency sync does not use the complete desktop or team vault.
+
+### Isolated emergency-sync staging
+
+Build with all three properties; use only the approved staging DNS origin and its independently generated issuer public key:
+
+```sh
+gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug \
+  -PorbitEmergencyCloud=true \
+  -PorbitEmergencyStagingOrigin=https://staging.example.test \
+  -PorbitEmergencyTeamIssuerSpki="$STAGING_TEAM_ISSUER_SPKI"
+```
+
+The example hostname is not deployable. Substitute the exact staging HTTPS origin (no
+port, path, or trailing slash) with a certificate trusted by Android. Do not use
+a production issuer, database, recovery secret, or account. The staging APK has
+application ID `com.orbitssh.mobile.staging` and launcher name `OrbitSSH Staging`:
+it installs alongside the normal APK with different app data and keystore
+namespaces. Personal pairing, personal retrieval, and team challenge/refresh
+are restricted to this build origin, with no production fallback or redirects.
+Without the staging property, the normal APK retains its production origin,
+existing package ID, and default-off emergency sync.
