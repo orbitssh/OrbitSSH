@@ -1,0 +1,65 @@
+{
+  "$description": "OrbitSSH Android design-only token source. Not connected to production. Adapted from Stringers Lunar Ledger; the original DESIGN.md is unchanged.",
+  "reference": {
+    "design": "https://stringers.io/styles/cards/lunar-ledger.md",
+    "image": "https://stringers.io/styles/refs/lunar-ledger.jpg",
+    "baseRevision": "f3be47399183227fdcbda019310d4a3a8ead8245",
+    "geometryUnit": "dp",
+    "typographyUnit": "sp",
+    "defaultMode": "dark",
+    "lightModeFirstRelease": false
+  },
+  "color": {
+    "dark": {
+      "stage": "#000000", "stageLift": "#121212", "raised": "#1C1C1C", "track": "#2A2A2A",
+      "leader": "#3A3A3A", "dottedLeader": "#4A4A4A", "ink": "#FFFFFF", "text": "#E4E4E4",
+      "secondary": "#8C8C8C", "tertiary": "#555555", "pillFill": "#FFFFFF", "pillInk": "#000000",
+      "thumb": "#FFFFFF", "focus": "#FFFFFF"
+    },
+    "light": {
+      "stage": "#F2F2F0", "raised": "#E6E6E3", "track": "#D9D9D6", "leader": "#BDBDBA",
+      "ink": "#0B0B0B", "text": "#262626", "secondary": "#6B6B6B", "tertiary": "#9A9A9A",
+      "pillFill": "#0B0B0B", "pillInk": "#FFFFFF", "thumb": "#FFFFFF", "focus": "#0B0B0B"
+    },
+    "sphere": {
+      "dark": { "litStart": "#C9CDD0", "litEnd": "#9EA3A7", "bodyBase": "#141414", "bodyCenter": "#1A1A1A", "bodyEdge": "#050505" },
+      "light": { "lit": "#3A3D40", "body": "#D0D0CD" }
+    }
+  },
+  "type": {
+    "families": { "headline": "Android SansSerif (system)", "body": "Android SansSerif (system)", "data": "Android Monospace (system)", "cjkFallback": "Android system fallback" },
+    "headlineStack": { "family": "headline", "sizeSp": 40, "weight": 800, "lineHeightSp": 43.2, "trackingSp": -1 },
+    "pageTitle": { "family": "headline", "sizeSp": 32, "weight": 800, "lineHeightSp": 35.2, "trackingSp": -0.8 },
+    "heroFigure": { "family": "data", "sizeSp": 64, "weight": 500, "lineHeightSp": 64, "trackingSp": -2 },
+    "pillLabel": { "family": "data", "sizeSp": 16, "weight": 500, "lineHeightSp": 19.2, "trackingSp": 1.2 },
+    "ledgerLabel": { "family": "data", "sizeSp": 15.5, "weight": 400, "lineHeightSp": 18.6, "trackingSp": 1.4 },
+    "ledgerValue": { "family": "data", "sizeSp": 15.5, "weight": 500, "lineHeightSp": 18.6, "trackingSp": 1 },
+    "sectionCaps": { "family": "data", "sizeSp": 11.5, "weight": 500, "lineHeightSp": 13.8, "trackingSp": 2.4 },
+    "axisTick": { "family": "data", "sizeSp": 12, "weight": 400, "lineHeightSp": 14.4, "trackingSp": 0.6 },
+    "caption": { "family": "data", "sizeSp": 11, "weight": 400, "lineHeightSp": 14.3, "trackingSp": 1 },
+    "body": { "family": "body", "sizeSp": 16, "weight": 400, "lineHeightSp": 23.2, "trackingSp": 0 }
+  },
+  "spacing": {
+    "gridDp": 4, "pageMarginDp": 28, "ledgerAbsoluteInsetDp": 42,
+    "referenceFrontMatterLedgerInsetDp": 38, "pillInnerInsetDp": 14,
+    "ledgerVisualRowDp": 38, "pillVisualHeightDp": 36, "leaderGapDp": 8,
+    "sectionGapDp": 32, "safeAreaToCoverTitleDp": 24, "chartHeightDp": 160, "touchTargetMinDp": 48
+  },
+  "shape": { "ruleRadiusDp": 0, "barRadiusDp": 1, "trackRadiusDp": 6, "capsule": "full", "circle": "full", "elevationDp": 0 },
+  "components": {
+    "ledger": { "ruleDp": 1, "dottedLeaderOnDp": 1, "dottedLeaderOffDp": 4, "valueAlignment": "trailing", "rowBackground": "none", "trailingChevron": false },
+    "pill": { "maxPerScreen": 1, "positionOnLedger": "first row", "role": "primary metric or action" },
+    "sphere": { "coverDp": 300, "coverMaxFraction": 0.75, "detailDp": 120, "rowGlyphDp": 16, "grainOpacity": 0.06, "requiresRealData": true, "heroMaxPerScreen": 1 },
+    "chart": { "gridDp": 0.5, "baselineDp": 1, "thumbDp": 28, "trackHeightDp": 12, "tickDotDp": 2, "maxThumbs": 1 },
+    "toggle": { "trackWidthDp": 52, "trackHeightDp": 28, "thumbDp": 24 },
+    "navigation": { "activeDotDp": 4, "topRuleDp": 1, "showActiveText": true },
+    "terminal": { "defaultAppPalette": "dark", "useNativeCellWidth": true, "characterTrackingSp": 0, "transformRemoteText": false }
+  },
+  "androidRules": {
+    "ledgerAlignment": "The reference front matter says 38pt, but its component and layout prose imply 28 + 14 = 42pt; use 42dp for shared pill/text alignment. The 38dp row height is independent.",
+    "language": "Uppercase only short app-owned Latin labels. Never uppercase or space usernames, host identifiers, commands, paths or fingerprints. Do not apply Latin tracking rules to CJK or the terminal cell grid.",
+    "accessibility": "No hue-only states. Use a text label and an icon or shape, a visible focus indicator, system scaling, and non-overlapping 48dp touch targets. Keep tertiary text and dotted lines decorative or disabled, never the only label.",
+    "appearance": "No card containers, shadow, blur, decorative graphs, tinted app chrome or background gradient. Only real measured data may drive lighting, charts or spheres. Do not force a pill or slider into a screen without a corresponding job.",
+    "workspacePrivacy": "Normal and alternate workspaces share tokens, terminology, navigation and empty-state treatment; no distinguishable theme, status label or badge."
+  }
+}
