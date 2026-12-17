@@ -1504,6 +1504,9 @@ function createPreloadApi(ctx) {
   orbitAI: (input) => ipcRenderer.invoke("netcatty:orbit:ai", input),
   orbitCloudAccount: (token) => ipcRenderer.invoke("netcatty:cloudSync:orbit:account", token),
   orbitCloudLogout: (token) => ipcRenderer.invoke("netcatty:cloudSync:orbit:logout", token),
+  orbitEmergencyEnabled: () => ipcRenderer.invoke("netcatty:cloudSync:orbit:emergency:enabled"),
+  orbitEmergencyCancel: () => ipcRenderer.invoke("netcatty:cloudSync:orbit:emergency:cancel"),
+  orbitEmergencyPersonal: (token, command) => ipcRenderer.invoke("netcatty:cloudSync:orbit:emergency:personal", { token, command }),
   orbitTeam: (token, command) => ipcRenderer.invoke("netcatty:cloudSync:orbit:team", { token, command }),
   onOrbitTeamHost: (callback) => {
     const handler = (_event, host) => callback(host);

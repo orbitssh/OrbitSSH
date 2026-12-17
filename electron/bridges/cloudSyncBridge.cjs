@@ -1,4 +1,5 @@
 const https = require("https");
+const { createOrbitEmergencyPersonal } = require("./orbitEmergencyPersonal.cjs");
 const { createOrbitCloudAuth } = require("./orbitCloudAuth.cjs");
 const { createOrbitBackupTransport, isOrbitBackup } = require("./orbitBackupTransport.cjs");
 const { createOrbitTeams } = require("./orbitTeams.cjs");
@@ -530,6 +531,45 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
   beforeOrbitBackupRef = typeof teamOptions.beforeOrbitBackup === "function"
     ? teamOptions.beforeOrbitBackup
     : null;
+  const emergencyEnabled = process.env.ORBIT_MOBILE_EMERGENCY === "1";
+  const runEmergency = createOrbitEmergencyPersonal(fetchCloud);
+  const emergencyJobs = new Map();
+  const emergencySenders = new WeakSet();
+  const cancelEmergency = (id) => {
+    const running = emergencyJobs.get(id);
+    emergencyJobs.delete(id);
+    running?.abort();
+  };
+  const cancelEveryEmergency = () => {
+    for (const id of emergencyJobs.keys()) cancelEmergency(id);
+  };
+  const trustedEmergency = ({ sender, senderFrame }) =>
+    Boolean(senderFrame && senderFrame === sender?.mainFrame && teamOptions.isTrustedWindow?.(sender, senderFrame.url));
+  const allowEmergency = () => emergencyEnabled && teamOptions.isPrimaryUnlocked?.() === true;
+  ipcMain.handle("netcatty:cloudSync:orbit:emergency:enabled", (event) => trustedEmergency(event) && allowEmergency());
+  ipcMain.handle("netcatty:cloudSync:orbit:emergency:cancel", (event) => {
+    if (trustedEmergency(event)) cancelEmergency(event.sender.id);
+  });
+  ipcMain.handle("netcatty:cloudSync:orbit:emergency:personal", async (event, { token, command } = {}) => {
+    if (!trustedEmergency(event) || !allowEmergency()) throw new Error("ORBIT_EMERGENCY_DENIED");
+    const sender = event.sender;
+    const id = sender.id;
+    if (!emergencySenders.has(sender)) {
+      emergencySenders.add(sender);
+      sender.once("destroyed", () => cancelEmergency(id));
+      sender.on("did-navigate", () => cancelEmergency(id));
+    }
+    if (emergencyJobs.has(id)) throw new Error("ORBIT_EMERGENCY_BUSY");
+    const operation = new AbortController();
+    emergencyJobs.set(id, operation);
+    try {
+      const response = await runEmergency(token, command, operation.signal);
+      if (operation.signal.aborted || !allowEmergency() || !trustedEmergency(event)) throw new Error("ORBIT_EMERGENCY_DENIED");
+      return response;
+    } finally {
+      if (emergencyJobs.get(id) === operation) emergencyJobs.delete(id);
+    }
+  });
   const teams = createOrbitTeams({
     fetch: fetchCloud,
     trust: createTeamTrustStore({
@@ -537,11 +577,12 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
       safeStorage: electronModuleRef?.safeStorage,
     }),
     openHost: teamOptions.openHost,
+    teamMobileEnabled: allowEmergency,
   });
   const orbitAI = require("./orbitCloudAI.cjs").registerOrbitAI(ipcMain, fetchCloud, teamOptions);
   const teamSenders = new WeakSet();
   teamOptions.subscribeLock?.((state) => {
-    if (state.locked) teams.lockAll();
+    if (state.locked) { teams.lockAll(); cancelEveryEmergency(); }
   });
   ipcMain.handle("netcatty:cloudSync:orbit:team", (event, { token, command } = {}) => {
     const { sender, senderFrame } = event;
@@ -571,6 +612,7 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
   ipcMain.handle("netcatty:cloudSync:orbit:account", (_event, token) => orbitCloudAuth.account(token));
   ipcMain.handle("netcatty:cloudSync:orbit:logout", (_event, token) => {
     teams.lockAll();
+    cancelEveryEmergency();
     orbitAI.reset(token);
     return orbitCloudAuth.logout(token);
   });

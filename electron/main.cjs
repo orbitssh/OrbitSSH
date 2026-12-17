@@ -752,6 +752,7 @@ const registerBridges = createBridgeRegistrar({
   getVaultBackupBridge,
   getAppLockController: () => appLockController,
   beforeOrbitBackup: () => workspaceProtectionCoordinator?.ensureCleared?.(),
+  isPrimaryWorkspace: () => !workspaceHandoff,
   isPathInside,
 });
 /**

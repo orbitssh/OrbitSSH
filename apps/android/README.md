@@ -32,4 +32,4 @@ SSH transport uses ConnectBot cbssh; terminal renderer uses the pinned repositor
 ## Development status: transfers and cloud
 
 - SFTP supports transfer direction, file name, byte count and progress, manual retry through a fresh Android picker, and creating directories. It does not automatically replay writes, resume transfers, or replace an existing remote file.
-- Orbit Cloud sync is not enabled in this build. The personal encrypted inventory and team read-only policy are separate from desktop vault access. See [personal](../../docs/orbit-emergency-host-snapshot-v1.md) and [team](../../docs/android-team-emergency-contract.md) contracts.
+- The emergency sync clients are gated off in standard builds. See [staging and release](../../docs/android-emergency-sync-staging.md) for the desktop and Android pairing workflows and release requirements. Emergency sync does not use the complete desktop or team vault.

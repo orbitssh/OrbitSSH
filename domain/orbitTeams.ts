@@ -105,7 +105,13 @@ export interface OrbitTeamVersion {
   current: boolean;
 }
 
+export interface OrbitTeamMobileReceipt { teamId: string; grantId: string; deviceKeyId: string; expiresAtMs: number }
+export interface OrbitTeamMobileGrant extends OrbitTeamMobileReceipt {
+  recipientUserId: string; recipientKeyId: string; revokedAtMs: number | null; projectionRevision: number;
+}
+
 export interface OrbitTeamDetails {
+  mobileProjectionAvailable?: boolean;
   members: OrbitTeamMember[];
   codes: OrbitTeamInviteCode[];
   hosts: OrbitTeamHost[];
@@ -123,7 +129,9 @@ export type OrbitTeamCommand =
   | { kind: 'create'; name: string }
   | { kind: 'peekInvite'; code: string }
   | (TeamCommand<'join'> & { code: string; role: OrbitInviteRole })
-  | TeamCommand<'history' | 'inspect'>
+  | TeamCommand<'history' | 'inspect' | 'mobileList'>
+  | (TeamCommand<'mobileRevoke'> & { grantId: string })
+  | (TeamCommand<'mobilePublish'> & { recipientUserId: string; grantId?: string; baseVersion: number; pairing: string; fingerprints: Record<string,string> })
   | (TeamCommand<'restore'> & { version: number; baseVersion: number })
   | TeamCommand<'details' | 'accept' | 'decline' | 'leave' | 'rotate'>
   | (TeamCommand<'deleteTeam'> & { password: string })
@@ -143,6 +151,8 @@ export type OrbitTeamResponse<T extends OrbitTeamCommand> =
   T extends { kind: 'create' } ? OrbitTeam :
   T extends { kind: 'peekInvite' | 'join' } ? OrbitTeamInvitePreview :
   T extends { kind: 'history' } ? OrbitTeamVersion[] :
+  T extends { kind: 'mobileList' } ? { grants: OrbitTeamMobileGrant[] } :
+  T extends { kind: 'mobilePublish' } ? { grantId: string; projectionRevision: number; publishedCount: number; grant: OrbitTeamMobileReceipt } :
   T extends { kind: 'details' | 'inspect' } ? OrbitTeamDetails :
   T extends { kind: 'createInvite' } ? { code: string; role: OrbitInviteRole; expiresAt: number } :
   null;

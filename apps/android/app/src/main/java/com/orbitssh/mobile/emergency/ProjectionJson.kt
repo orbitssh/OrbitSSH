@@ -37,13 +37,15 @@ internal class ProjectionJson(private val input: CharSequence) {
         expect(']')
     }
 
-    fun positiveInteger(): Int {
+    fun positiveInteger(): Int = positiveLong().also { requireProjection(it <= Int.MAX_VALUE) }.toInt()
+
+    fun positiveLong(): Long {
         whitespace()
         requireProjection(position < input.length && input[position] in '1'..'9')
-        var number = 0
+        var number = 0L
         while (position < input.length && input[position] in '0'..'9') {
             val digit = input[position++] - '0'
-            requireProjection(number <= (Int.MAX_VALUE - digit) / 10)
+            requireProjection(number <= (Long.MAX_VALUE - digit) / 10)
             number = number * 10 + digit
         }
         return number

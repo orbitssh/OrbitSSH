@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val emergencyCloudEnabled = providers.gradleProperty("orbitEmergencyCloud").orNull == "true"
+val emergencyTeamIssuerSpki = providers.gradleProperty("orbitEmergencyTeamIssuerSpki").orNull.orEmpty()
+require(emergencyTeamIssuerSpki.isEmpty() || emergencyTeamIssuerSpki.matches(Regex("[A-Za-z0-9_-]{100,200}"))) {
+    "Invalid Orbit Cloud team issuer public SPKI encoding"
+}
 android {
     namespace = "com.orbitssh.mobile"
     compileSdk = 35
@@ -10,10 +15,12 @@ android {
         applicationId = "com.orbitssh.mobile"
         minSdk = 26
         targetSdk = 35
+        buildConfigField("boolean", "EMERGENCY_CLOUD_ENABLED", emergencyCloudEnabled.toString())
+        buildConfigField("String", "EMERGENCY_TEAM_ISSUER_SPKI", "\"$emergencyTeamIssuerSpki\"")
         versionCode = 3
         versionName = "0.1.2-dev"
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

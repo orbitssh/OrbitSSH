@@ -1,6 +1,6 @@
-import React, { useCallback } from "react";
+import React, { useCallback, useMemo } from "react";
 import type { PortForwardingRule } from "../../../domain/models";
-import type { SyncPayload } from "../../../domain/sync";
+import type { SyncPayload, WebDAVConfig } from "../../../domain/sync";
 import {
   buildCloudSyncPayload,
   prepareSyncPayloadApply,
@@ -12,6 +12,13 @@ import type { SyncableVaultData } from "../../../application/syncPayload";
 import { useI18n } from "../../../application/i18n/I18nProvider";
 import { getEffectiveKnownHosts } from "../../../infrastructure/syncHelpers";
 import { CloudSyncSettings } from "../../CloudSyncSettings";
+import { OrbitEmergencyPersonalPanel } from "../../OrbitEmergencyPersonalPanel";
+import { useCloudSync } from "../../../application/state/useCloudSync";
+import { useActiveGlobalDefaultProxyProfileId } from "../../../application/state/useGlobalDefaultProxyProfileId";
+import { applyGroupDefaults, resolveGroupDefaults } from "../../../domain/groupConfig";
+import { materializeHostProxyProfile } from "../../../domain/proxyProfiles";
+import { isOrbitCloudConnection } from "../../../domain/orbitCloudBackup";
+import type { EmergencyHostCandidate } from "../../../domain/orbitEmergencyHostSnapshot";
 import { SettingsTabContent } from "../settings-ui";
 
 export default function SettingsSyncTab(props: {
@@ -31,6 +38,30 @@ export default function SettingsSyncTab(props: {
     onSettingsApplied,
   } = props;
   const { t } = useI18n();
+  const { providers } = useCloudSync();
+  const config = providers.webdav.config as WebDAVConfig | undefined;
+  const orbitToken = isOrbitCloudConnection(config) ? config?.token : undefined;
+  const globalProxyProfileId = useActiveGlobalDefaultProxyProfileId();
+  const emergencyCandidates = useMemo<readonly EmergencyHostCandidate[]>(() => {
+    const proxies = vault.proxyProfiles ?? [];
+    const options = { validProxyProfileIds: new Set(proxies.map(p => p.id)), globalProxyProfileId };
+    return vault.hosts.map(host => {
+      const defaults = host.group ? resolveGroupDefaults(host.group, vault.groupConfigs ?? [], options) : {};
+      const effective = materializeHostProxyProfile(applyGroupDefaults(host, defaults, options), proxies);
+      const identity = effective.identityId ? vault.identities.find(i => i.id === effective.identityId) : undefined;
+      const route = effective.hostChaining || effective.hostChain?.hostIds?.length ? "jump"
+        : effective.proxy || effective.proxyProfileId || effective.proxyConfig ? "proxy"
+        : effective.identityId && !identity ? "unknown" : "direct";
+      return { source: "personal", route, host: {
+        id: effective.id, label: effective.label, hostname: effective.hostname, port: effective.port,
+        username: identity?.username || effective.username, protocol: effective.protocol,
+        ephemeral: effective.ephemeral, ephemeralSshKey: Boolean(effective.ephemeralSshKey) || undefined,
+        pluginConnection: Boolean(effective.pluginConnection) || undefined, moshEnabled: effective.moshEnabled,
+        etEnabled: effective.etEnabled,
+      }};
+    });
+  }, [vault.hosts, vault.proxyProfiles, vault.groupConfigs, vault.identities, globalProxyProfileId]);
+
 
   const getEffectivePortForwardingRules = useCallback((): PortForwardingRule[] => {
     return getEffectivePortForwardingRulesForSync(portForwardingRules) ?? [];
@@ -121,6 +152,7 @@ export default function SettingsSyncTab(props: {
         onApplyLocalPayload={onApplyLocalPayload}
         onClearLocalData={clearAllLocalData}
       />
+      <OrbitEmergencyPersonalPanel token={orbitToken} candidates={emergencyCandidates} />
     </SettingsTabContent>
   );
 }

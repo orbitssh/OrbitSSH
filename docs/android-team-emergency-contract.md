@@ -1,8 +1,10 @@
 # Android team emergency inventory: proposed contract
 
-**Status: no compatible endpoint verified; Android feature is unavailable.**
-This is a backend contract requirement and an unwired, display-only Kotlin policy,
-not an Android cloud sync implementation. Personal SSH/SFTP is independent.
+**Status: compatible backend and clients are implemented in staging, not enabled
+in production.** Scope is signed, per-device, display-only team inventory.
+No team SSH credentials, terminal, SFTP, invitation or membership operations
+are available via this Android feature. See the
+[release checklist](android-emergency-sync-staging.md).
 
 ## Why the existing desktop contract does not qualify
 

@@ -46,6 +46,8 @@ internal fun OrbitCloudScreen(
     state: OrbitCloudUiState,
     onSync: () -> Unit,
     modifier: Modifier = Modifier,
+    showTeam: Boolean = true,
+    onPersonalHost: ((String) -> Unit)? = null,
 ) {
     LazyColumn(modifier.fillMaxSize().background(OrbitMidnight.Stage),
         contentPadding = PaddingValues(horizontal = OrbitMidnight.Page, vertical = 12.dp)) {
@@ -59,18 +61,19 @@ internal fun OrbitCloudScreen(
                     Button(onClick = onSync, enabled = !state.isSyncing,
                         modifier = Modifier.heightIn(min = OrbitMidnight.Touch)) { Text("手动同步") }
                 }
-                OrbitCloudAvailability.SignInRequired -> CloudStatus("尚未登录 Orbit Cloud，无法同步。")
+                OrbitCloudAvailability.SignInRequired -> CloudStatus("尚未绑定此设备，请从桌面完成配对。")
                 OrbitCloudAvailability.Unsupported -> CloudStatus("当前服务暂不提供安卓只读同步。")
             }
         }
         if (state.availability == OrbitCloudAvailability.Available) {
-            cloudFeed("个人云端主机", "没有个人云端主机。", state.personal, state.isSyncing)
-            cloudFeed("团队共享主机", "没有可用的团队共享主机。", state.team, state.isSyncing)
+            cloudFeed("个人云端主机", "没有个人云端主机。", state.personal, state.isSyncing, onPersonalHost)
+            if (showTeam) cloudFeed("团队共享主机", "没有可用的团队共享主机。", state.team, state.isSyncing)
         }
     }
 }
 
-private fun LazyListScope.cloudFeed(title: String, empty: String, feed: OrbitCloudFeed, syncing: Boolean) {
+private fun LazyListScope.cloudFeed(title: String, empty: String, feed: OrbitCloudFeed, syncing: Boolean,
+    onHost: ((String) -> Unit)? = null) {
     item {
         Column(Modifier.padding(top = 20.dp, bottom = 4.dp)) {
             Text(title, Modifier.semantics { heading() }, fontWeight = FontWeight.SemiBold, color = OrbitMidnight.Ink)
@@ -87,6 +90,7 @@ private fun LazyListScope.cloudFeed(title: String, empty: String, feed: OrbitClo
                     verticalArrangement = Arrangement.Center) {
                     Text(host.label, style = OrbitMidnight.Body, color = OrbitMidnight.Ink)
                     Text(host.endpoint, style = OrbitMidnight.Datum, color = OrbitMidnight.Secondary)
+                    if (onHost != null) TextButton(onClick = { onHost(host.id) }) { Text("连接") }
                     host.teamName?.takeIf(String::isNotBlank)?.let {
                         Text(it, style = OrbitMidnight.Body, color = OrbitMidnight.Secondary)
                     }

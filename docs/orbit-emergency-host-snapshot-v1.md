@@ -1,10 +1,10 @@
 # Android emergency hosts v1
 
-Status: standalone desktop encoder, Android decoder, and an opt-in HTTPS
-client tested with mocked responses. The reference Android UI is not connected
-to a production provider. No enrollment, token issuer, desktop publication,
-Android file import or online sync is enabled. SSH/SFTP is independent of cloud
-service availability. The existing Orbit Cloud vault format/API is unchanged.
+Status: desktop publisher, Android pairing/reader, and isolated end-to-end
+wire checks are implemented behind release gates. The compatible private
+backend is staged but not enabled on the production service. Existing vault
+formats and backup behavior are unchanged. See the
+[release checklist](android-emergency-sync-staging.md).
 
 ## Client-side production
 
@@ -61,7 +61,7 @@ must enforce ownership, revision and grant semantics separately.
 The public desktop repository only contains the client transports to the existing
 Orbit Cloud, including `/api/sync/desktop/v1/vault`. That endpoint is for the full
 vault and must not be used for this snapshot. No new routes or backend migration
-are present here.
+are shipped in this public repository; service changes live in the private backend.
 
 - A separate per-personal-account resource, for example
   `/api/sync/mobile/v1/personal-hosts`, holds at most one opaque encrypted object with

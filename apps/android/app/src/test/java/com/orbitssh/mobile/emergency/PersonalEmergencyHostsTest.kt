@@ -28,7 +28,7 @@ class PersonalEmergencyHostsTest {
             PersonalEmergencyHost("example-1", "应急 🗝️", "db.example.test", 22, "运维"),
         )), sync(connection))
         assertEquals("GET", connection.requestMethod)
-        assertEquals("Bearer synthetic.scope", connection.getRequestProperty("Authorization"))
+        assertEquals(("Bearer oper1_" + "A".repeat(43)), connection.getRequestProperty("Authorization"))
         assertEquals("no-store", connection.getRequestProperty("Cache-Control"))
         assertFalse(connection.instanceFollowRedirects)
         assertFalse(connection.doOutput)
@@ -41,10 +41,10 @@ class PersonalEmergencyHostsTest {
             URI("https://orbitssh.com.example.test/api/sync/mobile/v1/personal-hosts"),
             URI("https://orbitssh.com/api/sync/mobile/v1/personal-hosts?redirect=true"))) {
             assertEquals(PersonalSyncResult.Unavailable, PersonalEmergencyHttp(uri, neverOpen)
-                .sync(PersonalSyncWorkspace.PRIMARY, "synthetic.scope", passphrase.toCharArray()))
+                .sync(PersonalSyncWorkspace.PRIMARY, ("oper1_" + "A".repeat(43)), passphrase.toCharArray()))
         }
         assertEquals(PersonalSyncResult.Unavailable, PersonalEmergencyHttp(endpoint, neverOpen)
-            .sync(PersonalSyncWorkspace.ALTERNATE, "synthetic.scope", passphrase.toCharArray()))
+            .sync(PersonalSyncWorkspace.ALTERNATE, ("oper1_" + "A".repeat(43)), passphrase.toCharArray()))
         assertEquals(PersonalSyncResult.AccessDenied, PersonalEmergencyHttp(endpoint, neverOpen)
             .sync(PersonalSyncWorkspace.PRIMARY, "bad\r\nInjected: test", passphrase.toCharArray()))
     }
@@ -85,7 +85,7 @@ class PersonalEmergencyHostsTest {
     }
 
     private fun sync(connection: FakeHttps): PersonalSyncResult = PersonalEmergencyHttp(endpoint) { connection }
-        .sync(PersonalSyncWorkspace.PRIMARY, "synthetic.scope", passphrase.toCharArray())
+        .sync(PersonalSyncWorkspace.PRIMARY, ("oper1_" + "A".repeat(43)), passphrase.toCharArray())
 
     private fun invalid(envelope: String, password: String = passphrase) {
         assertThrows(InvalidPersonalProjection::class.java) {

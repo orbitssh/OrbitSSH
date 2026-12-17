@@ -180,6 +180,10 @@ declare global {
     orbitAI?(input: import("../../domain/orbitAI").OrbitAIRequest): Promise<import("../../domain/orbitAI").OrbitAIResponse>;
     orbitCloudAccount?(token: string): Promise<OrbitCloudAccount>;
     orbitCloudLogout?(token: string): Promise<void>;
+    orbitEmergencyEnabled?(): Promise<boolean>;
+    orbitEmergencyCancel?(): Promise<void>;
+    orbitEmergencyPersonal?(token: string, command: import("../../components/OrbitEmergencyPersonalPanel").PersonalEmergencyCommand):
+      Promise<import("../../components/OrbitEmergencyPersonalPanel").PersonalEmergencyResult>;
     orbitTeam?<T extends OrbitTeamCommand>(token: string, command: T): Promise<OrbitTeamResponse<T>>;
     onOrbitTeamHost?(callback: (host: OrbitTeamConnectHost) => void): () => void;
 

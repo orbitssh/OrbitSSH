@@ -27,7 +27,6 @@ internal class PersonalEmergencyHttp(
         url.openConnection() as HttpsURLConnection
     },
 ) {
-    private val bearerFormat = Regex("[A-Za-z0-9._~+/\\-]+={0,2}")
 
     /** Blocking; run off the UI thread. Discard results if workspace or account changed. */
     fun sync(
@@ -40,7 +39,7 @@ internal class PersonalEmergencyHttp(
         if (endpoint.toString() != "https://orbitssh.com/api/sync/mobile/v1/personal-hosts") {
             return PersonalSyncResult.Unavailable
         }
-        if (scopedBearer == null || scopedBearer.length !in 1..8192 || !bearerFormat.matches(scopedBearer)) {
+        if (scopedBearer == null || !canonicalPersonalCode(scopedBearer, "oper1_")) {
             return PersonalSyncResult.AccessDenied
         }
         if (projectionPassphrase.size !in 1..4096) return PersonalSyncResult.InvalidOrLocked

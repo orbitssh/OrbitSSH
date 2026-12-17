@@ -114,7 +114,7 @@ private enum class Tab(val title: String, val icon: Mark) {
 @Composable
 fun OrbitApp(hosts: List<OrbitHostUi>, sessions: List<OrbitSessionUi>, onAddHost: () -> Unit,
     onHost: (OrbitHostUi) -> Unit, onToggleFavorite: (String) -> Unit,
-    onOpenSession: (String) -> Unit, onLockNow: () -> Unit) {
+    onOpenSession: (String) -> Unit, onLockNow: () -> Unit, onCloud: (() -> Unit)? = null) {
     var selected by remember { mutableStateOf(Tab.HOSTS) }
     var search by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(SavedHostFilter.ALL) }
@@ -197,6 +197,12 @@ fun OrbitApp(hosts: List<OrbitHostUi>, sessions: List<OrbitSessionUi>, onAddHost
                             OutlinedButton(onClick = onLockNow, shape = ControlShape, contentPadding = PaddingValues(horizontal = 10.dp),
                                 border = BorderStroke(1.dp, OrbitMidnight.Leader),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = OrbitMidnight.Control, contentColor = OrbitMidnight.Ink)) { Text("锁定") }
+                        }
+                    }
+                    if (onCloud != null) {
+                        SectionLabel("云端")
+                        GroupRow(0, 1) {
+                            OpenRow("Orbit Cloud", "只读同步应急主机", Mark.Host, onClick = onCloud)
                         }
                     }
                     SectionLabel("关于")

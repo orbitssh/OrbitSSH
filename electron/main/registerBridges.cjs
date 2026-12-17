@@ -287,6 +287,7 @@ function createBridgeRegistrar(context) {
     getVaultBackupBridge,
     getAppLockController,
     beforeOrbitBackup,
+    isPrimaryWorkspace,
     isPathInside,
   } = context;
 
@@ -800,6 +801,10 @@ function createBridgeRegistrar(context) {
     onedriveAuthBridge.registerHandlers(ipcMain, electronModule);
     cloudSyncBridge.registerHandlers(ipcMain, electronModule, {
       beforeOrbitBackup,
+      isPrimaryUnlocked: () => {
+        const state = getAppLockController?.()?.getRuntimeState?.();
+        return isPrimaryWorkspace?.() === true && state?.initialized === true && state.locked === false;
+      },
       isLocked: () => getAppLockController?.()?.getRuntimeState?.()?.locked === true,
       subscribeLock: (listener) => getAppLockController?.()?.subscribe?.(listener),
       isTrustedWindow: (sender, url) => {

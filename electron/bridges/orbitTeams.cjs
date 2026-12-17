@@ -1,3 +1,4 @@
+const { MOBILE_TEAM_COMMANDS, runTeamMobile } = require("./orbitTeamMobile.cjs");
 "use strict";
 
 const { randomBytes } = require("node:crypto");
@@ -77,7 +78,7 @@ async function readJson(response) {
   }
 }
 
-function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost }) {
+function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost, teamMobileEnabled = () => false }) {
   const sessions = new Map();
   const inFlight = new Map();
   const background = new WeakSet();
@@ -123,6 +124,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
         signal.throwIfAborted();
         throw new Error("TEAM_NETWORK_ERROR");
       }
+      if (method === "GET" && response.status === 404 && teamMobileEnabled() && /^\/api\/teams\/t-[0-9a-f]+\/invite-codes$/.test(path)) return [];
       const result = await readJson(response);
       signal.throwIfAborted();
       if (!response.ok) throw new Error(rejectCode(response, result, authCheck));
@@ -376,6 +378,20 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
           authKey.fill(0);
         }
       }
+      if (MOBILE_TEAM_COMMANDS.has(command.kind)) {
+        const check = () => {
+          controller.signal.throwIfAborted();
+          if (!teamMobileEnabled() || sessions.get(senderId) !== session) throw new Error("TEAM_LOCKED");
+        };
+        check();
+        const envelope = await request(teamPath + "/keys");
+        check();
+        return await runTeamMobile({request, command, teamId, envelope, check, load: async () => {
+          if (needsRotation(envelope, session, teamId)) throw new Error("TEAM_ROTATION_REQUIRED");
+          const key = openTeamKey(session.identity,envelope.sealedTeamKey);
+          try { return await loadVault(request,teamPath,key); } finally { key.fill(0); }
+        }});
+      }
       return await withKeys(request, session, teamPath, async keys => {
         switch (command.kind) {
           case "inspect":
@@ -390,6 +406,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
               members: members.map(({ publicKey: _key, joinTag: _tag, ...member }) => member),
               codes, hosts: listHosts(vault), version, updatedAt, role: keys.role,
               rotationRequired: needsRotation(keys, session, teamId),
+              mobileProjectionAvailable: teamMobileEnabled() && teamManager(keys.role),
             };
           }
           case "history": {

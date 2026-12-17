@@ -1,3 +1,4 @@
+import { OrbitTeamMobileDialog } from './OrbitTeamMobileDialog';
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { History, KeyRound, Plus, RefreshCw, Server, Users } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
@@ -17,6 +18,7 @@ const EMPTY_TEAMS: OrbitTeam[] = [];
 const INVITE_ROLES: OrbitInviteRole[] = ['member', 'viewer', 'admin'];
 
 type Editor =
+  | { kind: 'mobile' }
   | { kind: 'create' | 'join' | 'invite' | 'rename' | 'deleteTeam' }
   | { kind: 'transfer'; member: OrbitTeamMember }
   | { kind: 'host'; host?: OrbitTeamHost };
@@ -506,6 +508,8 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
               </section>
 
               <div className="flex flex-wrap justify-end gap-2">
+                {canManage && details.mobileProjectionAvailable &&
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditor({ kind: 'mobile' })}>安卓只读同步</Button>}
                 {canManage && activeSubscription && !details.rotationRequired && (
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmation({
                     title: t('orbitTeams.rotate'),
@@ -536,7 +540,10 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
         onOpenChange={open => { if (!open && !busy) setConfirmation(undefined); }}
         onConfirm={() => { const input = confirmation.command; setConfirmation(undefined); void runAndRefresh(input); }} />}
 
-      {editor && <TeamEditorDialog editor={editor} team={team} details={details} busy={busy} error={error ? errorText : ''}
+      {editor?.kind === 'mobile' && team && details?.mobileProjectionAvailable && canManage &&
+        <OrbitTeamMobileDialog key={team.id} team={team} details={details} busy={busy} error={error ? errorText : ''}
+          onClose={() => { setEditor(undefined); setError(''); }} command={command} perform={perform} />}
+      {editor && editor.kind !== 'mobile' && <TeamEditorDialog editor={editor} team={team} details={details} busy={busy} error={error ? errorText : ''}
         onClose={() => { setEditor(undefined); setError(''); }} command={command} perform={perform}
         onDone={async (id) => { setEditor(undefined); await refresh(id ?? selected); }} />}
     </div>
@@ -544,7 +551,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
 }
 
 interface TeamEditorProps {
-  editor: Editor;
+  editor: Exclude<Editor, { kind: 'mobile' }>;
   team?: OrbitTeam;
   details?: OrbitTeamDetails;
   busy: boolean;

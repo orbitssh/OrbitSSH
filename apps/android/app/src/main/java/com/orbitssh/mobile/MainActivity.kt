@@ -39,6 +39,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.orbitssh.mobile.emergency.PersonalEmergencySession
+import com.orbitssh.mobile.emergency.TeamEmergencySession
+import com.orbitssh.mobile.security.WorkspaceKind
 import com.orbitssh.mobile.security.LocalWorkspaceVault
 import com.orbitssh.mobile.ssh.*
 import kotlinx.coroutines.*
@@ -110,6 +113,10 @@ class MainActivity : ComponentActivity() {
     private var active by mutableStateOf<Live?>(null)
     private var showTerminal by mutableStateOf(false)
     private var showSftp by mutableStateOf(false)
+    private var showCloud by mutableStateOf(false)
+    private var foreground by mutableStateOf(false)
+    private val personalCloud by lazy { PersonalEmergencySession(BuildConfig.EMERGENCY_CLOUD_ENABLED) }
+    private val teamCloud by lazy { TeamEmergencySession(BuildConfig.EMERGENCY_TEAM_ISSUER_SPKI.takeIf { BuildConfig.EMERGENCY_CLOUD_ENABLED }) }
     private var request: Job? = null
     private var cleanup: Job? = null
     private var idleLock: Job? = null
@@ -142,7 +149,19 @@ class MainActivity : ComponentActivity() {
                         LockPage(configured, busy, error, ::unlock)
                     } else {
                         val live = active
+                        val current = workspace
+                        val canOpenCloud = BuildConfig.EMERGENCY_CLOUD_ENABLED && foreground &&
+                            current?.isOpen == true && current.slot == WorkspaceKind.PRIMARY.ordinal
                         when {
+                            showCloud && canOpenCloud -> {
+                                BackHandler { hideCloud() }
+                                EmergencyCloudPage(current, personalCloud, teamCloud, ::hideCloud) { host ->
+                                    if (foreground && workspace === current && current.isOpen) {
+                                        hideCloud()
+                                        selected = host; error = null; auth = true
+                                    }
+                                }
+                            }
                             live != null && showSftp -> SftpBrowser(live.sftp, { showSftp = false }, hostLabel = live.host.name)
                             live != null && showTerminal -> TerminalPage(live)
                             else -> OrbitApp(hosts, listOfNotNull(live?.let { OrbitSessionUi(it.host.id, it.host.name, "已连接") }),
@@ -151,7 +170,8 @@ class MainActivity : ComponentActivity() {
                                 onToggleFavorite = { id -> updateHosts { rows ->
                                     rows.map { if (it.id == id) it.copy(favorite = !it.favorite) else it }
                                 } },
-                                onOpenSession = { showTerminal = active?.host?.id == it }, onLockNow = ::lock)
+                                onOpenSession = { showTerminal = active?.host?.id == it }, onLockNow = ::lock,
+                                onCloud = if (canOpenCloud) ({ showCloud = true }) else null)
                         }
                         if (editor) HostEditor(selected, { editor = false }, ::saveHost,
                             onDelete = { host ->
@@ -177,8 +197,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onStart() { super.onStart(); idleLock?.cancel() }
+    private fun hideCloud() {
+        showCloud = false
+        if (BuildConfig.EMERGENCY_CLOUD_ENABLED) { personalCloud.lock(); teamCloud.lock() }
+    }
+    override fun onStart() { super.onStart(); foreground = true; idleLock?.cancel() }
     override fun onStop() {
+        foreground = false; hideCloud()
         super.onStop()
         // Brief grace for Android's document picker. Screenshots are already protected.
         idleLock?.cancel()
@@ -203,6 +228,7 @@ class MainActivity : ComponentActivity() {
         }.also { cleanup = it }
     }
     private fun lock() {
+        hideCloud()
         ++epoch
         fingerprint?.second?.complete(false); fingerprint = null
         val oldRequest = request
