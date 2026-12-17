@@ -1,12 +1,12 @@
 # OrbitSSH for Android — development build
 
-Standalone Compose app under the desktop repository. It does not change or depend on the Electron desktop runtime. The Android artwork is copied without modification from the same `public/icon.png` used by the desktop project. The Android UI follows the dark Lunar Ledger roles in the project-root `design.tokens.json`; there are no decorative charts or spheres.
+Standalone Compose app under the desktop repository. It does not change or depend on the Electron desktop runtime. The Android artwork is copied without modification from the same `public/icon.png` used by the desktop project. The Android UI follows the desktop OrbitSSH Midnight design language, adapted to a single-column touch interface. See the project-root [design specification](../../DESIGN.md) and [token mirror](../../design.tokens.json).
 
 ## Product scope
 
 [Termius for Android](https://termius.com/free-ssh-client-for-android) is the workflow benchmark, not a feature-parity claim. Prioritize finding a saved host quickly, getting a usable touch terminal, and working with files over the same SSH connection. Next priorities are separately protected reusable local credentials, switching between active sessions, and single-hop SSH. Test the direct SSH path first; do not silently treat unsupported jump-host configurations as direct connections.
 
-The approved Mint Aperture mobile direction is separate from the current implemented Lunar Ledger skin. Desktop keeps team administration. Any later mobile cloud feature is a separate, read-only project: personal host metadata can be cached for outages, team access must be rechecked online, and the alternate password workspace stays offline.
+Desktop keeps team administration. Any later mobile cloud feature is a separate, read-only project: personal host metadata can be cached for outages, team access must be rechecked online, and the alternate password workspace stays offline.
 
 ## Build
 
@@ -27,4 +27,4 @@ The debug APK is produced under `app/build/outputs/apk/debug/`. It is not a Play
 - No host password, private key, active-session transcript, or alternate indicator is saved by the UI. App backups and screenshots are disabled. This is app-level separation, not anti-forensic protection; files exported through Android and records on the remote host are outside its control.
 - No RDP/VNC, AI, plugin marketplace, jump host, port forwarding, deployment, or decorative metrics in this build.
 
-SSH transport uses ConnectBot cbssh; terminal renderer uses the pinned repository versions of xterm.js and addon-fit. Licenses for bundled renderer files are in `app/src/main/assets/terminal`. Design reference: [Stringers Lunar Ledger](https://stringers.io/en/styles/lunar-ledger/).
+SSH transport uses ConnectBot cbssh; terminal renderer uses the pinned repository versions of xterm.js and addon-fit. Licenses for bundled renderer files are in `app/src/main/assets/terminal`.

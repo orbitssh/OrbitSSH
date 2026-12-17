@@ -15,12 +15,23 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -108,7 +119,7 @@ internal fun requiresPasteConfirmation(text: String) =
 private fun makeWebView(context: Context, bridge: Bridge, input: (ByteArray) -> Unit,
     rawInput: (ByteArray) -> Unit, clipboardPaste: (String?) -> Unit, resize: (Int, Int) -> Unit, failed: () -> Unit) = WebView(context).apply {
     bridge.view = this
-    setBackgroundColor(android.graphics.Color.BLACK)
+    setBackgroundColor(android.graphics.Color.rgb(20, 24, 34))
     isFocusableInTouchMode = true
     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     settings.apply {
@@ -179,6 +190,23 @@ private fun makeWebView(context: Context, bridge: Bridge, input: (ByteArray) -> 
     loadUrl("$ORIGIN/terminal/index.html")
 }
 @Composable
+private fun TerminalKey(label: String, onPress: () -> Unit, checked: Boolean? = null, accessibleLabel: String? = null) {
+    val shape = RoundedCornerShape(8.dp)
+    val behavior = if (checked == null) Modifier.clickable(role = Role.Button, onClick = onPress)
+        else Modifier.toggleable(value = checked, role = Role.Checkbox, onValueChange = { onPress() })
+    Box(Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(shape).then(behavior)
+        .then(if (accessibleLabel == null) Modifier else Modifier.semantics { contentDescription = accessibleLabel })
+        .padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 38.dp).widthIn(min = 44.dp)
+            .background(if (checked == true) Color(0xFF264F78) else OrbitMidnight.Control, shape)
+            .border(1.dp, if (checked == true) Color(0xFF58A6FF) else OrbitMidnight.Leader, shape)
+            .padding(horizontal = 7.dp, vertical = 2.dp), contentAlignment = Alignment.Center) {
+            Text(label, color = if (checked == true) OrbitMidnight.Ink else Color(0xFFC9D1D9), fontSize = 13.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
 fun OrbitTerminalUi(output: Flow<ByteArray>, onInput: (ByteArray) -> Unit, onResize: (Int, Int) -> Unit,
     modifier: Modifier = Modifier) = key(output) {
     val context = LocalContext.current
@@ -242,36 +270,40 @@ fun OrbitTerminalUi(output: Flow<ByteArray>, onInput: (ByteArray) -> Unit, onRes
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { failed = true }
                 }
-                AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(),
-                    factory = { makeWebView(it, bridge, ::send, { payload -> input(payload) }, ::requestPaste, { c, r -> resize(c, r) }, { pendingPaste = null; failed = true }) },
-                    onRelease = { view ->
-                        bridge.view = null; bridge.proxy = null; bridge.forgetCopy()
-                        view.stopLoading()
-                        WebViewCompat.removeWebMessageListener(view, NAME)
-                        view.destroy()
-                    }, update = {})
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    TextButton(onClick = bridge::keyboard) { Text("键盘") }
-                    TextButton(onClick = { bridge.proxy?.postMessage("select-screen") }) { Text("选屏") }
-                    TextButton(onClick = bridge::copySelection) { Text("复制") }
-                    TextButton(onClick = {
+                val canvas = RoundedCornerShape(9.dp)
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                    .clip(canvas).background(Color(0xFF141822)).border(1.dp, OrbitMidnight.Leader, canvas).padding(1.dp)) {
+                    AndroidView(modifier = Modifier.fillMaxSize(),
+                        factory = { makeWebView(it, bridge, ::send, { payload -> input(payload) }, ::requestPaste, { c, r -> resize(c, r) }, { pendingPaste = null; failed = true }) },
+                        onRelease = { view ->
+                            bridge.view = null; bridge.proxy = null; bridge.forgetCopy()
+                            view.stopLoading()
+                            WebViewCompat.removeWebMessageListener(view, NAME)
+                            view.destroy()
+                        }, update = {})
+                }
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                    TerminalKey("键盘", bridge::keyboard)
+                    TerminalKey("Ctrl", { ctrl = !ctrl }, checked = ctrl)
+                    TerminalKey("Alt", { alt = !alt }, checked = alt)
+                    TerminalKey("Esc", { send(byteArrayOf(27)) })
+                    TerminalKey("Tab", { send(byteArrayOf(9)) })
+                    TerminalKey("↑", { arrow('A') }, accessibleLabel = "上方向键")
+                    TerminalKey("复制", bridge::copySelection)
+                    TerminalKey("粘贴", {
                         val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
                         val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
                         requestPaste(item?.text?.toString() ?: "")
-                    }) { Text("粘贴") }
-                    FilterChip(symbols, { symbols = !symbols }, { Text("符号") })
-                    FilterChip(ctrl, { ctrl = !ctrl }, { Text("Ctrl") })
-                    FilterChip(alt, { alt = !alt }, { Text("Alt") })
-                    TextButton({ send(byteArrayOf(27)) }) { Text("Esc") }
-                    TextButton({ send(byteArrayOf(9)) }) { Text("Tab") }
-                    listOf(Triple('D', "←", "左方向键"), Triple('A', "↑", "上方向键"),
-                        Triple('B', "↓", "下方向键"), Triple('C', "→", "右方向键")).forEach { (direction, glyph, label) ->
-                        TextButton(onClick = { arrow(direction) }, modifier = Modifier.semantics { contentDescription = label }) { Text(glyph) }
-                    }
+                    })
+                    TerminalKey("符号", { symbols = !symbols }, checked = symbols)
+                    TerminalKey("选屏", { bridge.proxy?.postMessage("select-screen") })
+                    TerminalKey("←", { arrow('D') }, accessibleLabel = "左方向键")
+                    TerminalKey("↓", { arrow('B') }, accessibleLabel = "下方向键")
+                    TerminalKey("→", { arrow('C') }, accessibleLabel = "右方向键")
                 }
-                if (symbols) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    listOf("/", "~", "-", "_", "|", "&", "$", "*", "<", ">", "=", ":", "@").forEach { symbol ->
-                        TextButton(onClick = { send(symbol.encodeToByteArray()) }) { Text(symbol) }
+                if (symbols) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp)) {
+                    listOf("/", "~", "-", "_", "|", "&", "\$", "*", "<", ">", "=", ":", "@").forEach { symbol ->
+                        TerminalKey(symbol, { send(symbol.encodeToByteArray()) })
                     }
                 }
                 pendingPaste?.let { text ->

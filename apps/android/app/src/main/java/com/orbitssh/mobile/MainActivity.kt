@@ -13,17 +13,30 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.orbitssh.mobile.security.LocalWorkspaceVault
 import com.orbitssh.mobile.ssh.*
 import kotlinx.coroutines.*
@@ -116,15 +129,15 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenOff, filter, Context.RECEIVER_NOT_EXPORTED)
         else @Suppress("DEPRECATION") registerReceiver(screenOff, filter)
         setContent {
-            OrbitLedgerTheme {
-                Box(Modifier.fillMaxSize().background(OrbitLedger.Stage)
+            OrbitMidnightTheme {
+                Box(Modifier.fillMaxSize().background(OrbitMidnight.Stage)
                     .windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
                     if (workspace == null) {
                         LockPage(configured, busy, error, ::unlock)
                     } else {
                         val live = active
                         when {
-                            live != null && showSftp -> SftpBrowser(live.sftp, { showSftp = false })
+                            live != null && showSftp -> SftpBrowser(live.sftp, { showSftp = false }, hostLabel = live.host.name)
                             live != null && showTerminal -> TerminalPage(live)
                             else -> OrbitApp(hosts, listOfNotNull(live?.let { OrbitSessionUi(it.host.id, it.host.name, "已连接") }),
                                 onAddHost = { selected = null; error = null; editor = true },
@@ -144,7 +157,7 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { if (!busy) { auth = false; error = null } }, onConnect = ::connect)
                         fingerprint?.let { (identity, decision) ->
                             AlertDialog(onDismissRequest = { decision.complete(false) }, title = { Text("验证服务器指纹") },
-                                text = { Text("${identity.algorithm}\n${identity.fingerprint}\n请和服务器提供的指纹核对。", style = OrbitLedger.Datum) },
+                                text = { Text("${identity.algorithm}\n${identity.fingerprint}\n请和服务器提供的指纹核对。", style = OrbitMidnight.Datum) },
                                 confirmButton = { TextButton({ decision.complete(true) }) { Text("指纹一致，继续") } },
                                 dismissButton = { TextButton({ decision.complete(false) }) { Text("不连接") } })
                         }
@@ -327,10 +340,29 @@ class MainActivity : ComponentActivity() {
     @Composable private fun TerminalPage(live: Live) {
         BackHandler { closeActive() }
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                TextButton({ closeActive() }) { Text("断开") }
-                TextButton({ showSftp = true }) { Text("文件") }
+            Surface(color = OrbitMidnight.Panel) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    IconButton({ closeActive() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "关闭当前终端")
+                    }
+                    Column(Modifier.weight(1f).padding(end = 4.dp)) {
+                        Text(live.host.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Box(Modifier.size(6.dp).background(OrbitMidnight.Blue, RoundedCornerShape(50)))
+                            Text("已连接", color = OrbitMidnight.Secondary, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(onClick = { showSftp = true }, shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, OrbitMidnight.Leader),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = OrbitMidnight.Control, contentColor = OrbitMidnight.Text),
+                        contentPadding = PaddingValues(horizontal = 12.dp)) { Text("文件") }
+                    TextButton(onClick = { closeActive() }, shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.textButtonColors(contentColor = OrbitMidnight.Text),
+                        contentPadding = PaddingValues(horizontal = 8.dp)) { Text("断开") }
+                }
             }
+            HorizontalDivider(color = OrbitMidnight.Leader)
             OrbitTerminalUi(live.terminal.output, onInput = { bytes ->
                 if (!live.input.trySend(bytes).isSuccess && active === live) { closeActive(); error = "终端输入队列已关闭，请重新连接。" }
             }, onResize = { c, r ->
@@ -358,55 +390,127 @@ private fun LockPage(configured: Boolean, busy: Boolean, error: String?, onSubmi
     var altConfirm by remember { mutableStateOf("") }
     val valid = pass.length in 8..128 && (configured ||
         pass == confirm && (alternate.isEmpty() || alternate.length in 8..128 && alternate != pass && alternate == altConfirm))
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OrbitLedger.Page),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        LedgerHeader("OrbitSSH", logo = true)
-        if (!configured) Text("先设置本机应用锁。胁迫密码可选，使用独立的本机工作区，不会删除原数据。", style = OrbitLedger.Body)
-        SecretField(pass, { pass = it.take(128) }, "应用密码")
-        if (!configured) {
-            SecretField(confirm, { confirm = it.take(128) }, "确认应用密码")
-            SecretField(alternate, { alternate = it.take(128) }, "胁迫密码（可选，至少八位）")
-            if (alternate.isNotEmpty()) SecretField(altConfirm, { altConfirm = it.take(128) }, "确认胁迫密码")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OrbitMidnight.Page)) {
+        MidnightBrandHeader("OrbitSSH", logo = true)
+        Text(if (configured) "解锁 OrbitSSH" else "设置应用锁",
+            fontSize = 24.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 14.dp))
+        Surface(color = OrbitMidnight.Panel, shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, OrbitMidnight.Leader), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!configured) Text("先设置本机应用锁。胁迫密码可选，使用独立的本机工作区，不会删除原数据。",
+                    style = OrbitMidnight.Body, color = OrbitMidnight.Secondary)
+                SecretField(pass, { pass = it.take(128) }, "应用密码")
+                if (!configured) {
+                    SecretField(confirm, { confirm = it.take(128) }, "确认应用密码")
+                    SecretField(alternate, { alternate = it.take(128) }, "胁迫密码（可选，至少八位）")
+                    if (alternate.isNotEmpty()) SecretField(altConfirm, { altConfirm = it.take(128) }, "确认胁迫密码")
+                }
+                error?.let { Text(it, color = OrbitMidnight.Secondary) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    MidnightFormButton(if (busy) "处理中…" else if (configured) "解锁" else "创建本机工作区",
+                        enabled = valid && !busy) {
+                        val p = pass.toCharArray()
+                        val alt = alternate.takeIf { !configured && it.isNotEmpty() }?.toCharArray()
+                        pass = ""; confirm = ""; alternate = ""; altConfirm = ""
+                        onSubmit(p, alt)
+                    }
+                }
+            }
         }
-        error?.let { Text(it, color = OrbitLedger.Secondary) }
-        LedgerAction(if (busy) "处理中…" else if (configured) "解锁" else "创建本机工作区", {
-            val p = pass.toCharArray()
-            val alt = alternate.takeIf { !configured && it.isNotEmpty() }?.toCharArray()
-            pass = ""; confirm = ""; alternate = ""; altConfirm = ""
-            onSubmit(p, alt)
-        }, enabled = valid && !busy)
     }
 }
+
+@Composable
+private fun MidnightFormButton(label: String, enabled: Boolean = true, action: () -> Unit) {
+    Button(onClick = action, enabled = enabled, shape = RoundedCornerShape(8.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = OrbitMidnight.Blue, contentColor = OrbitMidnight.OnBlue)) {
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun MidnightHostField(label: String, value: String, update: (String) -> Unit, modifier: Modifier = Modifier,
+    mono: Boolean = false, keyboardType: KeyboardType = KeyboardType.Text) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = OrbitMidnight.Secondary)
+        OutlinedTextField(value, update, Modifier.fillMaxWidth().semantics { contentDescription = label },
+            singleLine = true, shape = RoundedCornerShape(8.dp),
+            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
+            colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = OrbitMidnight.Stage,
+                unfocusedContainerColor = OrbitMidnight.Stage, unfocusedBorderColor = OrbitMidnight.Leader))
+    }
+}
+
 @Composable
 private fun HostEditor(existing: OrbitHostUi?, onDismiss: () -> Unit, onSave: (OrbitHostUi) -> Unit,
     onDelete: (OrbitHostUi) -> Unit, onConnect: (OrbitHostUi) -> Unit) {
-    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
-    var host by remember { mutableStateOf(existing?.hostname.orEmpty()) }
-    var port by remember { mutableStateOf(existing?.port?.toString() ?: "22") }
-    var user by remember { mutableStateOf(existing?.username.orEmpty()) }
-    var delete by remember { mutableStateOf(false) }
+    var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+    var host by remember(existing?.id) { mutableStateOf(existing?.hostname.orEmpty()) }
+    var port by remember(existing?.id) { mutableStateOf(existing?.port?.toString() ?: "22") }
+    var user by remember(existing?.id) { mutableStateOf(existing?.username.orEmpty()) }
+    var delete by remember(existing?.id) { mutableStateOf(false) }
     val endpoint = runCatching { SshEndpoint(host.trim(), port.toIntOrNull() ?: 0, user.trim()) }.getOrNull()
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "添加主机" else "主机详情") },
-        text = { Column(Modifier.verticalScroll(rememberScrollState())) {
-            if (delete) Text("确认移除此主机配置？服务器上的文件不会被删除。")
-            else {
-                OutlinedTextField(name, { name = it.take(128) }, label = { Text("名称") }, singleLine = true)
-                OutlinedTextField(host, { host = it.take(253) }, label = { Text("主机名或 IP") }, singleLine = true)
-                OutlinedTextField(port, { port = it.take(5) }, label = { Text("端口") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                OutlinedTextField(user, { user = it.take(64) }, label = { Text("用户名") }, singleLine = true)
-                if (existing != null) {
-                    TextButton({ onConnect(existing) }) { Text("连接已保存的主机") }
-                    TextButton({ delete = true }) { Text("移除主机…") }
+    Dialog(onDismissRequest = { if (delete) delete = false else onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = OrbitMidnight.Stage) {
+            Column(Modifier.fillMaxSize()) {
+                Surface(color = OrbitMidnight.Panel) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回主机列表")
+                        }
+                        Text("主机", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                HorizontalDivider(color = OrbitMidnight.Leader)
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = OrbitMidnight.Page, vertical = 18.dp)) {
+                    Text(if (existing == null) "添加主机" else "主机详情", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                    Text("填写 SSH 连接信息", color = OrbitMidnight.Secondary, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp, bottom = 15.dp))
+                    Surface(color = OrbitMidnight.Panel, shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, OrbitMidnight.Leader), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                            MidnightHostField("名称", name, { name = it.take(128) })
+                            MidnightHostField("主机名或 IP", host, { host = it.take(253) }, mono = true)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MidnightHostField("用户名", user, { user = it.take(64) }, Modifier.weight(2f), mono = true)
+                                MidnightHostField("端口", port, { port = it.take(5) }, Modifier.weight(1f),
+                                    mono = true, keyboardType = KeyboardType.Number)
+                            }
+                            HorizontalDivider(color = OrbitMidnight.Leader)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = onDismiss) { Text("取消") }
+                                MidnightFormButton("保存主机", enabled = endpoint != null) {
+                                    endpoint?.let {
+                                        onSave(OrbitHostUi(existing?.id ?: UUID.randomUUID().toString(),
+                                            name.trim().ifBlank { it.host }, it.host, it.port, it.username))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (existing != null) {
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(onClick = { onConnect(existing) }, shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, OrbitMidnight.Leader)) { Text("连接已保存的主机") }
+                        TextButton(onClick = { delete = true },
+                            colors = ButtonDefaults.textButtonColors(contentColor = OrbitMidnight.Secondary)) { Text("移除主机…") }
+                    }
                 }
             }
-        } },
-        confirmButton = { TextButton(enabled = endpoint != null || delete, onClick = {
-            if (delete) existing?.let(onDelete) else endpoint?.let {
-                onSave(OrbitHostUi(existing?.id ?: UUID.randomUUID().toString(), name.trim().ifBlank { it.host }, it.host, it.port, it.username))
-            }
-        }) { Text(if (delete) "确认移除" else "保存") } },
-        dismissButton = { TextButton(if (delete) ({ delete = false }) else onDismiss) { Text("取消") } })
+        }
+    }
+    if (delete && existing != null) {
+        AlertDialog(onDismissRequest = { delete = false }, title = { Text("移除主机？") },
+            text = { Text("确认移除此主机配置？服务器上的文件不会被删除。") },
+            confirmButton = { TextButton(onClick = { onDelete(existing) }) { Text("确认移除") } },
+            dismissButton = { TextButton(onClick = { delete = false }) { Text("取消") } })
+    }
 }
+
 @Composable
 private fun AuthDialog(name: String, busy: Boolean, error: String?, onDismiss: () -> Unit,
     onConnect: (SshAuthentication, () -> Unit) -> Unit) {

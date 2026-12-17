@@ -2,14 +2,15 @@
   'use strict';
   const bridge = window.OrbitTerminalBridge;
   if (!bridge) return;
-  const mono = '#c9c9c9', bright = '#f2f2f2';
   const terminal = new Terminal({
     cursorBlink: true, fontFamily: 'monospace', fontSize: 14, scrollback: 3000,
     allowProposedApi: false, linkHandler: { activate() {} },
-    theme: { background: '#000000', foreground: '#e4e4e4', black: '#242424',
-      red: mono, green: mono, yellow: mono, blue: mono, magenta: mono, cyan: mono, white: '#e4e4e4',
-      brightBlack: '#8c8c8c', brightRed: bright, brightGreen: bright, brightYellow: bright,
-      brightBlue: bright, brightMagenta: bright, brightCyan: bright, brightWhite: '#ffffff' }
+    theme: { background: '#141822', foreground: '#C9D1D9', cursor: '#58A6FF',
+      cursorAccent: '#141822', selectionBackground: '#264F78',
+      black: '#141822', red: '#F85149', green: '#3FB950', yellow: '#D29922',
+      blue: '#58A6FF', magenta: '#BC8CFF', cyan: '#56D4DD', white: '#C9D1D9',
+      brightBlack: '#8B949E', brightRed: '#FF7B72', brightGreen: '#56D364', brightYellow: '#E3B341',
+      brightBlue: '#79C0FF', brightMagenta: '#D2A8FF', brightCyan: '#76E3EA', brightWhite: '#F0F6FC' }
   });
   const fit = new FitAddon.FitAddon();
   const root = document.getElementById('terminal');
