@@ -28,6 +28,8 @@ import com.orbitssh.mobile.security.LocalWorkspaceVault
 import com.orbitssh.mobile.ssh.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -41,14 +43,24 @@ private class HostStore(private val session: LocalWorkspaceVault.VaultSession) :
         val array = JSONArray(readJson("hosts") ?: "[]")
         (0 until array.length()).map { i ->
             val obj = array.getJSONObject(i)
-            OrbitHostUi(obj.getString("id"), obj.getString("name"), obj.getString("host"), obj.getInt("port"), obj.getString("user"))
+            OrbitHostUi(obj.getString("id"), obj.getString("name"), obj.getString("host"),
+                obj.getInt("port"), obj.getString("user"), obj.optBoolean("favorite", false),
+                obj.optLong("lastConnectedAt", 0L).takeIf { it > 0L })
         }
     }
-    fun save(hosts: List<OrbitHostUi>) = synchronized(monitor) {
+    fun update(change: (List<OrbitHostUi>) -> List<OrbitHostUi>): List<OrbitHostUi> = synchronized(monitor) {
+        val before = list()
+        val hosts = change(before)
+        if (before == hosts) return@synchronized before
         val data = JSONArray()
         hosts.forEach { h -> data.put(JSONObject().put("id", h.id).put("name", h.name)
-            .put("host", h.hostname).put("port", h.port).put("user", h.username)) }
-        session.write("hosts", data.toString().encodeToByteArray())
+            .put("host", h.hostname).put("port", h.port).put("user", h.username)
+            .put("favorite", h.favorite).apply {
+                h.lastConnectedAt?.let { put("lastConnectedAt", it) }
+            }) }
+        val encoded = data.toString().encodeToByteArray()
+        try { session.write("hosts", encoded) } finally { encoded.fill(0) }
+        hosts
     }
     override suspend fun read(trustKey: String): String? = synchronized(monitor) {
         JSONObject(readJson("known-hosts") ?: "{}").optString(trustKey).takeIf { it.isNotEmpty() }
@@ -72,6 +84,7 @@ class MainActivity : ComponentActivity() {
     private var configured by mutableStateOf(false)
     private var workspace by mutableStateOf<LocalWorkspaceVault.VaultSession?>(null)
     private var hostStore: HostStore? = null
+    private val hostUpdates = Mutex()
     private var hosts by mutableStateOf(emptyList<OrbitHostUi>())
     private var selected by mutableStateOf<OrbitHostUi?>(null)
     private var editor by mutableStateOf(false)
@@ -116,10 +129,16 @@ class MainActivity : ComponentActivity() {
                             else -> OrbitApp(hosts, listOfNotNull(live?.let { OrbitSessionUi(it.host.id, it.host.name, "已连接") }),
                                 onAddHost = { selected = null; error = null; editor = true },
                                 onHost = { selected = it; error = null; editor = true },
+                                onToggleFavorite = { id -> updateHosts { rows ->
+                                    rows.map { if (it.id == id) it.copy(favorite = !it.favorite) else it }
+                                } },
                                 onOpenSession = { showTerminal = active?.host?.id == it }, onLockNow = ::lock)
                         }
                         if (editor) HostEditor(selected, { editor = false }, ::saveHost,
-                            onDelete = { saveHosts(hosts.filter { h -> h.id != it.id }) },
+                            onDelete = { host ->
+                                editor = false
+                                updateHosts { rows -> rows.filterNot { it.id == host.id } }
+                            },
                             onConnect = { selected = it; editor = false; error = null; auth = true })
                         if (auth && selected != null) AuthDialog(checkNotNull(selected).name, busy, error,
                             onDismiss = { if (!busy) { auth = false; error = null } }, onConnect = ::connect)
@@ -211,17 +230,36 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    private fun saveHost(host: OrbitHostUi) = saveHosts(hosts.filterNot { it.id == host.id } + host)
-    private fun saveHosts(next: List<OrbitHostUi>) {
+    private fun saveHost(host: OrbitHostUi) {
+        val editingExisting = selected?.id == host.id
+        editor = false
+        updateHosts { rows ->
+            val previous = rows.firstOrNull { it.id == host.id }
+            when {
+                previous != null -> rows.map { row ->
+                    if (row.id != host.id) row else host.copy(favorite = row.favorite,
+                        lastConnectedAt = row.lastConnectedAt.takeIf { row.sameEndpoint(host) })
+                }
+                editingExisting -> rows
+                else -> rows + host
+            }
+        }
+    }
+
+    private fun updateHosts(reportFailure: Boolean = true, change: (List<OrbitHostUi>) -> List<OrbitHostUi>) {
         val storage = hostStore ?: return
         val generation = epoch
-        editor = false
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { storage.save(next) }
-                if (epoch == generation) hosts = next
+                hostUpdates.withLock {
+                    if (epoch != generation || hostStore !== storage) return@withLock
+                    val next = withContext(Dispatchers.IO) { storage.update(change) }
+                    if (epoch == generation && hostStore === storage) hosts = next
+                }
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { if (epoch == generation) error = "主机配置没有保存。" }
+            catch (_: Exception) {
+                if (reportFailure && epoch == generation && hostStore === storage) error = "主机配置没有保存。"
+            }
         }
     }
     private fun connect(credentials: SshAuthentication, erase: () -> Unit) {
@@ -261,6 +299,14 @@ class MainActivity : ComponentActivity() {
                 active = Live(host, link, pt, input, writer, link.openSftp())
                 showTerminal = true; auth = false
                 connection = null; terminal = null
+                val connectedAt = System.currentTimeMillis()
+                updateHosts(reportFailure = false) { rows ->
+                    rows.map { row ->
+                        if (row.id == host.id && row.sameEndpoint(host))
+                            row.copy(lastConnectedAt = maxOf(row.lastConnectedAt ?: 0L, connectedAt))
+                        else row
+                    }
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: SshFailure) {
                 if (epoch == generation) error = when(e.problem) {

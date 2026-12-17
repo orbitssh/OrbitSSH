@@ -15,13 +15,26 @@
   const root = document.getElementById('terminal');
   terminal.loadAddon(fit);
   terminal.open(root);
+  let nativePaste = false;
   const send = (bytes) => {
     for (let p = 0; p < bytes.length; p += 8192) {
-      bridge.postMessage('i:' + btoa(String.fromCharCode(...bytes.subarray(p, p + 8192))));
+      bridge.postMessage((nativePaste ? 'p:' : 'i:') + btoa(String.fromCharCode(...bytes.subarray(p, p + 8192))));
     }
   };
   terminal.onData(data => send(new TextEncoder().encode(data)));
   terminal.onBinary(data => send(Uint8Array.from(data, ch => ch.charCodeAt(0) & 255)));
+  const encodeClipboard = text => {
+    if (typeof text !== 'string' || text.length > 8192) return '-';
+    const bytes = new TextEncoder().encode(text);
+    return bytes.length <= 8192 ? btoa(String.fromCharCode(...bytes)) : '-';
+  };
+  root.addEventListener('paste', event => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.isTrusted && event.clipboardData) {
+      bridge.postMessage('v:' + encodeClipboard(event.clipboardData.getData('text/plain')));
+    }
+  }, true);
   let last = '';
   const report = (cols, rows) => {
     const message = 's:' + cols + ':' + rows;
@@ -38,6 +51,28 @@
   window.visualViewport?.addEventListener('resize', resize);
   bridge.onmessage = ({data}) => {
     if (data === 'focus') { terminal.focus(); return; }
+    if (typeof data === 'string' && /^copy:\d{1,10}$/.test(data)) {
+      const text = terminal.getSelection() || window.getSelection()?.toString() || '';
+      bridge.postMessage('c:' + data.slice(5) + ':' + encodeClipboard(text));
+      return;
+    }
+    if (data === 'select-screen') {
+      const start = terminal.buffer.active.viewportY;
+      terminal.selectLines(start, start + terminal.rows - 1);
+      return;
+    }
+    if (typeof data === 'string' && data.startsWith('paste:') && data.length <= 11000) {
+      let text;
+      try {
+        const bytes = Uint8Array.from(atob(data.slice(6)), ch => ch.charCodeAt(0));
+        if (bytes.length > 8192) return;
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      } catch { return; }
+      nativePaste = true;
+      try { terminal.paste(text); }
+      finally { nativePaste = false; }
+      return;
+    }
     if (typeof data === 'string' && data.startsWith('arrow:')) {
       const m = /^arrow:([ABCD]):([1357])$/.exec(data);
       if (m) bridge.postMessage('k:' + btoa(m[2] !== '1' ? '\x1b[1;' + m[2] + m[1] : '\x1b' +

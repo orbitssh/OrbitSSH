@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,6 +19,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +99,28 @@ internal fun LedgerHeader(title: String, logo: Boolean = false) {
     }
 }
 
-data class OrbitHostUi(val id: String, val name: String, val hostname: String, val port: Int = 22, val username: String = "")
+data class OrbitHostUi(
+    val id: String, val name: String, val hostname: String, val port: Int = 22, val username: String = "",
+    val favorite: Boolean = false, val lastConnectedAt: Long? = null,
+) {
+    internal fun sameEndpoint(other: OrbitHostUi): Boolean =
+        hostname.equals(other.hostname, ignoreCase = true) && port == other.port && username == other.username
+}
+
+internal enum class SavedHostFilter(val label: String) { ALL("全部"), FAVORITES("收藏"), RECENT("最近") }
+
+internal fun filteredSavedHosts(hosts: List<OrbitHostUi>, search: String, filter: SavedHostFilter): List<OrbitHostUi> {
+    val query = search.trim()
+    val matching = hosts.filter { host ->
+        (query.isEmpty() || host.name.contains(query, true) || host.hostname.contains(query, true) ||
+            host.username.contains(query, true)) && when (filter) {
+                SavedHostFilter.ALL -> true
+                SavedHostFilter.FAVORITES -> host.favorite
+                SavedHostFilter.RECENT -> host.lastConnectedAt != null
+            }
+    }
+    return if (filter == SavedHostFilter.RECENT) matching.sortedByDescending { it.lastConnectedAt } else matching
+}
 data class OrbitSessionUi(val id: String, val label: String, val status: String)
 private enum class Tab(val title: String, val nav: String) {
     HOSTS("主机", "主机"), SESSIONS("会话", "会话"), SETTINGS("设置", "设置")
@@ -103,11 +128,12 @@ private enum class Tab(val title: String, val nav: String) {
 
 @Composable
 fun OrbitApp(hosts: List<OrbitHostUi>, sessions: List<OrbitSessionUi>, onAddHost: () -> Unit,
-    onHost: (OrbitHostUi) -> Unit, onOpenSession: (String) -> Unit, onLockNow: () -> Unit) {
+    onHost: (OrbitHostUi) -> Unit, onToggleFavorite: (String) -> Unit,
+    onOpenSession: (String) -> Unit, onLockNow: () -> Unit) {
     var selected by remember { mutableStateOf(Tab.HOSTS) }
     var search by remember { mutableStateOf("") }
-    val visible = hosts.filter { search.isBlank() || it.name.contains(search, true) ||
-        it.hostname.contains(search, true) || it.username.contains(search, true) }
+    var filter by remember { mutableStateOf(SavedHostFilter.ALL) }
+    val visible = remember(hosts, search, filter) { filteredSavedHosts(hosts, search, filter) }
     Column(Modifier.fillMaxSize().background(OrbitLedger.Stage)) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = OrbitLedger.Page)) {
             item { LedgerHeader(selected.title, logo = selected == Tab.HOSTS) }
@@ -118,18 +144,32 @@ fun OrbitApp(hosts: List<OrbitHostUi>, sessions: List<OrbitSessionUi>, onAddHost
                         if (hosts.isNotEmpty()) {
                             OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(),
                                 label = { Text("搜索主机") }, singleLine = true)
+                            Spacer(Modifier.height(4.dp))
+                            SavedHostFilters(filter) { filter = it }
                         }
                         Spacer(Modifier.height(20.dp))
                         Text("已保存主机", color = OrbitLedger.Secondary, style = OrbitLedger.Caps)
                         LedgerRule()
                     }
                     if (visible.isEmpty()) item {
-                        Text(if (hosts.isEmpty()) "还没有主机。添加主机后即可连接。" else "没有符合条件的主机。",
+                        Text(when {
+                            hosts.isEmpty() -> "还没有主机。添加主机后即可连接。"
+                            search.isNotBlank() -> "没有符合条件的主机。"
+                            filter == SavedHostFilter.FAVORITES -> "还没有收藏的主机。"
+                            filter == SavedHostFilter.RECENT -> "成功连接的主机会显示在这里。"
+                            else -> "没有符合条件的主机。"
+                        },
                             Modifier.padding(vertical = 16.dp), color = OrbitLedger.Secondary, style = OrbitLedger.Body)
                     }
                     items(visible, key = { it.id }) { host ->
                         val displayHost = if (':' in host.hostname && !host.hostname.startsWith("[")) "[${host.hostname}]" else host.hostname
-                        LedgerEntry(host.name.ifBlank { host.hostname }, "${host.username}@$displayHost:${host.port}") { onHost(host) }
+                        val label = host.name.ifBlank { host.hostname }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) {
+                                LedgerEntry(label, "${host.username}@$displayHost:${host.port}") { onHost(host) }
+                            }
+                            FavoriteHostButton(label, host.favorite) { onToggleFavorite(host.id) }
+                        }
                     }
                 }
                 Tab.SESSIONS -> {
@@ -161,5 +201,41 @@ fun OrbitApp(hosts: List<OrbitHostUi>, sessions: List<OrbitSessionUi>, onAddHost
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SavedHostFilters(selected: SavedHostFilter, onSelect: (SavedHostFilter) -> Unit) {
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        SavedHostFilter.entries.forEach { item ->
+            val active = selected == item
+            var focused by remember(item) { mutableStateOf(false) }
+            Box(Modifier.weight(1f).heightIn(min = OrbitLedger.Touch)
+                .onFocusChanged { focused = it.isFocused }
+                .then(if (focused) Modifier.border(1.dp, OrbitLedger.Ink, CircleShape) else Modifier)
+                .selectable(active, role = Role.Tab, onClick = { onSelect(item) }),
+                contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().heightIn(min = 30.dp).clip(CircleShape)
+                    .background(if (active) OrbitLedger.Ink else OrbitLedger.Stage)
+                    .border(1.dp, if (active) OrbitLedger.Ink else OrbitLedger.Leader, CircleShape)
+                    .padding(horizontal = 4.dp, vertical = 3.dp), contentAlignment = Alignment.Center) {
+                    Text(item.label, color = if (active) OrbitLedger.Stage else OrbitLedger.Text,
+                        style = OrbitLedger.Caps, textAlign = TextAlign.Center, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteHostButton(label: String, favorite: Boolean, onToggle: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(Modifier.size(OrbitLedger.Touch).clip(CircleShape).onFocusChanged { focused = it.isFocused }
+        .then(if (focused) Modifier.border(1.dp, OrbitLedger.Ink, CircleShape) else Modifier)
+        .toggleable(value = favorite, role = Role.Checkbox, onValueChange = { onToggle() })
+        .semantics { contentDescription = if (favorite) "取消收藏 $label" else "收藏 $label" },
+        contentAlignment = Alignment.Center) {
+        Text(if (favorite) "★" else "☆", Modifier.clearAndSetSemantics {},
+            color = if (favorite) OrbitLedger.Ink else OrbitLedger.Secondary, fontSize = 19.sp)
     }
 }

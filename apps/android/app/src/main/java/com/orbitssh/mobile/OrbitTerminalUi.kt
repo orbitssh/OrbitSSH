@@ -1,6 +1,11 @@
 package com.orbitssh.mobile
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.os.PersistableBundle
+import android.os.SystemClock
+import android.widget.Toast
 import android.net.Uri
 import android.util.Base64
 import android.view.View
@@ -16,6 +21,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebMessageCompat
@@ -43,6 +54,23 @@ private class Bridge {
     var pending: Pair<Int, CompletableDeferred<Unit>>? = null
     var id = 0
     var view: WebView? = null
+    private var copySerial = 0
+    private var copyDeadline = 0L
+    fun copySelection() {
+        val target = proxy ?: return
+        val ticket = ++copySerial
+        copyDeadline = SystemClock.elapsedRealtime() + 3_000
+        target.postMessage("copy:$ticket")
+    }
+    fun forgetCopy() { copyDeadline = 0 }
+    fun acceptsCopy(ticket: Int): Boolean {
+        if (copyDeadline == 0L || ticket != copySerial || SystemClock.elapsedRealtime() > copyDeadline) return false
+        forgetCopy()
+        return true
+    }
+    fun paste(text: String) {
+        proxy?.postMessage("paste:${Base64.encodeToString(text.encodeToByteArray(), Base64.NO_WRAP)}")
+    }
     suspend fun render(bytes: ByteArray) {
         val p = withTimeout(15_000) { ready.await() }
         for (start in bytes.indices step CHUNK) {
@@ -64,9 +92,21 @@ private class Bridge {
             .showSoftInput(v, InputMethodManager.SHOW_IMPLICIT) }
     }
 }
+private fun decodeClipboardText(encoded: String): String? = runCatching {
+    val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+    require(bytes.size <= CHUNK)
+    bytes.decodeToString(throwOnInvalidSequence = true)
+}.getOrNull()
+
+internal fun canPaste(text: String) = text.length <= CHUNK && text.encodeToByteArray().size <= CHUNK &&
+    text.none { it.isISOControl() && it != '\n' && it != '\r' && it != '\t' }
+
+internal fun requiresPasteConfirmation(text: String) =
+    text.any { it == '\n' || it == '\r' || it == '\u2028' || it == '\u2029' }
+
 @Suppress("DEPRECATION")
 private fun makeWebView(context: Context, bridge: Bridge, input: (ByteArray) -> Unit,
-    rawInput: (ByteArray) -> Unit, resize: (Int, Int) -> Unit, failed: () -> Unit) = WebView(context).apply {
+    rawInput: (ByteArray) -> Unit, clipboardPaste: (String?) -> Unit, resize: (Int, Int) -> Unit, failed: () -> Unit) = WebView(context).apply {
     bridge.view = this
     setBackgroundColor(android.graphics.Color.BLACK)
     isFocusableInTouchMode = true
@@ -106,6 +146,24 @@ private fun makeWebView(context: Context, bridge: Bridge, input: (ByteArray) -> 
         when {
             data == "ready" -> if (bridge.ready.complete(proxy)) bridge.proxy = proxy
             data.startsWith("a:") -> bridge.pending?.takeIf { it.first == data.substring(2).toIntOrNull() }?.second?.complete(Unit)
+            data.startsWith("c:") -> {
+                val separator = data.indexOf(':', 2)
+                if (separator < 0) return@addWebMessageListener
+                val ticket = data.substring(2, separator).toIntOrNull() ?: return@addWebMessageListener
+                if (!bridge.acceptsCopy(ticket)) return@addWebMessageListener
+                val text = decodeClipboardText(data.substring(separator + 1))
+                if (text.isNullOrEmpty()) {
+                    Toast.makeText(context, if (text == null) "选区太长，无法复制" else "请先选择要复制的终端文字", Toast.LENGTH_SHORT).show()
+                } else {
+                    val clip = ClipData.newPlainText("OrbitSSH", text)
+                    clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
+                    if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, "已复制终端选区", Toast.LENGTH_SHORT).show()
+                }
+            }
+            data.startsWith("v:") -> clipboardPaste(decodeClipboardText(data.substring(2)))
+            data.startsWith("p:") -> runCatching { Base64.decode(data.substring(2), Base64.NO_WRAP) }
+                .getOrNull()?.takeIf { it.isNotEmpty() && it.size <= CHUNK }?.let(rawInput)
             data.startsWith("i:") -> runCatching { Base64.decode(data.substring(2), Base64.NO_WRAP) }
                 .getOrNull()?.takeIf { it.isNotEmpty() && it.size <= CHUNK }?.let(input)
             data.startsWith("k:") -> runCatching { Base64.decode(data.substring(2), Base64.NO_WRAP) }
@@ -123,6 +181,7 @@ private fun makeWebView(context: Context, bridge: Bridge, input: (ByteArray) -> 
 @Composable
 fun OrbitTerminalUi(output: Flow<ByteArray>, onInput: (ByteArray) -> Unit, onResize: (Int, Int) -> Unit,
     modifier: Modifier = Modifier) = key(output) {
+    val context = LocalContext.current
     val support = remember { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) }
     val bridge = remember { Bridge() }
     val input by rememberUpdatedState(onInput)
@@ -130,6 +189,34 @@ fun OrbitTerminalUi(output: Flow<ByteArray>, onInput: (ByteArray) -> Unit, onRes
     var failed by remember { mutableStateOf(false) }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
+    var pendingPaste by remember { mutableStateOf<String?>(null) }
+    var symbols by remember { mutableStateOf(false) }
+    var foreground by remember { mutableStateOf(true) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle, bridge) {
+        foreground = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> foreground = true
+                Lifecycle.Event.ON_STOP -> { foreground = false; pendingPaste = null; bridge.forgetCopy() }
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            foreground = false; pendingPaste = null; bridge.forgetCopy()
+        }
+    }
+    fun requestPaste(text: String?) {
+        if (!foreground) return
+        when {
+            text == null || !canPaste(text) -> Toast.makeText(context, "仅支持 8 KiB 以内且不含控制字符的纯文本", Toast.LENGTH_SHORT).show()
+            text.isEmpty() -> Toast.makeText(context, "剪贴板没有可用文字", Toast.LENGTH_SHORT).show()
+            requiresPasteConfirmation(text) -> pendingPaste = text
+            else -> { ctrl = false; alt = false; bridge.paste(text) }
+        }
+    }
     fun send(bytes: ByteArray) {
         val control = if (ctrl && bytes.size == 1) when (val ascii = bytes[0].toInt() and 255) {
             32 -> byteArrayOf(0)
@@ -156,23 +243,44 @@ fun OrbitTerminalUi(output: Flow<ByteArray>, onInput: (ByteArray) -> Unit, onRes
                     catch (_: Exception) { failed = true }
                 }
                 AndroidView(modifier = Modifier.weight(1f).fillMaxWidth(),
-                    factory = { makeWebView(it, bridge, ::send, { payload -> input(payload) }, { c, r -> resize(c, r) }, { failed = true }) },
+                    factory = { makeWebView(it, bridge, ::send, { payload -> input(payload) }, ::requestPaste, { c, r -> resize(c, r) }, { pendingPaste = null; failed = true }) },
                     onRelease = { view ->
-                        bridge.view = null; bridge.proxy = null
+                        bridge.view = null; bridge.proxy = null; bridge.forgetCopy()
                         view.stopLoading()
                         WebViewCompat.removeWebMessageListener(view, NAME)
                         view.destroy()
                     }, update = {})
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     TextButton(onClick = bridge::keyboard) { Text("键盘") }
+                    TextButton(onClick = { bridge.proxy?.postMessage("select-screen") }) { Text("选屏") }
+                    TextButton(onClick = bridge::copySelection) { Text("复制") }
+                    TextButton(onClick = {
+                        val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                        val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                        requestPaste(item?.text?.toString() ?: "")
+                    }) { Text("粘贴") }
+                    FilterChip(symbols, { symbols = !symbols }, { Text("符号") })
                     FilterChip(ctrl, { ctrl = !ctrl }, { Text("Ctrl") })
                     FilterChip(alt, { alt = !alt }, { Text("Alt") })
                     TextButton({ send(byteArrayOf(27)) }) { Text("Esc") }
                     TextButton({ send(byteArrayOf(9)) }) { Text("Tab") }
-                    TextButton({ arrow('D') }) { Text("←") }
-                    TextButton({ arrow('A') }) { Text("↑") }
-                    TextButton({ arrow('B') }) { Text("↓") }
-                    TextButton({ arrow('C') }) { Text("→") }
+                    listOf(Triple('D', "←", "左方向键"), Triple('A', "↑", "上方向键"),
+                        Triple('B', "↓", "下方向键"), Triple('C', "→", "右方向键")).forEach { (direction, glyph, label) ->
+                        TextButton(onClick = { arrow(direction) }, modifier = Modifier.semantics { contentDescription = label }) { Text(glyph) }
+                    }
+                }
+                if (symbols) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    listOf("/", "~", "-", "_", "|", "&", "$", "*", "<", ">", "=", ":", "@").forEach { symbol ->
+                        TextButton(onClick = { send(symbol.encodeToByteArray()) }) { Text(symbol) }
+                    }
+                }
+                pendingPaste?.let { text ->
+                    AlertDialog(onDismissRequest = { pendingPaste = null },
+                        title = { Text("粘贴多行文字？") },
+                        text = { Text("含换行的文字可能在服务器上立即执行。确认剪贴板内容后再粘贴。") },
+                        confirmButton = { TextButton(onClick = { pendingPaste = null; if (foreground) { ctrl = false; alt = false; bridge.paste(text) } }) { Text("仍要粘贴") } },
+                        dismissButton = { TextButton(onClick = { pendingPaste = null }) { Text("取消") } },
+                    )
                 }
             }
         }

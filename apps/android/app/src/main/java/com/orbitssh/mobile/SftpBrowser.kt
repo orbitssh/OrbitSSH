@@ -22,17 +22,23 @@ import kotlinx.coroutines.*
 private fun safeName(name: String) = name.isNotBlank() && name !in setOf(".", "..") &&
     name.none { it == '/' || it == '\\' || it.isISOControl() }
 
+private sealed interface DirectoryRead {
+    object Loading : DirectoryRead
+    object Failed : DirectoryRead
+    data class Ready(val files: List<SftpEntry>) : DirectoryRead
+}
+
 @Composable
 fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var folders by remember(backend) { mutableStateOf(emptyList<String>()) }
     val path = if (folders.isEmpty()) "." else "./${folders.joinToString("/")}"
-    var files by remember(backend) { mutableStateOf(emptyList<SftpEntry>()) }
-    var loading by remember(backend) { mutableStateOf(true) }
-    var listError by remember(backend) { mutableStateOf(false) }
     var notice by remember(backend) { mutableStateOf<String?>(null) }
     var reload by remember(backend) { mutableIntStateOf(0) }
+    // A new path or explicit retry gets a new state cell immediately. A cancelled
+    // previous request cannot make the current directory look empty or failed.
+    var directory by remember(backend, path, reload) { mutableStateOf<DirectoryRead>(DirectoryRead.Loading) }
     var job by remember(backend) { mutableStateOf<Job?>(null) }
     var download by remember(backend) { mutableStateOf<SftpEntry?>(null) }
     var uploadPath by remember(backend) { mutableStateOf<String?>(null) }
@@ -40,14 +46,17 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
     var bytes by remember(transfer) { mutableLongStateOf(0L) }
 
     LaunchedEffect(backend, path, reload) {
-        loading = true
-        listError = false
-        files = emptyList()
-        try { files = backend.list(path).filter { safeName(it.name) }.distinctBy { it.name }
-            .sortedWith(compareByDescending<SftpEntry> { it.isDirectory }.thenBy { it.name.lowercase() }) }
+        try {
+            val files = backend.list(path).filter { safeName(it.name) }.distinctBy { it.name }
+                .sortedWith(compareByDescending<SftpEntry> { it.isDirectory }.thenBy { it.name.lowercase() }.thenBy { it.name })
+            ensureActive()
+            directory = DirectoryRead.Ready(files)
+        }
         catch (e: CancellationException) { throw e }
-        catch (_: Exception) { listError = true }
-        finally { loading = false }
+        catch (_: Exception) {
+            ensureActive()
+            directory = DirectoryRead.Failed
+        }
     }
     LaunchedEffect(transfer) {
         val count = transfer ?: return@LaunchedEffect
@@ -100,34 +109,49 @@ fun SftpBrowser(backend: OrbitSftp, onBack: () -> Unit, modifier: Modifier = Mod
         }
     }
     fun up() {
-        if (job?.isActive == true) return
-        if (folders.isEmpty()) onBack() else folders = folders.dropLast(1)
+        if (transfer != null || uploadPath != null || download != null) return
+        if (folders.isEmpty()) onBack() else {
+            notice = null
+            folders = folders.dropLast(1)
+        }
     }
     BackHandler { up() }
+    val pickerIdle = uploadPath == null && download == null
+    val directoryIdle = transfer == null && pickerIdle
+    val files = (directory as? DirectoryRead.Ready)?.files.orEmpty()
     Column(modifier.fillMaxSize().padding(horizontal = OrbitLedger.Page)) {
         LedgerHeader("文件")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(::up, enabled = transfer == null) { Text(if (folders.isEmpty()) "返回" else "上一级") }
-            TextButton({ reload++ }, enabled = transfer == null && !loading) { Text("刷新") }
+            TextButton(::up, enabled = directoryIdle) { Text(if (folders.isEmpty()) "返回" else "上一级") }
+            TextButton({ reload++ }, enabled = directoryIdle && directory != DirectoryRead.Loading) {
+                Text(if (directory == DirectoryRead.Failed) "重试" else "刷新")
+            }
         }
         Text(path, style = OrbitLedger.Datum, color = OrbitLedger.Secondary)
         LedgerAction("上传文件", {
             uploadPath = path
             runCatching { pickUpload.launch(arrayOf("*/*")) }.onFailure { uploadPath = null; notice = "无法打开系统文件选择器。" }
-        }, transfer == null && !loading && uploadPath == null && download == null && !listError)
+        }, directoryIdle && directory is DirectoryRead.Ready)
         LedgerRule()
-        if (loading) Text("读取中…")
-        if (listError) Text("无法读取目录。")
+        when (val current = directory) {
+            DirectoryRead.Loading -> Text("读取目录中…", Modifier.padding(vertical = 12.dp))
+            DirectoryRead.Failed -> Text("无法读取目录。请检查连接后重试。", Modifier.padding(vertical = 12.dp))
+            is DirectoryRead.Ready -> if (current.files.isEmpty()) {
+                Text("此目录为空。", Modifier.padding(vertical = 12.dp))
+            }
+        }
         if (transfer != null) Row {
             Text("已传输 $bytes 字节", Modifier.weight(1f), style = OrbitLedger.Datum)
             TextButton({ job?.cancel() }) { Text("取消") }
         }
         notice?.let { Text(it, color = OrbitLedger.Secondary) }
-        if (!loading && !listError && files.isEmpty()) Text("此目录为空。", Modifier.padding(vertical = 12.dp))
         LazyColumn(Modifier.weight(1f)) {
             items(files, key = { it.name }) { item ->
-                val action: (() -> Unit)? = if (transfer != null || uploadPath != null || download != null) null else ({
-                    if (item.isDirectory) folders = folders + item.name
+                val action: (() -> Unit)? = if (!directoryIdle) null else ({
+                    if (item.isDirectory) {
+                        notice = null
+                        folders = folders + item.name
+                    }
                     else {
                         download = item
                         runCatching { pickDownload.launch(item.name) }.onFailure { download = null; notice = "无法打开系统文件选择器。" }
