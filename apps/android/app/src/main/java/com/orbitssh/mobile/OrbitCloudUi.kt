@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -30,6 +32,13 @@ internal data class OrbitCloudUiState(
     val team: OrbitCloudFeed = OrbitCloudFeed.NotSynced,
     val isSyncing: Boolean = false,
 )
+
+/** The owner must clear the session on lock, backgrounding, revocation and account changes. */
+@Composable
+internal fun OrbitCloudPane(session: OrbitCloudSyncSession, modifier: Modifier = Modifier) {
+    val state by session.state.collectAsState()
+    OrbitCloudScreen(state, onSync = session::refresh, modifier = modifier)
+}
 
 /** Mount only in the primary unlocked workspace. No network, storage or mutations here. */
 @Composable
