@@ -941,6 +941,7 @@ export interface ComputeMonitorLayoutOptions {
   highDpi?: boolean;
   localDisplays?: readonly LocalDisplayGeometry[];
   maxMonitors?: number;
+  maxMonitorArea?: number;
 }
 
 const RDP_MIN_MONITOR_DIM = 200;
@@ -966,6 +967,38 @@ function normalizeScaleFactorPercent(dpr: number | undefined, highDpi: boolean):
  * non-overlapping adjacent placement, and primary origin at `(0, 0)`.
  */
 export function computeMonitorLayoutEntries(
+  mode: RdpMultiMonitorMode,
+  options: ComputeMonitorLayoutOptions,
+): MonitorLayoutSpec[] {
+  const entries = computeUnboundedMonitorLayoutEntries(mode, options);
+  const cap = options.maxMonitorArea;
+  if (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0) return entries;
+  const area = (items: readonly MonitorLayoutSpec[]) => items.reduce((total, item) => total + item.width * item.height, 0);
+  if (area(entries) <= cap) return entries;
+  if (entries.length * RDP_MIN_MONITOR_DIM ** 2 > cap) return [];
+  const scale = (ratio: number) => entries.map((item) => ({
+    ...item,
+    width: alignEvenDimension(item.width * ratio),
+    height: alignEvenDimension(item.height * ratio),
+  }));
+  let low = 0;
+  let high = 1;
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const midpoint = (low + high) / 2;
+    if (area(scale(midpoint)) <= cap) low = midpoint;
+    else high = midpoint;
+  }
+  let left = 0;
+  const placed = scale(low).map((item) => {
+    const next = { ...item, left };
+    left += item.width;
+    return next;
+  });
+  const origin = placed.find((item) => item.isPrimary)?.left ?? 0;
+  return placed.map((item) => ({ ...item, left: item.left - origin }));
+}
+
+function computeUnboundedMonitorLayoutEntries(
   mode: RdpMultiMonitorMode,
   options: ComputeMonitorLayoutOptions,
 ): MonitorLayoutSpec[] {
@@ -1177,9 +1210,16 @@ export function mapViewportToVirtualDesktopCoords(
   const rawX = targetLeft + nx * targetWidth;
   const rawY = targetTop + ny * targetHeight;
 
-  const x = Math.max(0, Math.min(Math.round(virtualSize.width) - 1, Math.round(rawX)));
-  const y = Math.max(0, Math.min(Math.round(virtualSize.height) - 1, Math.round(rawY)));
-  return { x, y };
+  const clampPixel = (value: number, start: number, length: number, total: number) => {
+    const frameEnd = Math.max(0, Math.round(total) - 1);
+    const first = Math.max(0, Math.min(frameEnd, Math.round(start)));
+    const last = Math.max(first, Math.min(frameEnd, Math.round(start + length) - 1));
+    return Math.max(first, Math.min(last, Math.round(value)));
+  };
+  return {
+    x: clampPixel(rawX, targetLeft, targetWidth, virtualSize.width),
+    y: clampPixel(rawY, targetTop, targetHeight, virtualSize.height),
+  };
 }
 
 export type RdpAutoFallbackStage = 'none' | 'tls' | 'rdp';

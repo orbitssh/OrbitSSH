@@ -1,4 +1,6 @@
 export const FULLSCREEN_TOOLBAR_TOP_EDGE_PX = 4;
+const MAX_REVEAL_HALF_WIDTH_PX = 120;
+const REVEAL_HALF_WIDTH_FRACTION = 0.2;
 export const FULLSCREEN_TOOLBAR_KEEP_OPEN_Y_PX = 56;
 export const FULLSCREEN_TOOLBAR_REVEAL_DWELL_MS = 320;
 export const FULLSCREEN_TOOLBAR_HIDE_DELAY_MS = 180;
@@ -56,14 +58,13 @@ export function isPointerInFullscreenTopEdge(
   if (pointer.buttons !== 0) {
     return false;
   }
-  if (hasMeasuredWidth(containerRect)) {
-    if (pointer.clientX < containerRect.left || pointer.clientX > containerRect.right) {
-      return false;
-    }
-    const relativeY = pointer.clientY - containerRect.top;
-    return relativeY >= -1 && relativeY <= topEdgePx;
-  }
-  return pointer.clientY >= 0 && pointer.clientY <= topEdgePx;
+  if (!hasMeasuredWidth(containerRect)) return false;
+  // Avoid popping up a local overlay when reaching the remote desktop corners.
+  const centerX = containerRect.left + containerRect.width / 2;
+  const halfWidth = Math.min(MAX_REVEAL_HALF_WIDTH_PX, containerRect.width * REVEAL_HALF_WIDTH_FRACTION);
+  if (Math.abs(pointer.clientX - centerX) > halfWidth) return false;
+  const relativeY = pointer.clientY - containerRect.top;
+  return relativeY >= -1 && relativeY <= topEdgePx;
 }
 
 export function isPointerInFullscreenKeepOpenBand(

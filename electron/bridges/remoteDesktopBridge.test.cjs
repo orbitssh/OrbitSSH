@@ -1888,3 +1888,51 @@ describe("remoteDesktopBridge VNC ContinuousUpdates autoUpdate guard (#4740)", (
     await session2;
   });
 });
+
+describe('remote clipboard file atomic saves', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+
+  for (const scenario of ['abort', 'mismatch', 'rename-failure', 'shutdown', 'success', 'empty']) {
+    it(scenario + ' leaves an intact destination and no partial file', async () => {
+      const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'orbit-rdp-save-'));
+      const target = path.join(dir, 'existing.txt');
+      await fs.promises.writeFile(target, 'original');
+      const handlers = new Map();
+      const fsImpl = scenario === 'rename-failure'
+        ? { ...fs, promises: { ...fs.promises, rename: async () => { throw new Error('rename denied'); } } }
+        : fs;
+      const bridge = registerMainOsHandlers({ handle: (key, handler) => handlers.set(key, handler) }, {
+        electronModule: { dialog: { showSaveDialog: async () => ({ canceled: false, filePath: target }) } },
+        fsImpl,
+      });
+      const save = handlers.get('netcatty:remote-desktop:save-clipboard-file');
+      try {
+        const start = await save({}, { action: 'begin', fileName: 'existing.txt' });
+        assert.equal(start.ok, true);
+        const streamId = start.streamId;
+        assert.equal(await fs.promises.readFile(target, 'utf8'), 'original');
+        if (scenario !== 'empty') {
+          assert.equal((await save({}, { action: 'chunk', streamId, data: Uint8Array.from([97]) })).bytesWritten, 1);
+          assert.equal((await save({}, { action: 'chunk', streamId, data: Uint8Array.from([98, 99]) })).bytesWritten, 3);
+        }
+        assert.equal(await fs.promises.readFile(target, 'utf8'), 'original');
+        if (scenario === 'abort') {
+          assert.equal((await save({}, { action: 'abort', streamId })).ok, true);
+        } else if (scenario === 'shutdown') {
+          await bridge.cleanupMainOsResources();
+        } else {
+          const expectedBytes = scenario === 'empty' ? 0 : scenario === 'mismatch' ? 4 : 3;
+          const result = await save({}, { action: 'finish', streamId, expectedBytes });
+          assert.equal(result.ok, ['success', 'empty'].includes(scenario));
+        }
+        assert.equal(await fs.promises.readFile(target, 'utf8'), scenario === 'success' ? 'abc' : scenario === 'empty' ? '' : 'original');
+        assert.deepEqual(await fs.promises.readdir(dir), ['existing.txt']);
+      } finally {
+        await bridge.cleanupMainOsResources();
+        await fs.promises.rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});

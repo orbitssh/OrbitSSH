@@ -274,6 +274,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
     const lastSentPointerRef = useRef<{ x: number; y: number } | null>(null);
     const imeInputRef = useRef<HTMLTextAreaElement | null>(null);
     const sessionRef = useRef<IronSession | null>(null);
+    const lastSentScaleFactorRef = useRef<number | null>(null);
     const modRef = useRef<IronRdpModule | null>(null);
     const [lockKeySync] = useState(createRdpLockKeySynchronizer);
     const audioPlayerRef = useRef<RdpAudioPlayer | null>(null);
@@ -295,6 +296,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
           file: RemoteDesktopClipboardFileOffer;
           fileIndex: number;
           clipDataId?: number;
+          offer: typeof remoteFilesRef.current;
           stage: 'size' | 'range';
           totalSize: number;
           offset: number;
@@ -382,17 +384,11 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         return null;
       }
       const bounds = computeMonitorVirtualBounds(monitorLayout);
-      if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
+      // Never crop a still-single framebuffer to an unconfirmed monitor request.
+      if (!bounds || bounds.width !== remoteSize.width || bounds.height !== remoteSize.height) return null;
       const slice = bounds.monitorRects[activeMonitorIndex];
       if (!slice) return null;
-      const scaleX = remoteSize.width / bounds.width;
-      const scaleY = remoteSize.height / bounds.height;
-      return {
-        left: slice.left * scaleX,
-        top: slice.top * scaleY,
-        width: slice.width * scaleX,
-        height: slice.height * scaleY,
-      };
+      return { left: slice.left, top: slice.top, width: slice.width, height: slice.height };
     }, [activeMonitorIndex, monitorLayout, remoteSize.height, remoteSize.width]);
 
     const activeMonitorRectRef = useRef(activeMonitorRect);
@@ -406,22 +402,27 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       }
     }, [audioMuted, audioVolume]);
 
+    const pressedCanvasButtonsRef = useRef(new Set<number>());
+
     const applyDeviceEvents = useCallback((buildEvents: (mod: IronRdpModule) => IronDeviceEvent[]) => {
       const session = sessionRef.current;
       const mod = modRef.current;
-      if (!session || !mod) return;
+      if (!session || !mod) return false;
       try {
         const tx = new mod.InputTransaction();
         for (const ev of buildEvents(mod)) {
           tx.addEvent(ev);
         }
         session.applyInputs(tx);
+        return true;
       } catch {
         // Session may have just closed
+        return false;
       }
     }, []);
 
     const releaseAllInputs = useCallback(() => {
+      pressedCanvasButtonsRef.current.clear();
       lockKeySync.onInputsReleased();
       try {
         sessionRef.current?.releaseAllInputs();
@@ -559,31 +560,39 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       const mod = modRef.current;
       const bridge = getRemoteDesktopBridge();
       if (!session || !mod || !bridge) return;
-      const file = remoteFilesRef.current.files.find((f) => f.index === fileIndex);
+      const offer = remoteFilesRef.current;
+      const file = offer.files.find((f) => f.index === fileIndex);
       if (!file || file.isDirectory) return;
 
       const beginRes = await bridge.saveClipboardFile({
         action: 'begin',
         fileName: file.name,
-      });
-      if (!beginRes?.ok || beginRes.canceled || !beginRes.streamId) {
+      }).catch(() => ({ ok: false, canceled: false, streamId: undefined }));
+      if (beginRes.canceled) return;
+      if (!beginRes.ok || !beginRes.streamId) {
+        emitClipboardTransfer({
+          id: `clip-save-${Date.now()}`, direction: 'download', phase: 'error',
+          fileName: file.name, fileCount: 1, transferredBytes: 0, totalBytes: file.size, percent: 0,
+          message: 'Unable to prepare the clipboard file for saving',
+        });
         return;
       }
-      if (sessionRef.current !== session) {
+      if (sessionRef.current !== session || remoteFilesRef.current !== offer) {
         void bridge.saveClipboardFile({ action: 'abort', streamId: beginRes.streamId }).catch(() => {});
         return;
       }
 
       const streamId = nextStreamIdRef.current++;
       const transferId = `clip-down-${Date.now()}-${streamId}`;
-      const totalSize = file.size > 0 ? file.size : 0;
-      const clipDataId = remoteFilesRef.current.clipDataId;
+      const totalSize = Number.isSafeInteger(file.size) && file.size > 0 ? file.size : 0;
+      const clipDataId = offer.clipDataId;
       const initialStage: 'size' | 'range' = totalSize > 0 ? 'range' : 'size';
       pendingDownloadsRef.current.set(streamId, {
         transferId,
         file,
         fileIndex,
         clipDataId,
+        offer,
         stage: initialStage,
         totalSize,
         offset: 0,
@@ -700,10 +709,10 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         ...propsRef.current,
         force,
         stagedLocalFileCount: uploadedFilesRef.current.length,
-      })) return;
+      })) return false;
       const session = sessionRef.current;
       const mod = modRef.current;
-      if (!session || !mod) return;
+      if (!session || !mod) return false;
       try {
         // A denied or unsupported read of one format must not block the other.
         const [textResult, pngResult] = await Promise.allSettled([
@@ -715,26 +724,28 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
           ...propsRef.current,
           force,
           stagedLocalFileCount: uploadedFilesRef.current.length,
-        })) return;
+        })) return false;
         const { text, pngBytes } = selectRdpClipboardData({
           text: textResult.status === 'fulfilled' ? textResult.value : null,
           pngBytes: pngResult.status === 'fulfilled' ? pngResult.value : null,
           ...lastClipboardGuardStateRef.current,
           force,
         });
-        if (!text && !pngBytes) return;
+        if (!text && !pngBytes) return false;
         const data = new mod.ClipboardData();
         try {
           if (text) data.addText('text/plain', text);
           if (pngBytes) data.addBinary('image/png', pngBytes);
           if (force) clearLocalClipboardFiles();
           await session.onClipboardPaste(data);
+          if (sessionRef.current !== session) return false;
           lastClipboardGuardStateRef.current = nextRdpClipboardGuardState({ text, pngBytes });
+          return true;
         } finally {
           try { data.free(); } catch { /* ignore */ }
         }
       } catch {
-        // Clipboard permission or empty
+        return false;
       }
     }, [clearLocalClipboardFiles, readClipboardImagePng]);
 
@@ -756,6 +767,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         // Wait for server-confirmed backing canvas resize (`canvasResizedCallback`)
         // to update `remoteSize` so UI/pointer math never desyncs from `canvas.width/height`.
         session.resize(evenW, evenH, scaleFactor);
+        lastSentScaleFactorRef.current = scaleFactor;
       } catch {
         // Ignore resize error if server does not support Display Control
       }
@@ -798,7 +810,6 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
 
     const remoteSizeRef = useRef(remoteSize);
     remoteSizeRef.current = remoteSize;
-    const lastSentScaleFactorRef = useRef<number | null>(null);
     const [sessionConnectedSeq, setSessionConnectedSeq] = useState(0);
 
     const performAiAction = useCallback(
@@ -1211,6 +1222,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
           builder.serverDomain(cleanDomain);
         }
 
+        const initialScaleFactor = rdpConfig.resolutionMode === 'fixed' ? 100 : scaleFactor;
         builder
           .extension(new mod.Extension('display_control', true))
           .extension(
@@ -1219,7 +1231,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
               callbacksRef.current.onDisplayControlCaps?.(caps);
             }),
           )
-          .extension(new mod.Extension('desktop_scale_factor', rdpConfig.resolutionMode === 'fixed' ? 100 : scaleFactor))
+          .extension(new mod.Extension('desktop_scale_factor', initialScaleFactor))
           .extension(new mod.Extension('color_depth', rdpConfig.colorDepth || 32))
           .extension(new mod.Extension('enable_credssp', enableCredSsp))
           .extension(new mod.Extension('enable_standard_rdp_security', enableStandardRdp))
@@ -1511,33 +1523,44 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
                   });
                 };
 
-                if (res.isError) {
+                const isCurrent = () => !disposed && Boolean(session) && sessionRef.current === session &&
+                  remoteFilesRef.current === state.offer;
+                const finishDownload = async (expectedBytes: number) => {
+                  if (!isCurrent() || !bridge || !state.saveStreamId) {
+                    await abortDownload(`Download interrupted for ${state.file.name}`);
+                    return;
+                  }
+                  const result = await bridge.saveClipboardFile({ action: 'finish', streamId: state.saveStreamId, expectedBytes });
+                  if (!result?.ok || result.bytesWritten !== expectedBytes) {
+                    await abortDownload(result?.error || `Failed to save ${state.file.name}`);
+                    return;
+                  }
+                  emitClipboardTransfer({
+                    id: state.transferId, direction: 'download', phase: 'completed',
+                    fileName: state.file.name, fileCount: 1, transferredBytes: expectedBytes, totalBytes: expectedBytes,
+                    percent: 100, message: `Saved ${state.file.name}`,
+                  });
+                };
+
+                if (res.isError || !isCurrent()) {
                   void abortDownload(`Failed to download ${state.file.name}`);
                   return;
                 }
 
                 const bytes = res.data instanceof Uint8Array ? res.data : new Uint8Array(0);
                 if (state.stage === 'size') {
-                  if (bytes.byteLength < 8) {
+                  if (bytes.byteLength !== 8) {
                     void abortDownload(`Invalid file size for ${state.file.name}`);
                     return;
                   }
                   const dv = new DataView(bytes.buffer, bytes.byteOffset, 8);
                   const totalSize = dv.getUint32(0, true) + dv.getUint32(4, true) * 0x100000000;
-                  if (totalSize === 0 && state.saveStreamId && bridge) {
-                    void bridge.saveClipboardFile({ action: 'finish', streamId: state.saveStreamId }).then(() => {
-                      emitClipboardTransfer({
-                        id: state.transferId,
-                        direction: 'download',
-                        phase: 'completed',
-                        fileName: state.file.name,
-                        fileCount: 1,
-                        transferredBytes: 0,
-                        totalBytes: 0,
-                        percent: 100,
-                        message: `Saved ${state.file.name}`,
-                      });
-                    });
+                  if (!Number.isSafeInteger(totalSize)) {
+                    void abortDownload(`Invalid file size for ${state.file.name}`);
+                    return;
+                  }
+                  if (totalSize === 0) {
+                    void finishDownload(0).catch(() => abortDownload(`Failed to save ${state.file.name}`));
                     return;
                   }
                   if (!session) {
@@ -1582,36 +1605,28 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
                 }
 
                 void (async () => {
-                  if (!state.saveStreamId || !bridge) return;
-                  if (bytes.byteLength > 0) {
-                    const chunkRes = await bridge.saveClipboardFile({
-                      action: 'chunk',
-                      streamId: state.saveStreamId,
-                      data: bytes,
-                    });
-                    if (!chunkRes?.ok) {
-                      await abortDownload(chunkRes?.error || `Write error saving ${state.file.name}`);
-                      return;
-                    }
-                  }
-                  const nextOffset = state.offset + bytes.byteLength;
-                  if (nextOffset >= state.totalSize || bytes.byteLength === 0) {
-                    await bridge.saveClipboardFile({ action: 'finish', streamId: state.saveStreamId });
-                    emitClipboardTransfer({
-                      id: state.transferId,
-                      direction: 'download',
-                      phase: 'completed',
-                      fileName: state.file.name,
-                      fileCount: 1,
-                      transferredBytes: state.totalSize || nextOffset,
-                      totalBytes: state.totalSize || nextOffset,
-                      percent: 100,
-                      message: `Saved ${state.file.name}`,
-                    });
+                  if (!state.saveStreamId || !bridge) {
+                    await abortDownload(`Download interrupted for ${state.file.name}`);
                     return;
                   }
-                  if (!sessionRef.current || disposed) {
+                  if (bytes.byteLength === 0 || bytes.byteLength > Math.min(FILE_CHUNK_SIZE, state.totalSize - state.offset)) {
+                    await abortDownload(`Incomplete or invalid data for ${state.file.name}`);
+                    return;
+                  }
+                  const nextOffset = state.offset + bytes.byteLength;
+                  const chunkRes = await bridge.saveClipboardFile({
+                    action: 'chunk', streamId: state.saveStreamId, data: bytes,
+                  });
+                  if (!chunkRes?.ok || chunkRes.bytesWritten !== nextOffset) {
+                    await abortDownload(chunkRes?.error || `Write error saving ${state.file.name}`);
+                    return;
+                  }
+                  if (!session || !isCurrent()) {
                     await abortDownload(`Disconnected while saving ${state.file.name}`);
+                    return;
+                  }
+                  if (nextOffset === state.totalSize) {
+                    await finishDownload(state.totalSize);
                     return;
                   }
                   const now = Date.now();
@@ -1640,7 +1655,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
                     lastProgressEmitAt: nextProgressEmitAt,
                   });
                   try {
-                    sessionRef.current.invokeExtension(
+                    session.invokeExtension(
                       new mod.Extension('request_file_contents', {
                         streamId: nextStreamId,
                         index: state.fileIndex,
@@ -1654,7 +1669,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
                     pendingDownloadsRef.current.delete(nextStreamId);
                     await abortDownload(`Download interrupted for ${state.file.name}`);
                   }
-                })();
+                })().catch(() => abortDownload(`Failed to save ${state.file.name}`));
               },
             ),
           );
@@ -1694,6 +1709,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
 
         sessionRef.current = session;
         lockKeySync.onSessionReady(session, { viewOnly: propsRef.current.viewOnly });
+        lastSentScaleFactorRef.current = initialScaleFactor;
         const size = session.desktopSize();
         const w = size.width || alignedW;
         const h = size.height || alignedH;
@@ -1734,6 +1750,8 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         } finally {
           if (sessionRef.current === session) {
             sessionRef.current = null;
+            lastSentScaleFactorRef.current = null;
+            pressedCanvasButtonsRef.current.clear();
             lockKeySync.onSessionClosed();
           }
           try { session.free(); } catch { /* ignore */ }
@@ -1744,7 +1762,13 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       // synthetic unmount never opens a phantom socket that consumes the
       // one-time loopback WS token before the real mount connects.
       const startTimer = window.setTimeout(() => {
-        if (!disposed) void start();
+        if (disposed) return;
+        void start().catch(() => {
+          if (disposed) return;
+          callbacksRef.current.onError({
+            message: tr(t, 'remoteDesktop.rdp.startupFailed', 'Unable to initialize the RDP client. Reconnect to try again.'),
+          });
+        });
       }, 0);
 
       return () => {
@@ -1752,6 +1776,8 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         window.clearTimeout(startTimer);
         const session = sessionRef.current;
         sessionRef.current = null;
+        lastSentScaleFactorRef.current = null;
+        pressedCanvasButtonsRef.current.clear();
         lockKeySync.onSessionClosed();
         if (session) {
           try { session.releaseAllInputs(); } catch { /* ignore */ }
@@ -1808,9 +1834,9 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
             || Math.abs(targetW - currentSize.width) > 8
             || Math.abs(targetH - currentSize.height) > 8
           ) {
-            lastSentScaleFactorRef.current = scaleFactor;
             try {
               sessionRef.current.resize(targetW, targetH, scaleFactor);
+              lastSentScaleFactorRef.current = scaleFactor;
             } catch { /* ignore */ }
           }
         }, 200);
@@ -1940,10 +1966,11 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         pendingPointerRef.current = null;
         const { x, y } = mapPointerCoords(e.clientX, e.clientY, true);
         lastSentPointerRef.current = { x, y };
-        applyDeviceEvents((mod) => [
+        const sent = applyDeviceEvents((mod) => [
           mod.DeviceEvent.mouseMove(x, y),
           mod.DeviceEvent.mouseButtonPressed(e.button),
         ]);
+        if (sent) pressedCanvasButtonsRef.current.add(e.button);
       },
       [applyDeviceEvents, focusInput, lockKeySync, mapPointerCoords],
     );
@@ -1965,14 +1992,14 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
 
     const handleMouseUp = useCallback(
       (e: React.MouseEvent<HTMLCanvasElement>) => {
-        if (propsRef.current.viewOnly) return;
+        if (propsRef.current.viewOnly || !pressedCanvasButtonsRef.current.delete(e.button)) return;
         e.preventDefault();
         if (pointerRafRef.current !== null) {
           window.cancelAnimationFrame(pointerRafRef.current);
           pointerRafRef.current = null;
         }
         pendingPointerRef.current = null;
-        const { x, y } = mapPointerCoords(e.clientX, e.clientY);
+        const { x, y } = mapPointerCoords(e.clientX, e.clientY, true);
         lastSentPointerRef.current = { x, y };
         applyDeviceEvents((mod) => [
           mod.DeviceEvent.mouseMove(x, y),
@@ -1982,26 +2009,38 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       [applyDeviceEvents, mapPointerCoords],
     );
 
+    // A drag may end on the floating toolbar or outside the canvas.
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      const ownerWindow = canvas?.ownerDocument.defaultView;
+      if (!canvas || !ownerWindow) return undefined;
+      const releaseOutsideCanvas = (event: MouseEvent) => {
+        if (propsRef.current.viewOnly || event.composedPath().includes(canvas)) return;
+        if (!pressedCanvasButtonsRef.current.delete(event.button)) return;
+        flushPendingPointerMove();
+        applyDeviceEvents((mod) => [mod.DeviceEvent.mouseButtonReleased(event.button)]);
+      };
+      ownerWindow.addEventListener('mouseup', releaseOutsideCanvas, true);
+      return () => ownerWindow.removeEventListener('mouseup', releaseOutsideCanvas, true);
+    }, [applyDeviceEvents, flushPendingPointerMove]);
+
     const handleWheelNative = useCallback(
       (e: WheelEvent) => {
         if (propsRef.current.viewOnly) return;
         e.preventDefault();
         flushPendingPointerMove();
-        const vertical = Math.abs(e.deltaY) >= Math.abs(e.deltaX);
-        const rawDelta = vertical ? -e.deltaY : e.deltaX;
-        if (rawDelta === 0) return;
+        const deltas = [{ vertical: true, raw: -e.deltaY }, { vertical: false, raw: e.deltaX }]
+          .filter(({ raw }) => Number.isFinite(raw) && raw !== 0);
+        if (!deltas.length) return;
         applyDeviceEvents((mod) => {
-          const unit =
-            e.deltaMode === 1
-              ? mod.RotationUnit.Line
-              : e.deltaMode === 2
-                ? mod.RotationUnit.Page
-                : mod.RotationUnit.Pixel;
-          const amount =
-            unit === mod.RotationUnit.Pixel
-              ? Math.sign(rawDelta) * Math.max(1, Math.min(120, Math.round(Math.abs(rawDelta))))
-              : Math.round(rawDelta);
-          return [mod.DeviceEvent.wheelRotations(vertical, amount, unit)];
+          const unit = e.deltaMode === 1 ? mod.RotationUnit.Line
+            : e.deltaMode === 2 ? mod.RotationUnit.Page : mod.RotationUnit.Pixel;
+          return deltas.flatMap(({ vertical, raw }) => {
+            const amount = unit === mod.RotationUnit.Pixel
+              ? Math.sign(raw) * Math.max(1, Math.min(120, Math.round(Math.abs(raw))))
+              : Math.round(raw);
+            return amount ? [mod.DeviceEvent.wheelRotations(vertical, amount, unit)] : [];
+          });
         });
       },
       [applyDeviceEvents, flushPendingPointerMove],

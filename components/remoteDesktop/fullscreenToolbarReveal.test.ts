@@ -25,21 +25,21 @@ test('isPointerInFullscreenTopEdge detects only unpressed pointers within the to
   );
   assert.equal(
     isPointerInFullscreenTopEdge(
-      { clientX: 100, clientY: FULLSCREEN_TOOLBAR_TOP_EDGE_PX, buttons: 0 },
+      { clientX: 960, clientY: FULLSCREEN_TOOLBAR_TOP_EDGE_PX, buttons: 0 },
       FULLSCREEN_RECT,
     ),
     true,
   );
   assert.equal(
     isPointerInFullscreenTopEdge(
-      { clientX: 100, clientY: FULLSCREEN_TOOLBAR_TOP_EDGE_PX + 1, buttons: 0 },
+      { clientX: 960, clientY: FULLSCREEN_TOOLBAR_TOP_EDGE_PX + 1, buttons: 0 },
       FULLSCREEN_RECT,
     ),
     false,
   );
   // Dragging tabs or snapping windows at y = 0 must never trigger reveal.
   assert.equal(
-    isPointerInFullscreenTopEdge({ clientX: 500, clientY: 0, buttons: 1 }, FULLSCREEN_RECT),
+    isPointerInFullscreenTopEdge({ clientX: 960, clientY: 0, buttons: 1 }, FULLSCREEN_RECT),
     false,
   );
   // Outside horizontal bounds of fullscreen container.
@@ -58,7 +58,7 @@ test('isPointerInFullscreenTopEdge detects only unpressed pointers within the to
   );
 });
 
-test('isPointerInFullscreenTopEdge respects offset container top and unmeasured fallback', () => {
+test('isPointerInFullscreenTopEdge respects offset container top and requires a measured center', () => {
   const offsetRect: FullscreenToolbarRect = {
     top: 24,
     left: 100,
@@ -73,15 +73,21 @@ test('isPointerInFullscreenTopEdge respects offset container top and unmeasured 
     isPointerInFullscreenTopEdge({ clientX: 500, clientY: 30, buttons: 0 }, offsetRect),
     false,
   );
-  // Unmeasured rect (e.g. JSDOM default width=0) falls back to viewport clientY.
+  // Without a measured center, do not reveal.
   assert.equal(
     isPointerInFullscreenTopEdge({ clientX: 200, clientY: 2, buttons: 0 }, { top: 0, left: 0, right: 0, width: 0 }),
-    true,
+    false,
   );
   assert.equal(
     isPointerInFullscreenTopEdge({ clientX: 200, clientY: 10, buttons: 0 }, null),
     false,
   );
+});
+
+test('fullscreen top corners do not reveal the toolbar', () => {
+  for (const x of [24, 1896]) {
+    assert.equal(isPointerInFullscreenTopEdge({ clientX: x, clientY: 2, buttons: 0 }, FULLSCREEN_RECT), false);
+  }
 });
 
 test('isPointerInFullscreenKeepOpenBand covers the revealed pill travel band', () => {
@@ -109,7 +115,7 @@ test('evaluateFullscreenToolbarPointerMove transitions cleanly for hidden and re
   // Hidden: entering top edge starts dwell; jitter inside top edge keeps existing dwell.
   assert.equal(
     evaluateFullscreenToolbarPointerMove(
-      { clientX: 400, clientY: 2, buttons: 0 },
+      { clientX: 960, clientY: 2, buttons: 0 },
       FULLSCREEN_RECT,
       {
         revealed: false,
@@ -123,7 +129,7 @@ test('evaluateFullscreenToolbarPointerMove transitions cleanly for hidden and re
   );
   assert.equal(
     evaluateFullscreenToolbarPointerMove(
-      { clientX: 402, clientY: 1, buttons: 0 },
+      { clientX: 962, clientY: 1, buttons: 0 },
       FULLSCREEN_RECT,
       {
         revealed: false,
@@ -138,7 +144,7 @@ test('evaluateFullscreenToolbarPointerMove transitions cleanly for hidden and re
   // Leaving top edge or pressing a mouse button cancels pending dwell.
   assert.equal(
     evaluateFullscreenToolbarPointerMove(
-      { clientX: 402, clientY: 12, buttons: 0 },
+      { clientX: 962, clientY: 12, buttons: 0 },
       FULLSCREEN_RECT,
       {
         revealed: false,
@@ -152,7 +158,7 @@ test('evaluateFullscreenToolbarPointerMove transitions cleanly for hidden and re
   );
   assert.equal(
     evaluateFullscreenToolbarPointerMove(
-      { clientX: 402, clientY: 1, buttons: 1 },
+      { clientX: 962, clientY: 1, buttons: 1 },
       FULLSCREEN_RECT,
       {
         revealed: false,

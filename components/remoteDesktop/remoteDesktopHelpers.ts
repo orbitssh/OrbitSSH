@@ -97,7 +97,7 @@ export interface RemoteDesktopCanvasHandle {
     includeAudio?: boolean,
   ) => RemoteDesktopRecordingCaptureHandle | null;
   focusInput?: () => void;
-  syncClipboardNow?: () => Promise<void> | void;
+  syncClipboardNow?: () => Promise<boolean>;
   requestRefresh?: () => void;
   downloadRemoteClipboardFile?: (fileIndex: number) => Promise<void>;
   uploadLocalClipboardFiles?: (files: FileList | File[]) => Promise<void>;

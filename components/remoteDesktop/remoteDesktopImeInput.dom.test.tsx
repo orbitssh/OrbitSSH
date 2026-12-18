@@ -355,6 +355,8 @@ test('RdpCanvasView DOM integration: focus routing, letterbox click, IME bypass 
   const handleRef = React.createRef<RemoteDesktopCanvasHandle>();
   let releaseGrabCount = 0;
   const inputLog: string[] = [];
+  let clipboardSends = 0;
+  let clipboardSendFails = false;
   let onConnected!: () => void;
   const connected = new Promise<void>((resolve) => { onConnected = resolve; });
 
@@ -402,6 +404,21 @@ test('RdpCanvasView DOM integration: focus routing, letterbox click, IME bypass 
   };
 
   try {
+    await t.test('reports WASM startup failure without exposing the exception', async () => {
+      const fetchMock = t.mock.method(globalThis, 'fetch', async () => {
+        throw new Error('sensitive initialization details');
+      });
+      let startupError: string | undefined;
+      try {
+        await renderRdp({ onError: (error) => { startupError = error.message; } });
+        await runWithAct(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+        assert.equal(fetchMock.mock.callCount(), 1);
+        assert.equal(startupError, 'Unable to initialize the RDP client. Reconnect to try again.');
+      } finally {
+        await renderer.render(null);
+        fetchMock.mock.restore();
+      }
+    });
     initSync({ module: readFileSync(new URL('../../packages/netcatty-ironrdp-wasm/ironrdp_web_bg.wasm', import.meta.url)) });
     t.mock.method(SessionBuilder.prototype, 'connect', async () => ({
       desktopSize: () => ({ width: 1280, height: 800, free() {} }),
@@ -409,6 +426,10 @@ test('RdpCanvasView DOM integration: focus routing, letterbox click, IME bypass 
       releaseAllInputs() {},
       shutdown() {},
       synchronizeLockKeys: () => inputLog.push('sync'),
+      onClipboardPaste: async () => {
+        clipboardSends += 1;
+        if (clipboardSendFails) throw new Error('clipboard rejected');
+      },
       applyInputs: (transaction: InputTransaction) => {
         inputLog.push('input');
         transaction.free();
@@ -420,6 +441,28 @@ test('RdpCanvasView DOM integration: focus routing, letterbox click, IME bypass 
     const canvas = env.document.querySelector('canvas') as HTMLCanvasElement;
     const container = textarea.parentElement as HTMLDivElement;
     assert.ok(container && textarea && canvas);
+
+    await t.test('manual clipboard send reports actual success or failure', async () => {
+      const navigator = env.window.navigator;
+      const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      let readText = async () => '';
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText: () => readText() } });
+      try {
+        assert.equal(await handleRef.current?.syncClipboardNow?.(), false);
+        readText = async () => { throw new Error('permission denied'); };
+        assert.equal(await handleRef.current?.syncClipboardNow?.(), false);
+        assert.equal(clipboardSends, 0);
+        readText = async () => 'test clipboard payload';
+        clipboardSendFails = true;
+        assert.equal(await handleRef.current?.syncClipboardNow?.(), false);
+        clipboardSendFails = false;
+        assert.equal(await handleRef.current?.syncClipboardNow?.(), true);
+        assert.equal(clipboardSends, 2);
+      } finally {
+        if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      }
+    });
 
     await t.test('synchronizes lock keys before pressing, not during a drag', async () => {
       t.mock.method(canvas, 'getBoundingClientRect', () => new env.window.DOMRect(0, 0, 1280, 800));
@@ -441,6 +484,34 @@ test('RdpCanvasView DOM integration: focus routing, letterbox click, IME bypass 
           bubbles: true, cancelable: true, button: 0, clientX: 30, clientY: 30,
         }));
         assert.deepEqual(inputLog, ['sync', 'input', 'input', 'input'], `keyboard grab: ${keyboardGrabActive}`);
+      }
+    });
+    await t.test('releases a canvas-owned button outside the canvas without consuming local input', async () => {
+      const toolbar = env.document.createElement('button');
+      env.document.body.append(toolbar);
+      const mouse = (type: 'mousedown' | 'mouseup') => new env.window.MouseEvent(type, {
+        bubbles: true, cancelable: true, button: 0, buttons: type === 'mousedown' ? 1 : 0,
+        clientX: 10, clientY: 10,
+      });
+      const sent = () => inputLog.filter((event) => event === 'input').length;
+      try {
+        for (const outside of [toolbar, container]) {
+          inputLog.length = 0;
+          await dispatchDomEvent(outside, mouse('mouseup'));
+          assert.equal(sent(), 0);
+          await dispatchDomEvent(canvas, mouse('mousedown'));
+          const release = mouse('mouseup');
+          await dispatchDomEvent(outside, release);
+          assert.equal(release.defaultPrevented, false);
+          assert.equal(sent(), 2);
+          await dispatchDomEvent(outside, mouse('mouseup'));
+          assert.equal(sent(), 2);
+          await dispatchDomEvent(canvas, mouse('mousedown'));
+          await dispatchDomEvent(canvas, mouse('mouseup'));
+          assert.equal(sent(), 4);
+        }
+      } finally {
+        toolbar.remove();
       }
     });
     await renderRdp({ keyboardGrabActive: false });

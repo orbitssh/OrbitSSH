@@ -153,6 +153,31 @@ test('RemoteDesktopToolbar DOM: top edge has no pointer-events-auto blocker when
   }
 });
 
+test('RemoteDesktopToolbar DOM: a top corner dwell does not show the toolbar', async (t) => {
+  const env = installDomEnvironment();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const renderer = await createDomRenderer(env.document);
+  try {
+    await renderer.render(renderHarness(createBaseProps({ isFullscreen: true })));
+    const wrapper = env.document.querySelector('[data-testid="remote-desktop-fullscreen-toolbar-wrapper"]');
+    assert.ok(wrapper);
+    stubFullscreenRect(wrapper);
+    const pill = getPill(env.document);
+    for (const x of [24, 1896]) {
+      await dispatchMouseMove(env.window, x, 2);
+      await runWithAct(() => { t.mock.timers.tick(FULLSCREEN_TOOLBAR_REVEAL_DWELL_MS + 1); });
+      assert.equal(pill.getAttribute('data-revealed'), 'false');
+    }
+    await dispatchMouseMove(env.window, 960, 2);
+    await runWithAct(() => { t.mock.timers.tick(FULLSCREEN_TOOLBAR_REVEAL_DWELL_MS + 1); });
+    assert.equal(pill.getAttribute('data-revealed'), 'true');
+  } finally {
+    await renderer.unmount();
+    t.mock.timers.reset();
+    env.cleanup();
+  }
+});
+
 test('RemoteDesktopToolbar DOM: top-edge dwell reveals toolbar, early move/blur cancels, and hover/click hides cleanly', async (t) => {
   const env = installDomEnvironment();
   t.mock.timers.enable({ apis: ['setTimeout'] });

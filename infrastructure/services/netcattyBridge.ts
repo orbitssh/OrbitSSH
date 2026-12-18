@@ -260,7 +260,12 @@ export type RemoteDesktopSaveClipboardFileOptions =
       data: Uint8Array | string;
     }
   | {
-      action: "finish" | "abort";
+      action: "finish";
+      streamId: string;
+      expectedBytes: number;
+    }
+  | {
+      action: "abort";
       streamId: string;
     };
 

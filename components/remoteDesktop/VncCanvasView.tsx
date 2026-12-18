@@ -423,18 +423,19 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
     }, []);
 
     // Sync local clipboard to VNC server on focus or manual request
-    const syncLocalClipboardToServer = useCallback((force = false) => {
-      if ((!force && !propsRef.current.clipboardSyncEnabled) || propsRef.current.viewOnly) return;
-      void navigator.clipboard
-        ?.readText()
-        .then((text) => {
-          if (text && (force || text !== lastRemoteClipboardRef.current)) {
-            lastRemoteClipboardRef.current = text;
-            sendBinary(buildClipboardFrame(text));
-          }
-        })
-        .catch(() => {});
-    }, [sendBinary]);
+    const syncLocalClipboardToServer = useCallback(async (force = false) => {
+      const canSync = () => (force || propsRef.current.clipboardSyncEnabled) && !propsRef.current.viewOnly;
+      const ws = wsRef.current;
+      if (!canSync() || !ws || ws.readyState !== WebSocket.OPEN) return false;
+      try {
+        const text = await navigator.clipboard?.readText();
+        if (!text || (!force && text === lastRemoteClipboardRef.current)) return false;
+        if (!canSync() || wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return false;
+        ws.send(buildClipboardFrame(text));
+        lastRemoteClipboardRef.current = text;
+        return true;
+      } catch { return false; }
+    }, []);
 
     const syncClipboardNow = useCallback(() => syncLocalClipboardToServer(true), [syncLocalClipboardToServer]);
 

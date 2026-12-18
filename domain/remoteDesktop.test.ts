@@ -630,3 +630,26 @@ test('formatStandardRdpSecurityBadge formats RC4/FIPS/Unencrypted labels and hid
     'Unencrypted',
   );
 });
+
+test('mapViewportToVirtualDesktopCoords keeps edge clicks on the selected monitor', () => {
+  const rect = { left: 0, top: 0, width: 400, height: 225 };
+  const first = { left: 0, top: 0, width: 1920, height: 1080 };
+  assert.equal(mapViewportToVirtualDesktopCoords(399.9, 100, rect, { width: 3840, height: 1080 }, first).x, 1919);
+  assert.equal(mapViewportToVirtualDesktopCoords(100, 224.9, rect, { width: 1920, height: 2160 }, first).y, 1079);
+});
+
+test('monitor layouts respect the server pixel-area cap', () => {
+  const options = {
+    paneWidth: 2560, paneHeight: 1440, maxMonitors: 2,
+    localDisplays: [
+      { left: -2560, top: 0, width: 2560, height: 1440, isPrimary: false },
+      { left: 0, top: 0, width: 2560, height: 1440, isPrimary: true },
+    ],
+  };
+  const capped = computeMonitorLayoutEntries('all-local', { ...options, maxMonitorArea: 2 * 1920 * 1080 });
+  assert.equal(capped.length, 2);
+  assert.equal(capped.reduce((area, monitor) => area + monitor.width * monitor.height, 0), 2 * 1920 * 1080);
+  assert.equal(capped[0].left + capped[0].width, capped[1].left);
+  assert.equal(capped.find((monitor) => monitor.isPrimary)?.left, 0);
+  assert.deepEqual(computeMonitorLayoutEntries('all-local', { ...options, maxMonitorArea: 79_999 }), []);
+});

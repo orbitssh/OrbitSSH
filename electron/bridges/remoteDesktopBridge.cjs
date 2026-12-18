@@ -2285,7 +2285,7 @@ function registerMainOsHandlers(ipcMain, options = {}) {
   const abortClipboardStreamEntry = async (streamId, entry) => {
     activeClipboardWriteStreams.delete(streamId);
     try { await entry.handle.close(); } catch { /* ignore */ }
-    try { await fsImpl.promises.unlink(entry.filePath); } catch { /* ignore */ }
+    try { await fsImpl.promises.unlink(entry.tempPath); } catch { /* ignore */ }
   };
 
   const trackClipboardSender = (sender) => {
@@ -2316,7 +2316,7 @@ function registerMainOsHandlers(ipcMain, options = {}) {
           ? Buffer.from(payload.data.buffer, payload.data.byteOffset, payload.data.byteLength)
           : Buffer.from(String(payload.data || ""), "base64");
       try {
-        await entry.handle.write(buf);
+        await entry.handle.writeFile(buf);
         entry.bytesWritten += buf.length;
         return { ok: true, bytesWritten: entry.bytesWritten };
       } catch (err) {
@@ -2328,9 +2328,19 @@ function registerMainOsHandlers(ipcMain, options = {}) {
     if (action === "finish") {
       const entry = activeClipboardWriteStreams.get(payload.streamId);
       if (!entry) return { ok: false, error: "Clipboard save stream not found" };
+      if (!Number.isSafeInteger(payload.expectedBytes) || payload.expectedBytes !== entry.bytesWritten) {
+        await abortClipboardStreamEntry(payload.streamId, entry);
+        return { ok: false, error: "Clipboard file size does not match" };
+      }
       activeClipboardWriteStreams.delete(payload.streamId);
-      await entry.handle.close();
-      return { ok: true, filePath: entry.filePath, bytesWritten: entry.bytesWritten };
+      try {
+        await entry.handle.close();
+        await fsImpl.promises.rename(entry.tempPath, entry.filePath);
+        return { ok: true, filePath: entry.filePath, bytesWritten: entry.bytesWritten };
+      } catch (err) {
+        await abortClipboardStreamEntry(payload.streamId, entry);
+        return { ok: false, error: err?.message || "Failed to finalize clipboard file" };
+      }
     }
 
     if (action === "abort") {
@@ -2359,15 +2369,20 @@ function registerMainOsHandlers(ipcMain, options = {}) {
 
     if (action === "begin") {
       trackClipboardSender(event?.sender);
-      const handle = await fsImpl.promises.open(result.filePath, "w");
       const streamId = crypto.randomUUID();
-      activeClipboardWriteStreams.set(streamId, {
-        handle,
-        filePath: result.filePath,
-        bytesWritten: 0,
-        webContentsId: event?.sender?.id ?? null,
-      });
-      return { ok: true, streamId, filePath: result.filePath };
+      const tempPath = pathImpl.join(pathImpl.dirname(result.filePath), `.orbitssh-clipboard-${streamId}.part`);
+      try {
+        const handle = await fsImpl.promises.open(tempPath, "wx", 0o600);
+        const entry = { handle, tempPath, filePath: result.filePath, bytesWritten: 0, webContentsId: event?.sender?.id ?? null };
+        if (event?.sender?.isDestroyed?.()) {
+          await abortClipboardStreamEntry(streamId, entry);
+          return { ok: false, error: "Clipboard save window closed" };
+        }
+        activeClipboardWriteStreams.set(streamId, entry);
+        return { ok: true, streamId, filePath: result.filePath };
+      } catch (err) {
+        return { ok: false, error: err?.message || "Failed to create clipboard save stream" };
+      }
     }
 
     // One-shot write
@@ -2618,10 +2633,9 @@ function registerMainOsHandlers(ipcMain, options = {}) {
   });
 
   const cleanupMainOsResources = async () => {
-    for (const [, entry] of [...activeClipboardWriteStreams]) {
-      try { await entry.handle.close(); } catch { /* ignore */ }
+    for (const [streamId, entry] of [...activeClipboardWriteStreams]) {
+      await abortClipboardStreamEntry(streamId, entry);
     }
-    activeClipboardWriteStreams.clear();
     ephemeralSystemTunnels.clear();
     while (pendingCredentialCleanups.size > 0 || credentialTargetQueues.size > 0) {
       await Promise.allSettled([

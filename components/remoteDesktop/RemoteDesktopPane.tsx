@@ -22,6 +22,7 @@ import {
 } from '../../domain/remoteDesktopRecording';
 import {
   computeMonitorLayoutEntries,
+  computeMonitorVirtualBounds,
   formatStandardRdpSecurityBadge,
   resolveEffectiveRdpSecurityMode,
   resolveRemoteDesktopConnectionSpec,
@@ -300,6 +301,11 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
     () => (isRdp ? (spec.rdpConfig?.multiMonitorMode ?? 'single') : 'single'),
   );
   const [monitorLayout, setMonitorLayout] = useState<MonitorLayoutSpec[]>([]);
+  const confirmedMonitorCount = useMemo(() => {
+    const bounds = computeMonitorVirtualBounds(monitorLayout);
+    return bounds && resolution && bounds.width === resolution.width && bounds.height === resolution.height
+      ? Math.max(1, monitorLayout.length) : 1;
+  }, [monitorLayout, resolution]);
   const [activeMonitorIndex, setActiveMonitorIndex] = useState<'all' | number>('all');
   const [localDisplays, setLocalDisplays] = useState<RemoteDesktopLocalDisplay[]>([]);
   const [displayControlCaps, setDisplayControlCaps] = useState<RdpDisplayControlCaps | null>(null);
@@ -308,6 +314,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   ));
   const lastStatsUpdateRef = useRef<number>(0);
   const appliedAllLocalRef = useRef<boolean>(false);
+  const monitorSelectionEpochRef = useRef(0);
   const lastBellToastAtRef = useRef<number>(0);
   const [aiAuditOpen, setAiAuditOpen] = useState(false);
   const [aiAuditCount, setAiAuditCount] = useState<number>(() => listRemoteDesktopAuditEntries(sessionId).length);
@@ -578,20 +585,22 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   useEffect(() => {
     if (!isRdp) return undefined;
     let cancelled = false;
+    const requestEpoch = monitorSelectionEpochRef.current;
     const rdBridge = getRemoteDesktopBridge();
     if (!rdBridge?.getLocalDisplays) return undefined;
     void rdBridge
       .getLocalDisplays()
       .then((displays) => {
-        if (!cancelled && Array.isArray(displays)) {
+        if (!cancelled && requestEpoch === monitorSelectionEpochRef.current && Array.isArray(displays)) {
           setLocalDisplays(displays);
         }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
+      monitorSelectionEpochRef.current += 1;
     };
-  }, [isRdp]);
+  }, [isRdp, sessionId]);
 
   // Subscribe to AI Computer Use audit log count for this session
   useEffect(() => {
@@ -1036,6 +1045,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
     setDisplayControlCaps(null);
     setSupportsXvp(false);
     appliedAllLocalRef.current = false;
+    monitorSelectionEpochRef.current += 1;
     updateStatus('connecting');
     setStageMessage(
       tunneled
@@ -1276,6 +1286,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         updateStatus('disconnected');
         return;
       }
+      setConnectionIntent('idle');
+      setWsUrl(null);
       setDisconnectError(err.message);
       updateStatus('disconnected');
     },
@@ -1325,9 +1337,16 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
     canvasHandleRef.current?.requestRefresh?.();
   }, []);
 
-  const handleSyncClipboardNow = useCallback(() => {
-    void canvasHandleRef.current?.syncClipboardNow?.();
-    toast.success(tr(t, 'remoteDesktop.clipboard.pushed', 'Local clipboard synced to remote'));
+  const handleSyncClipboardNow = useCallback(async () => {
+    const canvas = canvasHandleRef.current;
+    let sent = false;
+    try { sent = (await canvas?.syncClipboardNow?.()) === true; } catch { /* failed send */ }
+    if (canvasHandleRef.current !== canvas) return;
+    if (sent) {
+      toast.success(tr(t, 'remoteDesktop.clipboard.pushed', 'Local clipboard sent to remote'));
+    } else {
+      toast.error(tr(t, 'remoteDesktop.clipboard.pushFailed', 'Could not send the local clipboard. Check that it has supported content and that clipboard access is allowed.'));
+    }
   }, [t]);
 
   const handleToggleClipboardSync = useCallback((enabled: boolean) => {
@@ -1366,6 +1385,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const handleChangeDisplayMode = useCallback((mode: RemoteDesktopDisplayMode) => {
     setDisplayMode(mode);
     if (mode === 'dynamic') {
+      monitorSelectionEpochRef.current += 1;
       setFixedResolution(null);
       setMultiMonitorMode('single');
       setMonitorLayout([]);
@@ -1403,6 +1423,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   }, []);
 
   const handleSelectResolutionPreset = useCallback((width: number, height: number) => {
+    monitorSelectionEpochRef.current += 1;
     setFixedResolution({ width, height });
     setMultiMonitorMode('single');
     setMonitorLayout([]);
@@ -1412,7 +1433,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   }, []);
 
   const applyMultiMonitorLayout = useCallback(
-    (mode: RdpMultiMonitorMode, capsOverride?: RdpDisplayControlCaps | null) => {
+    (mode: RdpMultiMonitorMode, capsOverride?: RdpDisplayControlCaps | null, displaysOverride?: typeof localDisplays) => {
+      const displays = displaysOverride ?? localDisplays;
       const rect = canvasAreaRef.current?.getBoundingClientRect();
       const paneWidth = Math.max(640, Math.floor(rect?.width || 1280));
       const paneHeight = Math.max(480, Math.floor(rect?.height || 800));
@@ -1423,14 +1445,16 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         paneHeight,
         dpr,
         highDpi,
-        localDisplays,
+        localDisplays: displays,
         maxMonitors: caps?.maxNumMonitors,
+        maxMonitorArea: caps?.maxMonitorArea,
       });
+      if (!entries.length) return;
       setMultiMonitorMode(mode);
       setFixedResolution(null);
       setMonitorLayout(entries);
       setActiveMonitorIndex('all');
-      if (mode === 'all-local' && localDisplays.length > 0) {
+      if (mode === 'all-local' && displays.length > 0) {
         appliedAllLocalRef.current = true;
       }
       if (entries.length > 1) {
@@ -1442,8 +1466,20 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   );
 
   const handleChangeMultiMonitorMode = useCallback(
-    (mode: RdpMultiMonitorMode) => {
-      applyMultiMonitorLayout(mode);
+    async (mode: RdpMultiMonitorMode) => {
+      const epoch = ++monitorSelectionEpochRef.current;
+      if (mode !== 'all-local') {
+        applyMultiMonitorLayout(mode);
+        return;
+      }
+      let displays: typeof localDisplays | undefined;
+      try {
+        const refreshed = await getRemoteDesktopBridge()?.getLocalDisplays?.();
+        if (Array.isArray(refreshed)) displays = refreshed;
+      } catch { /* retain the last available display snapshot */ }
+      if (epoch !== monitorSelectionEpochRef.current) return;
+      if (displays) setLocalDisplays(displays);
+      applyMultiMonitorLayout(mode, undefined, displays);
     },
     [applyMultiMonitorLayout],
   );
@@ -1803,9 +1839,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         onSelectResolutionPreset={handleSelectResolutionPreset}
         multiMonitorMode={isRdp ? multiMonitorMode : undefined}
         onChangeMultiMonitorMode={isRdp ? handleChangeMultiMonitorMode : undefined}
-        monitorCount={isRdp ? Math.max(1, monitorLayout.length) : 1}
+        monitorCount={isRdp ? confirmedMonitorCount : 1}
         localDisplayCount={isRdp ? Math.max(1, localDisplays.length) : 1}
-        activeMonitorIndex={activeMonitorIndex}
+        activeMonitorIndex={confirmedMonitorCount > 1 ? activeMonitorIndex : 'all'}
         onSelectActiveMonitor={isRdp ? setActiveMonitorIndex : undefined}
         sharedFolders={isRdp ? sharedFolders : undefined}
         onAddSharedFolder={isRdp ? handleAddSharedFolderClick : undefined}
@@ -1948,7 +1984,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             sharedFolders={sharedFolders}
             fixedResolution={fixedResolution}
             monitorLayout={monitorLayout}
-            activeMonitorIndex={activeMonitorIndex}
+            activeMonitorIndex={confirmedMonitorCount > 1 ? activeMonitorIndex : 'all'}
             onDisplayControlCaps={handleDisplayControlCaps}
             onFpsChange={handleFpsChange}
             onRequestReleaseGrab={releaseKeyboardGrab}
