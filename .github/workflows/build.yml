@@ -40,18 +40,25 @@ jobs:
       - name: Verify arm64 app signature and stage bundle identity
         run: |
           set -euo pipefail
-          app="$(find release-emergency-stage -type d -name 'OrbitSSH Emergency Stage.app' -prune | head -1)"
-          test -n "$app"
+          fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
+          app="release-emergency-stage/mac-arm64/orbitssh-emergency-stage.app"
+          test -d "$app" || fail "Expected app bundle not found: $app"
           pl="$app/Contents/Info.plist"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$pl")" = com.orbitssh.desktop.emergency.stage
-          exe="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$pl")"
-          test "$(lipo -archs "$app/Contents/MacOS/$exe")" = arm64
-          codesign --verify --deep --strict "$app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$pl")" || fail "Unable to read the bundle ID"
+          test "$bundle_id" = com.orbitssh.desktop.emergency.stage || fail "Unexpected bundle ID: $bundle_id"
+          exe="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$pl")" || fail "Unable to read the bundle executable"
+          test "$exe" = orbitssh-emergency-stage || fail "Unexpected bundle executable: $exe"
+          arch="$(lipo -archs "$app/Contents/MacOS/$exe")" || fail "Unable to determine executable architecture"
+          test "$arch" = arm64 || fail "Unexpected executable architecture: $arch"
+          codesign --verify --deep --strict --verbose=2 "$app" || fail "Strict macOS signature verification failed"
+          shopt -s nullglob
+          images=(release-emergency-stage/*.dmg)
+          test "${#images[@]}" = 1 || fail "Expected exactly one staging DMG, found ${#images[@]}"
           mkdir -p stage-download
-          find release-emergency-stage -maxdepth 1 -type f -name '*.dmg' -exec cp '{}' stage-download/ \;
+          cp "${images[0]}" stage-download/
           cd stage-download
-          test "$(find . -maxdepth 1 -name '*.dmg' | wc -l | tr -d ' ')" = 1
           shasum -a 256 ./*.dmg > SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: orbitssh-emergency-stage-mac-arm64
