@@ -24,7 +24,8 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = c208c8099dbb1964a5e3e2dacc30ba2adc4aba77
           test "$(uname -m)" = arm64
-          npm ci
+          npm ci --include=dev
+          npm run build:plugin-runtime-deps
           npm run prebuild
           ./node_modules/.bin/vite build
           node - <<'JS'
