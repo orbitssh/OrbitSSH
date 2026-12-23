@@ -1,5 +1,5 @@
 /**
- * Netcatty Electron Main Process
+ * OrbitSSH Electron Main Process
  * 
  * This is the main entry point for the Electron application.
  * All major functionality has been extracted into separate bridge modules:
@@ -212,6 +212,7 @@ const {
   writeSshDeepLinkEnabledPreference,
 } = require("./deepLink.cjs");
 const { getReusableMainWindow } = require("./mainWindowReuse.cjs");
+const { waitForWindowToShow } = require("./bridges/windowManager/firstShow.cjs");
 const { createAppContentWindowClosedHandler } = require("./appWindowLifecycle.cjs");
 const { PLUGIN_PROTOCOL_SCHEME } = require("./plugins/constants.cjs");
 const { runPluginShutdown } = require("./plugins/shutdownCoordinator.cjs");
@@ -777,42 +778,6 @@ async function createWindow({ startHidden = false } = {}) {
   return win;
 }
 
-function waitForWindowToShow(win) {
-  return new Promise((resolve, reject) => {
-    if (!win || win.isDestroyed?.()) {
-      reject(Object.assign(new Error("Main window was destroyed before first show."), { code: "WINDOW_CLOSED_BEFORE_SHOW" }));
-      return;
-    }
-    if (win.isVisible?.()) {
-      resolve();
-      return;
-    }
-
-    const cleanup = () => {
-      try { win.removeListener("show", handleShow); } catch {}
-      try { win.removeListener("closed", handleClosed); } catch {}
-      try { win.webContents?.removeListener?.("render-process-gone", handleGone); } catch {}
-    };
-
-    const handleShow = () => {
-      cleanup();
-      resolve();
-    };
-    const handleClosed = () => {
-      cleanup();
-      reject(Object.assign(new Error("Main window closed before first show."), { code: "WINDOW_CLOSED_BEFORE_SHOW" }));
-    };
-    const handleGone = (_event, details) => {
-      cleanup();
-      reject(new Error(`Renderer process exited before first show: ${details?.reason || "unknown"}`));
-    };
-
-    win.once("show", handleShow);
-    win.once("closed", handleClosed);
-    win.webContents?.once?.("render-process-gone", handleGone);
-  });
-}
-
 let mainWindowStartupPromise = null;
 
 async function createAndShowMainWindow() {
@@ -874,7 +839,7 @@ async function createAndShowMainWindow() {
 
 let sshDeepLinkEnabled = readSshDeepLinkEnabledPreference({ app });
 // PuTTY-style CLI args (-ssh user@host -P 22 -pw pass) are an explicit launch
-// method for bastion/PAM callers (#3044). They must connect even when Netcatty
+// method for bastion/PAM callers (#3044). They must connect even when OrbitSSH
 // is not the registered ssh:// protocol client (or that registration failed),
 // including when a second launch hands its argv to an already-running
 // instance. Only scheme URLs (ssh:// … / telnet:// …) follow the preference.
@@ -1607,7 +1572,7 @@ function showStartupError(err) {
     });
     explorerContextMenuEnabled = initialExplorerContextMenuPreference.enabled === true;
 
-    // Spellcheck dictionaries/workers are unused in Netcatty and cost memory.
+    // Spellcheck dictionaries/workers are unused in OrbitSSH and cost memory.
     try {
       session?.defaultSession?.setSpellCheckerEnabled?.(false);
     } catch {
