@@ -59,6 +59,7 @@ test('SFTP modal uses full paths, preserves manual selection and saves exact con
     readTextFile: async () => original,
     readBinaryFile: async () => Buffer.from(original, 'utf8'),
     writeTextFile: async (...args: unknown[]) => { writes.push(args); },
+    writeTextFileByConnection: async (...args: unknown[]) => { writes.push(args); },
   } as unknown as SftpStateApi };
   function Probe() {
     ops = useSftpViewFileOps({
@@ -86,7 +87,8 @@ test('SFTP modal uses full paths, preserves manual selection and saves exact con
     assert.equal(paneProps!.languageId, 'nginx');
     await act(async () => { paneProps!.onLanguageChange('ini'); });
     await act(async () => { paneProps!.onSave(); });
-    assert.deepEqual(writes, [['left', '/etc/nginx/conf.d/site.conf', original]]);
+    assert.equal(writes.length, 1);
+    assert.deepEqual(writes[0].slice(0, 4), [connection.id, connection.hostId, '/etc/nginx/conf.d/site.conf', original]);
     await act(async () => { paneProps!.onPromoteToTab!(); });
     let tab = editorTabStore.getTabs().find(({ sessionId }) => sessionId === connection.id);
     assert.equal(tab?.languageId, 'ini', 'promotion preserves a manual override');

@@ -157,7 +157,8 @@ test("tray quit finalizes only after the dirty guard accepts and waits before qu
 test("production quit commit awaits renderer logs and file streams before plugins and process exit", async () => {
   const source = readFileSync(require.resolve("../main.cjs"), "utf8");
   const start = source.indexOf("  const commitQuit = () => {");
-  const end = source.indexOf('\n  app.on("before-quit"', start);
+  const closeIndex = source.indexOf("\n  };", start);
+  const end = closeIndex >= 0 ? closeIndex + "\n  };".length : -1;
   assert.ok(start >= 0 && end > start);
   const calls = [];
   let finishCapture;
@@ -165,7 +166,6 @@ test("production quit commit awaits renderer logs and file streams before plugin
   const hiddenWindow = { webContents: {} };
   const context = {
     console,
-    require: (id) => id === "./main/lockedQuit.cjs" ? { createLockedQuit: () => () => {} } : require(id),
     getWindowManager: () => ({ setIsQuitting: () => calls.push("quitting"), getAppContentWindows: () => [hiddenWindow] }),
     electronModule: { ipcMain: {} },
     finalizeSessionLogs: (wc) => {
