@@ -135,7 +135,9 @@ test('RemoteDesktopToolbar renders Ask AI split button, privacy lock badge, and 
     onToggleRecording: () => {},
   });
 
-  assert.match(html, /data-testid="remote-desktop-ask-ai-btn"/);
+  const askButton = html.match(/data-testid="remote-desktop-ask-ai-btn"[^>]*>(.*?)<\/button>/)?.[1] ?? '';
+  assert.match(askButton, /^<span>OrbitSSH<\/span>/);
+  assert.doesNotMatch(askButton, /catty|150 25 680 950/i);
   assert.match(html, /data-testid="remote-desktop-ask-ai-menu"/);
   assert.match(html, /AI screen reading blocked/);
   assert.match(html, /data-testid="remote-desktop-record-btn"/);

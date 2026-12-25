@@ -355,7 +355,7 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
       });
     } catch (e) {
       if (context.delegated) console.error('[Plugin Agent] Model setup unavailable');
-      else console.error('[Catty] Model creation failed:', e);
+      else console.error('[OrbitSSH] Model creation failed:', e);
       ui.reportStreamError(sessionId, signal, `Model creation failed: ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
@@ -467,7 +467,7 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
             trace,
           } as import('../types').AgentEvent);
           if (options.compressForRequestTooLargeRetry && trace.did413Fallback) {
-            console.warn('[Catty] Request content compressed after forced context compaction.');
+            console.warn('[OrbitSSH] Request content compressed after forced context compaction.');
           }
         },
         reinjection: {
@@ -680,14 +680,14 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
           if (preserveAnthropicThinkingReplay && prepared.didAdjust && allowStripSignedThinking) {
             const stripped = stripAnthropicSignedReasoningParts(stepMessages);
             if (stripped.didStrip) {
-              console.warn('[Catty] Stripped Anthropic signed thinking after step context mutate (#4073)');
+              console.warn('[OrbitSSH] Stripped Anthropic signed thinking after step context mutate (#4073)');
               stepMessages = stripped.messages;
             }
           }
           // Never replace the step prompt with [] (#4102). Prefer the SDK's
           // pre-prepare messages over an emptied prepareStepContext result.
           if (stepMessages.length === 0 && messages.length > 0) {
-            console.warn('[Catty] prepareStep produced empty messages; keeping prior step messages (#4102)');
+            console.warn('[OrbitSSH] prepareStep produced empty messages; keeping prior step messages (#4102)');
             stepMessages = messages;
           }
           const estimatedInputTokens = computeTotalInputTokens({
@@ -727,7 +727,7 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
 
       if (isRequestTooLargeError(streamErr)) {
         if (context.delegated) console.warn('[Plugin Agent] Context compaction requested');
-        else console.warn('[Catty] Request hit HTTP 413; forcing context compaction and retrying once.', streamErr);
+        else console.warn('[OrbitSSH] Request hit HTTP 413; forcing context compaction and retrying once.', streamErr);
         const hadToolProgress = hadToolProgressBeforeRequestTooLarge(streamErr);
         let retryBaseMessages = messagesForStream;
         let retryAssistantMsgId = assistantMsgId;
@@ -779,7 +779,7 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
         // completed tool calls/results are retained and write replay is enabled
         // (#4074 P1) instead of clearing the initial assistant and restarting.
         console.warn(
-          '[Catty] Anthropic thinking signature invalid after prefix mutate; stripping signed reasoning and retrying once (#4073).',
+          '[OrbitSSH] Anthropic thinking signature invalid after prefix mutate; stripping signed reasoning and retrying once (#4073).',
           streamErr,
         );
         const hadToolProgress = hadToolProgressBeforeRequestTooLarge(streamErr);
@@ -833,7 +833,7 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
   } catch (err) {
     if (context.delegated && signal.aborted) return;
     if (context.delegated) console.error('[Plugin Agent] Turn unavailable');
-    else console.error('[Catty] streamText error:', err);
+    else console.error('[OrbitSSH] streamText error:', err);
     ui.reportStreamError(sessionId, signal, err);
   } finally {
     ui.updateLastMessage(sessionId, msg => msg.statusText ? { ...msg, statusText: '' } : msg);

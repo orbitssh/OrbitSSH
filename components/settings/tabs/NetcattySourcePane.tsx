@@ -18,6 +18,12 @@ export function NetcattySourcePane({ manager, toolbarContainer }: {
         <div className="min-w-0 flex-1 basis-64 space-y-1">
           <h3 className="text-sm font-medium">{t('settings.plugins.sources.official')}</h3>
           <p className="text-sm text-muted-foreground">{t('settings.plugins.market.note')}</p>
+          {source?.origin && (
+            <details className="mt-1 text-xs text-muted-foreground">
+              <summary className="cursor-pointer">{t('settings.plugins.sources.source')}</summary>
+              <code className="break-all">{source.origin}</code>
+            </details>
+          )}
           {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
         </div>
         <Button

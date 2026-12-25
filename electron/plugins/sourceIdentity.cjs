@@ -4,7 +4,7 @@ const { createHash } = require("node:crypto");
 const { isIP } = require("node:net");
 
 const OFFICIAL_ORIGIN = "https://plugins.netcatty.app";
-const OFFICIAL_SOURCE = Object.freeze({ id: "official", kind: "official", name: "Netcatty", origin: OFFICIAL_ORIGIN });
+const OFFICIAL_SOURCE = Object.freeze({ id: "official", kind: "official", name: "Community catalog", origin: OFFICIAL_ORIGIN });
 const LOCAL_SOURCE = Object.freeze({ id: "local", kind: "local", name: "Local import", origin: null });
 // Upstream Netcatty maintenance identity, derived from its registry, GitHub
 // owner, plugin ID namespace, and publisher. This is not OrbitSSH endorsement.
@@ -44,7 +44,7 @@ function canonicalSourceOrigin(value) {
 function thirdPartySource(name, address) {
   if (typeof name !== "string" || !name.trim() || name.length > 100 || /[\u0000-\u001f\u007f]/u.test(name)) throw new Error("Source name must contain 1-100 printable characters");
   const origin = canonicalSourceOrigin(address);
-  if (origin === OFFICIAL_ORIGIN) throw new Error("The Netcatty source is already listed separately");
+  if (origin === OFFICIAL_ORIGIN) throw new Error("The community catalog is already listed separately");
   return Object.freeze({ id: `third-party:${hash(origin)}`, kind: "third-party", name: name.trim(), origin });
 }
 

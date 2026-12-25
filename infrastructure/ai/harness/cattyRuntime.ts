@@ -315,7 +315,7 @@ export function prepareCattyMessagesForStream(
   // standardizePrompt then throws "Invalid prompt: messages must not be empty"
   // (#4102). Refuse to hand an emptied list downstream when we still had input.
   if (pruned.length === 0 && messages.length > 0) {
-    console.warn('[Catty] prepareCattyMessagesForStream refused empty prune result (#4102)');
+    console.warn('[OrbitSSH] prepareCattyMessagesForStream refused empty prune result (#4102)');
     return messages;
   }
   return pruned;

@@ -1391,5 +1391,5 @@ export const arVaultMessages: Messages = {
   "settings.remoteDesktopRecordings.hint": "تُخزَّن التسجيلات محليًا على هذا الجهاز ولا تتم مزامنتها مع السحابة أبدًا. السجلات المضافة إلى الإشارات المرجعية محمية من التنظيف التلقائي.",
   "sftp.context.openInExternalEditor": "فتح في {editor}",
   "hostDetails.externalEditorShellIntegration": "تفعيل أوامر المحرر الخارجي في هذه الجلسة",
-  "hostDetails.externalEditorShellIntegration.desc": "إتاحة `zed` / `ncedit` عبر ~/.netcatty/bin لجلسة طرفية OrbitSSH هذه فقط (بما في ذلك tmux) دون تعديل ~/.bashrc أو ~/.zshrc.",
+  "hostDetails.externalEditorShellIntegration.desc": "إتاحة `zed` / `ncedit` لجلسة طرفية OrbitSSH هذه فقط (بما في ذلك tmux) دون تعديل ~/.bashrc أو ~/.zshrc.",
 };

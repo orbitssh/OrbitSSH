@@ -36,8 +36,8 @@ export type AgentIconVisual = {
 
 export const AGENT_ICON_VISUALS: Record<AgentIconKey, AgentIconVisual> = {
   catty: {
-    src: '/ai/agents/catty.svg',
-    badgeClassName: 'border-violet-500/20 bg-violet-500/10',
+    src: '/ai/agents/terminal.svg',
+    badgeClassName: 'border-border bg-muted',
     imageClassName: 'object-contain dark:brightness-0 dark:invert opacity-90',
   },
   copilot: {

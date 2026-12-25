@@ -31,7 +31,7 @@ test("buildSnippetExportPayload removes host target bindings", () => {
     exportedAt: "2026-06-23T00:00:00.000Z",
   });
 
-  assert.equal(payload.kind, "netcatty.snippets");
+  assert.equal(payload.kind, "orbitssh.snippets");
   assert.deepEqual(payload.snippetPackages, ["ops", "ops/web"]);
   assert.deepEqual(payload.snippets, [
     {
@@ -85,7 +85,7 @@ test("parseSnippetImportPayload accepts a plain JSON array of snippets", () => {
     { command: "pwd" },
   ]));
 
-  assert.equal(payload.kind, "netcatty.snippets");
+  assert.equal(payload.kind, "orbitssh.snippets");
   assert.deepEqual(payload.snippetPackages, ["basics"]);
   assert.deepEqual(payload.snippets.map((item) => [item.label, item.command, item.package]), [
     ["List files", "ls -la", "basics"],
@@ -352,4 +352,17 @@ test("snippet import resolves all-hosts scope against dynamic groups", () => {
   assert.deepEqual(merged.snippets[0].targetGroups, undefined);
   assert.equal(merged.snippets[1].targetsAllHosts, undefined);
   assert.deepEqual(merged.snippets[1].targetGroups, undefined);
+});
+
+test("OrbitSSH imports old and new snippet exports and normalizes the kind", () => {
+  const payload = buildSnippetExportPayload({
+    snippets: [snippet({ id: "one", label: "Read time", command: "date" })],
+    snippetPackages: [],
+  });
+  for (const kind of ["netcatty.snippets", "orbitssh.snippets"]) {
+    const imported = parseSnippetImportPayload(JSON.stringify({ ...payload, kind }));
+    assert.equal(imported.kind, "orbitssh.snippets");
+    assert.equal(imported.snippets[0].command, "date");
+  }
+  assert.throws(() => parseSnippetImportPayload(JSON.stringify({ ...payload, kind: "unknown" })), /Unsupported/);
 });

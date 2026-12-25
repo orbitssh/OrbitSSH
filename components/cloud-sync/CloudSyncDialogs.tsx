@@ -529,7 +529,7 @@ export const CloudSyncDialogs: React.FC<CloudSyncDialogsProps> = ({
                                 <Input
                                     value={s3Bucket}
                                     onChange={(e) => setS3Bucket(e.target.value)}
-                                    placeholder="netcatty-backups"
+                                    placeholder="orbitssh-backups"
                                 />
                             </div>
                         </div>
@@ -568,7 +568,7 @@ export const CloudSyncDialogs: React.FC<CloudSyncDialogsProps> = ({
                             <Input
                                 value={s3Prefix}
                                 onChange={(e) => setS3Prefix(e.target.value)}
-                                placeholder="backups/netcatty"
+                                placeholder="backups/orbitssh"
                             />
                         </div>
 

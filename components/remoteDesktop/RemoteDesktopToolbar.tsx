@@ -71,7 +71,6 @@ import {
 } from '../../infrastructure/remoteDesktop/remoteDesktopTelemetryStore';
 import { cn } from '../../lib/utils';
 import {
-  CattyIcon,
   RdpProtocolIcon,
   SshTunnelIcon,
   SystemRdpClientIcon,
@@ -2044,8 +2043,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   onClick={onAskAiFull ?? onOpenAiChat}
                   aria-label={tr(t, 'ai.vision.askAi', 'Ask AI')}
                 >
-                  <CattyIcon size={13} className="text-primary/85" />
-                  {!compactLabels && <span>OrbitSSH</span>}
+                  <span>{compactLabels ? 'AI' : 'OrbitSSH'}</span>
                   {aiReadBlocked && (
                     <ShieldOff size={11} className="text-amber-500" aria-label={tr(t, 'ai.vision.privacyLockOn', 'AI screen reading blocked')} />
                   )}

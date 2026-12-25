@@ -15,7 +15,6 @@ import {
   type RemoteDesktopAiControlState,
 } from '../../infrastructure/remoteDesktop/remoteDesktopControlRegistry';
 import { cn } from '../../lib/utils';
-import { CattyIcon } from '../icons/RemoteDesktopIcons';
 import { tr } from './remoteDesktopHelpers';
 
 export interface RemoteDesktopAiOverlayRect {
@@ -613,8 +612,7 @@ export const RemoteDesktopAiOverlay: React.FC<RemoteDesktopAiOverlayProps> = Rea
                 </defs>
               </svg>
               <span className="absolute left-4 top-4 inline-flex items-center gap-1 rounded-full border border-cyan-300/50 bg-zinc-950/90 px-1.5 py-0.5 text-[9.5px] font-semibold tracking-wide text-cyan-100 shadow-md backdrop-blur-sm whitespace-nowrap">
-                <CattyIcon size={10} className="shrink-0 text-cyan-300" />
-                <span>OrbitSSH</span>
+                OrbitSSH
               </span>
             </div>
           </div>
@@ -632,7 +630,6 @@ export const RemoteDesktopAiOverlay: React.FC<RemoteDesktopAiOverlayProps> = Rea
             <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-400 opacity-75" />
             <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300" />
           </span>
-          <CattyIcon size={13} className="shrink-0 text-cyan-300" />
           <span className="whitespace-nowrap font-medium text-white/95">{bannerText}</span>
           {stepBadge && (
             <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-200">

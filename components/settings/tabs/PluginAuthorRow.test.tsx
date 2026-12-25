@@ -108,8 +108,8 @@ test('mounted author rows load only when visible, retain fallbacks, cancel stale
     const image = document.querySelector('img')!;
     assert.equal(image.getAttribute('src'), identity.avatar); assert.equal(image.width, 16); assert.equal(image.height, 16);
     const badge = document.querySelector<HTMLElement>('[data-plugin-official-maintainer]')!;
-    assert.equal(badge.getAttribute('aria-label'), 'Netcatty maintainer');
-    assert.match(badge.title, /Netcatty maintainer/);
+    assert.equal(badge.getAttribute('aria-label'), 'Community maintainer');
+    assert.match(badge.title, /Community maintainer/);
     assert.match(badge.title, /not OrbitSSH.*not a security certification/);
     assert.ok(badge.classList.contains('text-primary'));
     assert.ok(badge.querySelector('svg[aria-hidden="true"]'));

@@ -34,10 +34,10 @@ test('landing settings entry targets the declared plugin and a manager tab round
     async getPluginLogStatus() { return { saveToDisk: false, verbose: false, droppedRecords: 0, writeErrors: 0, pendingBytes: 0, maxBytes: 3145728, retentionDays: 7 }; },
     async getPluginContributions() { return { locale: 'en', plugins: [{ id: plugin.id, version: '1.0.0', displayName: 'Alpha', description: 'Synthetic plugin', commands: [], keybindings: [], menus: [], views: [], settings: [{ id: 'com.example.alpha.setting', label: 'Alpha setting', control: 'text', scope: 'application', scopeId: 'application', value: 'synthetic', visible: true, configured: true }] }] }; },
     async getPluginScopeCatalog() { return { workspace: [], host: [], session: [], device: [] }; },
-    async listPluginSources() { return [{ id: 'official', kind: 'official', name: 'Netcatty', origin: 'https://plugins.netcatty.app', enabled: netcattyEnabled }]; },
+    async listPluginSources() { return [{ id: 'official', kind: 'official', name: 'Community catalog', origin: 'https://plugins.netcatty.app', enabled: netcattyEnabled }]; },
     async updatePluginSource(source: { id: string; name: string; enabled: boolean }) {
       assert.equal(source.id, 'official');
-      assert.equal(source.name, 'Netcatty');
+      assert.equal(source.name, 'Community catalog');
       netcattyEnabled = source.enabled;
     },
     async listPluginCatalog(id: string) {
@@ -66,18 +66,18 @@ test('landing settings entry targets the declared plugin and a manager tab round
     const browse = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === 'Browse')!;
     await act(async () => { browse.focus(); browse.click(); await settle(); });
     assert.deepEqual(catalogRequests, [], 'opening the manager does not browse Netcatty');
-    await selectTab('Netcatty plugin source');
+    await selectTab('Community catalog');
     assert.deepEqual(catalogRequests, [], 'opening the disabled tab does not browse Netcatty');
     const findButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === label)!;
     assert.ok(findButton('Install from GitHub'), 'GitHub install remains a separate entry');
     assert.ok(document.querySelector('[role=dialog] [role=tab]:last-child')?.textContent?.includes('Third-party'));
-    await act(async () => { findButton('Enable Netcatty source').click(); await settle(); });
+    await act(async () => { findButton('Enable community catalog').click(); await settle(); });
     assert.deepEqual(catalogRequests, ['official']);
-    await act(async () => { findButton('Disable Netcatty source').click(); await settle(); });
-    assert.ok(findButton('Enable Netcatty source'));
+    await act(async () => { findButton('Disable community catalog').click(); await settle(); });
+    assert.ok(findButton('Enable community catalog'));
     assert.equal(document.querySelector('[role=dialog] .plugin-marketplace'), null);
     await selectTab('Installed');
-    await selectTab('Netcatty plugin source');
+    await selectTab('Community catalog');
     assert.deepEqual(catalogRequests, ['official'], 'disabled source stays idle on remount');
     await selectTab('Installed');
     assert.equal(document.querySelector('[data-plugin-detail]'), null, 'returning to Installed shows the grid, not a stale deep-link detail');

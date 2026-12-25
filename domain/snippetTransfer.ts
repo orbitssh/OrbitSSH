@@ -3,7 +3,7 @@ import { getSnippetPackageAncestors } from "./snippetPackage.ts";
 import { normalizeVaultOrder } from "./vaultOrder";
 import { normalizeGroupTargetPaths } from "./hostGroupPathMutations";
 
-export const SNIPPET_EXPORT_KIND = "netcatty.snippets" as const;
+export const SNIPPET_EXPORT_KIND = "orbitssh.snippets" as const;
 // Version 3 introduced the portable all-hosts scope (targetsAllHosts); older
 // releases silently drop that field when they accept a version-2 payload, so
 // new exports advertise 3 while imports still accept versions 1 and 2.
@@ -192,7 +192,7 @@ const sanitizeImportItem = (value: unknown): SnippetExportItem | null => {
 
 const parseSnippetImportObject = (parsed: Record<string, unknown>): SnippetExportPayload => {
   const version = parsed.version;
-  if (parsed.kind !== SNIPPET_EXPORT_KIND) {
+  if (parsed.kind !== SNIPPET_EXPORT_KIND && parsed.kind !== "netcatty.snippets") {
     throw new Error("Unsupported snippet import file.");
   }
   if (

@@ -79,7 +79,6 @@ import { cn } from '../../lib/utils';
 import type { RemoteDesktopScreenshotDraftPayload } from '../ai/remoteDesktopAiDraft';
 import { DistroAvatar } from '../DistroAvatar';
 import {
-  CattyIcon,
   RdpProtocolIcon,
   SshTunnelIcon,
   SystemRdpClientIcon,
@@ -2137,7 +2136,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             data-testid="remote-desktop-ai-viewing-badge"
             className="pointer-events-none absolute right-3 top-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-zinc-950/88 px-2.5 py-1 text-[11px] font-medium text-cyan-100 shadow-lg backdrop-blur-md animate-in fade-in-0 zoom-in-95 duration-150"
           >
-            <CattyIcon size={12} className="text-cyan-300 animate-pulse" />
+            <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-cyan-300" />
             <span>{tr(t, 'ai.vision.viewingScreen', 'OrbitSSH is viewing desktop')}</span>
           </div>
         )}

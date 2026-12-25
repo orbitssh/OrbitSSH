@@ -44,7 +44,7 @@ test("Netcatty source consent is off by default and persists across database res
     assert.equal(registry.list()[0].enabled, false);
     assert.throws(() => registry.get("official"), /disabled/);
     assert.deepEqual(registry.update("official", "Impersonated", true), {
-      id: "official", kind: "official", name: "Netcatty", origin: "https://plugins.netcatty.app", enabled: true,
+      id: "official", kind: "official", name: "Community catalog", origin: "https://plugins.netcatty.app", enabled: true,
     });
   });
   withRegistry((registry) => {

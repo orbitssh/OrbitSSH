@@ -5,17 +5,6 @@ const { test } = require("node:test");
 
 const root = path.resolve(__dirname, "..");
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
-const upstreamPluginSourceCopy = new Set([
-  "settings.plugins.author.official",
-  "settings.plugins.author.officialMeaning",
-  "settings.plugins.market.note",
-  "settings.plugins.market.offline",
-  "settings.plugins.sources.official",
-  "settings.plugins.sources.short.official",
-  "settings.plugins.sources.upstreamEnable",
-  "settings.plugins.sources.upstreamDisable",
-]);
-
 test("desktop identity is consistent from splash to packaged app", () => {
   const manifest = require("../package.json");
   const builder = require("../electron-builder.config.cjs");
@@ -38,17 +27,10 @@ test("translations use the desktop product name in every locale", () => {
       : [dir];
     for (const source of sources) {
       if (!source.endsWith(".ts") || source.endsWith(".test.ts")) continue;
-      // The lowercase protocol, file names and preference keys remain compatible.
-      const copy = read(source);
-      // Provenance copy may name the optional upstream Netcatty plugin
-      // source. Keep the desktop brand assertion strict everywhere else.
-      const desktopCopy = path.basename(source) === "core.ts"
-        ? copy.split("\n").map(line => {
-            const key = /^\s*["']([^"']+)["']\s*:/.exec(line)?.[1];
-            return upstreamPluginSourceCopy.has(key) ? line.replace(/\bNetcatty\b/g, "") : line;
-          }).join("\n")
-        : copy;
-      assert.doesNotMatch(desktopCopy, /Net[Cc]atty|\bCatty\b/, source);
+      // Keys are persistent identifiers. Check every displayed value, including
+      // the optional plugin catalog, without renaming existing preferences.
+      const values = read(source).replace(/^\s*["'][^"'\n]+["']\s*:/gm, "");
+      assert.doesNotMatch(values, /netcatty|\bcatty\b|binaricat/i, source);
     }
   }
 });
@@ -68,5 +50,18 @@ test("the desktop package and all localized READMEs use the OrbitSSH release rep
     for (const other of docs) {
       if (other !== file) assert.ok(page.includes(`href="${other}"`), file);
     }
+  }
+});
+
+test("the desktop does not ship the former assistant mascot", () => {
+  assert.equal(fs.existsSync(path.join(root, "public/ai/agents/catty.svg")), false);
+  for (const file of [
+    "components/icons/RemoteDesktopIcons.tsx",
+    "components/remoteDesktop/RemoteDesktopToolbar.tsx",
+    "components/remoteDesktop/RemoteDesktopPane.tsx",
+    "components/remoteDesktop/RemoteDesktopAiOverlay.tsx",
+    "domain/agentIcon.ts",
+  ]) {
+    assert.doesNotMatch(read(file), /CattyIcon|catty\.svg|150 25 680 950/i, file);
   }
 });
