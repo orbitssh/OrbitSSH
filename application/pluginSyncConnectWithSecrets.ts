@@ -1,8 +1,8 @@
 /**
- * Persist plugin sync secrets then connect; roll back just-created secrets if
- * connect (or a later put) fails so bad passwords are not left in OS storage.
- * Overwritten keys are restored from the host-side overwrite stash so a
- * rejected reconnect does not leave a broken SecretRef / rejected credential.
+ * Stage OS-encrypted candidate secrets, validate connectivity, then commit.
+ * The committed credentials are left intact until validation and provider
+ * connection persistence both succeed; an interrupted finalization is recovered
+ * by comparing the persisted opaque reference with the staged set.
  */
 
 export type PluginSyncSecretRef = { kind: 'secret'; id: string; key: string };
@@ -32,8 +32,8 @@ export interface StorePluginSyncSecretsThenConnectParams {
     keys: string[];
   }) => Promise<unknown>;
   /**
-   * Restore host-stashed plaintext for overwritten keys (`discard: false`),
-   * or drop the stash after a successful connect (`discard: true`).
+   * Discard staged candidates on failure (`discard: false`), or atomically
+   * promote candidates after successful connect and persistence (`discard: true`).
    */
   restoreSecrets?: (params: {
     providerId: string;
@@ -70,37 +70,28 @@ export async function storePluginSyncSecretsThenConnect(
       }
     }
     await params.connect(credential);
-    if (overwrittenKeys.length > 0 && params.restoreSecrets) {
+    const stagedKeys = [...createdKeys, ...overwrittenKeys];
+    if (stagedKeys.length > 0 && params.restoreSecrets) {
+      // The saved opaque ref permits recovery after a crash or transient IPC
+      // failure. Do not roll back a successfully persisted connection.
       try {
-        await params.restoreSecrets({
-          providerId: params.providerId,
-          keys: [...overwrittenKeys],
-          discard: true,
-        });
+        await params.restoreSecrets({ providerId: params.providerId, keys: stagedKeys, discard: true });
       } catch {
-        /* best-effort stash cleanup */
+        // Candidate ciphertext remains durable until the next reconnect.
       }
     }
   } catch (error) {
-    if (createdKeys.length > 0) {
+    const stagedKeys = [...createdKeys, ...overwrittenKeys];
+    if (stagedKeys.length > 0 && params.restoreSecrets) {
       try {
-        await params.deleteSecrets({
-          providerId: params.providerId,
-          keys: [...createdKeys],
-        });
+        await params.restoreSecrets({ providerId: params.providerId, keys: stagedKeys });
       } catch {
-        /* best-effort; surface the original connect/put error */
+        // Committed secrets are unchanged, even if IPC cleanup failed.
       }
-    }
-    if (overwrittenKeys.length > 0 && params.restoreSecrets) {
-      try {
-        await params.restoreSecrets({
-          providerId: params.providerId,
-          keys: [...overwrittenKeys],
-        });
-      } catch {
-        /* best-effort; surface the original connect/put error */
-      }
+    } else if (createdKeys.length > 0) {
+      // Compatibility for callers without the staged-credential API.
+      try { await params.deleteSecrets({ providerId: params.providerId, keys: createdKeys }); }
+      catch { /* surface the original error */ }
     }
     throw error;
   }

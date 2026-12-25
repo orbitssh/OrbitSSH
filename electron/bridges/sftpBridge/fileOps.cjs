@@ -1,5 +1,6 @@
 /* eslint-disable no-undef */
 const { executeBoundedSshCommand } = require("../boundedSshExec.cjs");
+const { writeAtomicSftpText } = require("./atomicTextSave.cjs");
 const { isValidUtf8, hasThreeOrFourByteUtf8 } = require("./filenameEncoding.cjs");
 const MAX_IN_MEMORY_SFTP_READ_BYTES = 10 * 1024 * 1024;
 const DEFAULT_IN_MEMORY_SFTP_READ_TIMEOUT_MS = 30_000;
@@ -495,78 +496,20 @@ function createFileOpsApi(ctx) {
       });
     }
     
-    /**
-     * Write file content.
-     *
-     * If the target file already exists, its mode is preserved — ssh2-sftp-client's
-     * `put()` otherwise overwrites existing files with the server's default mode
-     * (typically 0o666 after umask), which would silently change permissions on
-     * files edited through the built-in text editor.
-     */
+    /** Write text through a verified atomic SFTP replacement, never in place. */
     async function writeSftp(event, payload) {
       const client = sftpClients.get(payload.sftpId);
       if (!client) throw new Error("SFTP session not found");
 
-      // Normalize CRLF → LF so scripts edited on Windows don't break when
-      // saved to a Linux/macOS host. LF is universally supported (Windows
-      // 10+ notepad handles it), while CRLF in shell scripts causes
-      // "command not found" and syntax errors on Linux.
-      const normalized = payload.content.replace(/\r\n/g, '\n');
-
+      // Retain the text editor's CRLF → LF normalization.
+      const normalized = payload.content.replace(/\r\n/g, "\n");
       if (isScpModeClient(client)) {
-        const backend = getScpBackendForClient(client);
-        const encoding = resolveEncodingForRequest(payload.sftpId, payload.encoding);
-        const scpOpts = { encoding, signal: payload?.abortSignal || null };
-        let existingMode = null;
-        try {
-          const st = await backend.stat(payload.path, scpOpts);
-          if (typeof st.mode === "number" && st.mode > 0) {
-            existingMode = st.mode & 0o7777;
-          }
-        } catch (_err) {
-          // new file
-        }
-        await backend.writeFile(payload.path, Buffer.from(normalized, "utf-8"), {
-          mode: existingMode != null ? existingMode : 0o0644,
-          ...scpOpts,
-        });
-        if (existingMode != null) {
-          try { await backend.chmod(payload.path, existingMode, scpOpts); } catch (err) {
-            console.warn(`[scp] Failed to restore permissions on ${payload.path}:`, err?.message || err);
-          }
-        }
-        return true;
+        throw new Error("Safe remote save is not available in SCP mode. Reconnect with SFTP; the original file was not modified.");
       }
-    
-      await requireSftpChannel(client);
+
+      const sftp = await requireSftpChannel(client);
       const encoding = resolveEncodingForRequest(payload.sftpId, payload.encoding);
-      const encodedPath = encodePath(payload.path, encoding);
-    
-      let existingMode = null;
-      try {
-        const stat = await client.stat(encodedPath);
-        if (typeof stat.mode === "number") {
-          // Mask with 0o7777 so special bits (setuid/setgid/sticky) are preserved too.
-          existingMode = stat.mode & 0o7777;
-        }
-      } catch (_err) {
-        // File does not exist — treat as a new file and let the server apply defaults.
-      }
-    
-      await client.put(Buffer.from(normalized, "utf-8"), encodedPath);
-    
-      if (existingMode !== null) {
-        try {
-          await client.chmod(encodedPath, existingMode);
-        } catch (err) {
-          console.warn(
-            `[sftp] Failed to restore permissions on ${payload.path}:`,
-            err && err.message ? err.message : err,
-          );
-        }
-      }
-    
-      return true;
+      return writeAtomicSftpText(sftp, payload.path, (remotePath) => encodePath(remotePath, encoding), Buffer.from(normalized, "utf-8"));
     }
     
     /**

@@ -487,6 +487,7 @@ export const esAiMessages: Messages = {
   "ai.privacy.applying": "Aplicando...",
   "ai.privacy.applied": "Configuración de privacidad de IA aplicada. Inicia una nueva conversación gestionada y vuelve a conectar los clientes MCP externos.",
   "ai.privacy.failed": "No se aplicó la configuración de privacidad de IA.",
+  "ai.privacy.requestFailed": "La protección de privacidad de IA no pudo completar la solicitud. Revisa los ajustes y actualiza el saldo antes de volver a intentarlo.",
   'ai.externalMcp.http.title': 'Streamable HTTP',
   'ai.externalMcp.http.description': 'Expone las mismas herramientas de MCP externo por Streamable HTTP para clientes que no pueden iniciar el CLI stdio, como Codex dentro de WSL. Desactivado de forma predeterminada.',
   'ai.externalMcp.http.enable': 'Activar HTTP',

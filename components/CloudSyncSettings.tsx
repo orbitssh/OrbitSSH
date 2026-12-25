@@ -20,6 +20,8 @@ import { useOrbitCloudAccount } from '../application/state/useOrbitCloudAccount'
 import { collectAiSessionsForSync, type AiSessionSyncBaseline } from '../application/syncPayload';
 import {
     withRestoreBarrier,
+    VaultRestoreBusyError,
+    type RestoreBarrierScope,
 } from '../application/localVaultBackups';
 import { useI18n } from '../application/i18n/I18nProvider';
 import { useOptionalSettingsFocus } from './settings/SettingsFocusContext';
@@ -58,13 +60,14 @@ interface SyncDashboardProps {
     onBuildPayload: () => SyncPayload | Promise<SyncPayload>;
     onBuildLocalPayload: () => SyncPayload;
     onPrepareMigrationPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) => Promise<() => Promise<void>>;
-    onApplyPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) => void | Promise<void>;
+    onApplyPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
     onApplyConvergentPayload: (
         payload: SyncPayload,
         commitReplica: () => Promise<void>,
         aiSessionBaseline?: AiSessionSyncBaseline,
+        restoreScope?: RestoreBarrierScope,
     ) => Promise<void>;
-    onApplyLocalPayload?: (payload: SyncPayload) => void | Promise<void>;
+    onApplyLocalPayload?: (payload: SyncPayload, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
     onClearLocalData?: () => void;
 }
 
@@ -744,12 +747,12 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
         if (isOrbitRestoring) return;
         setIsOrbitRestoring(true);
         try {
-            const restored = await withRestoreBarrier(async () => {
+            const restored = await withRestoreBarrier(async (restoreScope) => {
                 const aiSessionBaseline = collectAiSessionsForSync() ?? [];
                 const remote = await sync.downloadFromProvider('webdav');
                 if (!remote) return false;
                 const portable = stripSyncPayloadEncryptedCredentials(remote.payload);
-                await onApplyPayload(portable, aiSessionBaseline);
+                await onApplyPayload(portable, aiSessionBaseline, restoreScope);
                 await sync.commitRemoteInspection(remote.provider, remote.remoteFile, portable, { recordDownload: true });
                 return true;
             });
@@ -761,9 +764,11 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
             }
         } catch (error) {
             toast.error(
-                error instanceof Error && error.message.startsWith('Decryption failed')
-                    ? t('cloudSync.orbit.restorePassword')
-                    : t('cloudSync.orbit.restoreFailed'),
+                error instanceof VaultRestoreBusyError
+                    ? t('sync.autoSync.restoreInProgress')
+                    : error instanceof Error && error.message.startsWith('Decryption failed')
+                        ? t('cloudSync.orbit.restorePassword')
+                        : t('cloudSync.orbit.restoreFailed'),
             );
         } finally {
             setIsOrbitRestoring(false);
@@ -773,82 +778,79 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
     // Resolve conflict
     const handleResolveConflict = async (resolution: 'USE_LOCAL' | 'USE_REMOTE') => {
         try {
-            const aiSessionBaseline = collectAiSessionsForSync() ?? [];
-            const remoteResult = await sync.resolveConflict(resolution);
-            if (remoteResult && resolution === 'USE_REMOTE') {
-                // USE_REMOTE applies cloud data over local — same data-loss
-                // shape as a local backup restore, so gate auto-sync in
-                // every other window the same way.
-                const portableRemote = stripSyncPayloadEncryptedCredentials(remoteResult.payload);
-                await withRestoreBarrier(async () => {
-                    await Promise.resolve(onApplyPayload(portableRemote, aiSessionBaseline));
-                });
-                await sync.commitRemoteInspection(
-                    remoteResult.provider,
-                    remoteResult.remoteFile,
-                    portableRemote,
-                    { recordDownload: true },
-                );
-                toast.success(t('cloudSync.resolve.downloaded'));
-            } else if (resolution === 'USE_LOCAL') {
-                // Re-sync with local data. Hold the same cross-window
-                // restore barrier that USE_REMOTE uses: without it, a
-                // concurrent auto-sync tick in another window can slip
-                // between our conflict resolution and the upload,
-                // producing a second upload path with stale state that
-                // races against this push. USE_LOCAL doesn't mutate the
-                // renderer's in-memory state (no onApplyPayload call), so
-                // the barrier is belt-and-suspenders against the other
-                // window's push, not ours.
-                const localPayload = await onBuildPayload();
-                if (!ensureSyncablePayload(localPayload)) return;
+            await withRestoreBarrier(async (restoreScope) => {
+                const aiSessionBaseline = collectAiSessionsForSync() ?? [];
+                const remoteResult = await sync.resolveConflict(resolution);
+                if (remoteResult && resolution === 'USE_REMOTE') {
+                    // USE_REMOTE applies cloud data over local — same data-loss
+                    // shape as a local backup restore, so gate auto-sync in
+                    // every other window the same way.
+                    const portableRemote = stripSyncPayloadEncryptedCredentials(remoteResult.payload);
+                    await Promise.resolve(onApplyPayload(portableRemote, aiSessionBaseline, restoreScope));
+                    await sync.commitRemoteInspection(
+                        remoteResult.provider,
+                        remoteResult.remoteFile,
+                        portableRemote,
+                        { recordDownload: true },
+                    );
+                    toast.success(t('cloudSync.resolve.downloaded'));
+                } else if (resolution === 'USE_LOCAL') {
+                    // Re-sync with local data. Hold the same cross-window
+                    // restore barrier that USE_REMOTE uses: without it, a
+                    // concurrent auto-sync tick in another window can slip
+                    // between our conflict resolution and the upload,
+                    // producing a second upload path with stale state that
+                    // races against this push. USE_LOCAL doesn't mutate the
+                    // renderer's in-memory state (no onApplyPayload call), so
+                    // the barrier is belt-and-suspenders against the other
+                    // window's push, not ours.
+                    const localPayload = await onBuildPayload();
+                    if (!ensureSyncablePayload(localPayload)) return;
 
-                let results: Map<CloudProvider, SyncResult> | null = null;
-                await withRestoreBarrier(async () => {
                     // Explicit keep-local must not re-enter smart-merge: after a
                     // reinstall with a new master password the cloud ciphertext
                     // is undecryptable, and merge failure returns conflictDetected
                     // without an error string (UI shows "unknown error"). Force
                     // upload-local so we encrypt with the current password and
                     // overwrite remote without reading the old backup.
-                    results = await sync.syncNow(localPayload, {
+                    const results = await sync.syncNow(localPayload, {
                         overrideShrink: true,
                         conflictActionOverride: 'upload-local',
                         applyConvergentPayload: (result, commitReplica) =>
-                            onApplyConvergentPayload(result, commitReplica, localPayload.aiSessions ?? []),
+                            onApplyConvergentPayload(result, commitReplica, localPayload.aiSessions ?? [], restoreScope),
                     });
-                });
 
-                if (results) {
-                    // Apply any merged payload BEFORE closing the modal so local state
-                    // reflects what's now on cloud (in case remote changed during the merge).
-                    for (const result of (results as Map<CloudProvider, SyncResult>).values()) {
-                        if (result.mergedPayload && !result.mergedPayloadApplied) {
-                            const portableMerged = stripSyncPayloadEncryptedCredentials(result.mergedPayload);
-                            await Promise.resolve(onApplyPayload(portableMerged, localPayload.aiSessions ?? []));
-                            if (result.remoteFile) {
-                                await sync.commitRemoteInspection(result.provider, result.remoteFile, portableMerged, {
-                                    recordDownload: true,
-                                });
+                    if (results) {
+                        // Apply any merged payload BEFORE closing the modal so local state
+                        // reflects what's now on cloud (in case remote changed during the merge).
+                        for (const result of (results as Map<CloudProvider, SyncResult>).values()) {
+                            if (result.mergedPayload && !result.mergedPayloadApplied) {
+                                const portableMerged = stripSyncPayloadEncryptedCredentials(result.mergedPayload);
+                                await Promise.resolve(onApplyPayload(portableMerged, localPayload.aiSessions ?? [], restoreScope));
+                                if (result.remoteFile) {
+                                    await sync.commitRemoteInspection(result.provider, result.remoteFile, portableMerged, {
+                                        recordDownload: true,
+                                    });
+                                }
+                                break;
                             }
-                            break;
+                        }
+                        const allOk = Array.from((results as Map<CloudProvider, SyncResult>).values()).every((r) => r.success);
+                        if (!allOk) {
+                            const firstError = Array.from((results as Map<CloudProvider, SyncResult>).values())
+                                .find((r) => !r.success)?.error
+                                ?? t('common.unknownError');
+                            toast.error(firstError, t('cloudSync.resolve.failedTitle'));
+                            return; // KEEP the modal open so user can retry / pick USE_REMOTE
                         }
                     }
-                    const allOk = Array.from((results as Map<CloudProvider, SyncResult>).values()).every((r) => r.success);
-                    if (!allOk) {
-                        const firstError = Array.from((results as Map<CloudProvider, SyncResult>).values())
-                            .find((r) => !r.success)?.error
-                            ?? t('common.unknownError');
-                        toast.error(firstError, t('cloudSync.resolve.failedTitle'));
-                        return; // KEEP the modal open so user can retry / pick USE_REMOTE
-                    }
+                    toast.success(t('cloudSync.resolve.uploaded'));
                 }
-                toast.success(t('cloudSync.resolve.uploaded'));
-            }
-            setShowConflictModal(false);
+                setShowConflictModal(false);
+            });
         } catch (error) {
             toast.error(
-                error instanceof Error ? error.message : t('common.unknownError'),
+                error instanceof VaultRestoreBusyError ? t('sync.autoSync.restoreInProgress') : error instanceof Error ? error.message : t('common.unknownError'),
                 t('cloudSync.resolve.failedTitle'),
             );
         }
@@ -905,12 +907,19 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
         // Gist revision restore is a destructive "replace local with cloud
         // snapshot" op — same shape as a local backup restore, same
         // cross-window race to block.
-        await withRestoreBarrier(async () => {
-            await Promise.resolve(onApplyPayload(historyPreview.payload, collectAiSessionsForSync() ?? []));
-        });
-        toast.success(t('cloudSync.revisionHistory.restored'));
-        setShowHistoryModal(false);
-        setHistoryPreview(null);
+        try {
+            await withRestoreBarrier(async (restoreScope) => {
+                await Promise.resolve(onApplyPayload(historyPreview.payload, collectAiSessionsForSync() ?? [], restoreScope));
+            });
+            toast.success(t('cloudSync.revisionHistory.restored'));
+            setShowHistoryModal(false);
+            setHistoryPreview(null);
+        } catch (error) {
+            toast.error(error instanceof VaultRestoreBusyError
+                ? t('sync.autoSync.restoreInProgress')
+                : error instanceof Error ? error.message : t('common.unknownError'),
+            t('cloudSync.sync.errorTitle'));
+        }
     };
 
     return (
@@ -984,7 +993,7 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
                 openS3Dialog={openS3Dialog}
                 handleOpenHistory={handleOpenHistory}
                 handleSync={handleSync}
-                onApplyPayload={onApplyPayload}
+                onApplyPayload={(payload, restoreScope) => onApplyPayload(payload, undefined, restoreScope)}
                 onApplyLocalPayload={onApplyLocalPayload}
                 setShowClearLocalDialog={setShowClearLocalDialog}
                 convergentConfig={sync.convergentSyncConfig}
@@ -1155,13 +1164,14 @@ interface CloudSyncSettingsProps {
     onBuildPayload: () => SyncPayload | Promise<SyncPayload>;
     onBuildLocalPayload: () => SyncPayload;
     onPrepareMigrationPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) => Promise<() => Promise<void>>;
-    onApplyPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) => void | Promise<void>;
+    onApplyPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
     onApplyConvergentPayload: (
         payload: SyncPayload,
         commitReplica: () => Promise<void>,
         aiSessionBaseline?: AiSessionSyncBaseline,
+        restoreScope?: RestoreBarrierScope,
     ) => Promise<void>;
-    onApplyLocalPayload?: (payload: SyncPayload) => void | Promise<void>;
+    onApplyLocalPayload?: (payload: SyncPayload, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
     onClearLocalData?: () => void;
 }
 
@@ -1191,7 +1201,7 @@ export const CloudSyncSettings: React.FC<CloudSyncSettingsProps> = (props) => {
                         credentials until the user finishes master-key setup (I3). */}
                     <LocalBackupsPanel
                         inDialog
-                        onApplyPayload={props.onApplyPayload}
+                        onApplyPayload={(payload, restoreScope) => props.onApplyPayload(payload, undefined, restoreScope)}
                         restoreDisabledReason="no-master-key"
                     />
                 </GatekeeperScreen>

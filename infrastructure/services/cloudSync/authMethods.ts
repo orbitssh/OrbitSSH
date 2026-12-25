@@ -367,6 +367,8 @@ export async function connectPluginProviderImpl(
   if (this.providerAuthAttemptSeq[providerId] == null || Number.isNaN(this.providerAuthAttemptSeq[providerId])) {
     this.providerAuthAttemptSeq[providerId] = 0;
   }
+  const originalConnection = this.state.providers[providerId];
+  let candidateConnection: ProviderConnection | undefined;
   this.updateProviderStatus(providerId, 'connecting');
   try {
     const createPluginStorage = async (id: string) => {
@@ -440,7 +442,7 @@ export async function connectPluginProviderImpl(
     const nextAccountId = account?.id ?? null;
     const nextResource = resourceId || null;
     const nextConfigFp = configFingerprint(configuration ?? null);
-    this.state.providers[providerId] = {
+    candidateConnection = {
       provider: providerId,
       status: 'connected',
       config: configuration as ProviderConnection['config'],
@@ -451,8 +453,8 @@ export async function connectPluginProviderImpl(
       account,
       resourceId: resourceId || undefined,
     };
-    registerPluginProviderIdImpl.call(this, providerId);
-    await this.saveProviderConnection(providerId, this.state.providers[providerId]);
+    this.state.providers[providerId] = candidateConnection;
+    if (!registerPluginProviderIdImpl.call(this, providerId)) throw new Error('Unable to persist plugin sync provider registration');
     // Preserve merge base / anchors when reconnecting the same account+resource
     // and configuration; clear when backend identity or config changes.
     const previousCredentialFp = `${previous?.credential?.kind ?? ''}\0${previous?.credential?.id ?? ''}\0${previous?.credential?.key ?? ''}`;
@@ -465,13 +467,23 @@ export async function connectPluginProviderImpl(
     ) {
       await clearProviderMergeStateImpl.call(this, providerId);
     }
-    this.emit({
-      type: 'AUTH_COMPLETED',
-      provider: providerId,
-      account,
+    // Persist only after all fallible merge-state work, so a validation failure
+    // cannot leave a saved reference to a discarded staged credential.
+    const saved = await this.saveProviderConnection(providerId, candidateConnection, undefined, () => {
+      if (this.state.providers[providerId] !== candidateConnection) throw new Error('Plugin sync connection changed during validation');
     });
-    this.notifyStateChange();
+    if (saved === false) throw new Error('Unable to persist plugin sync provider configuration');
+    // Notification failures must not undo a durable credential reference.
+    try { this.emit({ type: 'AUTH_COMPLETED', provider: providerId, account }); }
+    catch { console.warn('[OrbitSSH] Plugin sync connection notification failed'); }
   } catch (error) {
+    if (candidateConnection && this.state.providers[providerId] === candidateConnection) {
+      const failedAdapter = this.adapters.get(providerId);
+      try { failedAdapter?.signOut(); } catch { /* ignore */ }
+      this.adapters.delete(providerId);
+      if (originalConnection) this.state.providers[providerId] = originalConnection;
+      else this.state.providers[providerId] = { provider: providerId, status: 'disconnected' };
+    }
     this.updateProviderStatus(providerId, 'error', String(error));
     throw error;
   }

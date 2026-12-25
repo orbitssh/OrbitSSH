@@ -237,6 +237,7 @@ function createTrustedPluginBridgeSender(options = {}) {
 
 function registerPluginBridge(ipcMain, options) {
   const manager = options.manager;
+  const syncStagingBySender = new WeakMap();
   const observeSenderReset = (sender, onReset) => {
     const run = () => {
       try { onReset(); } catch { /* ignore */ }
@@ -993,6 +994,13 @@ function registerPluginBridge(ipcMain, options) {
       if (!extensionProviderService) throw new Error("Plugin sync Providers are unavailable");
       const method = extensionProviderService[methodName];
       if (typeof method !== "function") throw new Error(`Plugin sync method missing: ${methodName}`);
+      if (methodName === "connectSync" && typeof secretStore?.reconcileSyncStaging === "function") {
+        const providers = extensionProviderService.listProviders({ kind: "sync" });
+        const match = Array.isArray(providers) ? providers.find(entry => entry?.provider?.id === payload?.providerId || entry?.id === payload?.providerId) : null;
+        if (typeof match?.pluginId === "string") {
+          secretStore.reconcileSyncStaging(match.pluginId, payload.providerId, payload.credential, String(event.sender.id));
+        }
+      }
       return method.call(extensionProviderService, payload ?? {}, { signal });
     }));
   };
@@ -1285,10 +1293,25 @@ function registerPluginBridge(ipcMain, options) {
       ? secretStore.getReference(match.pluginId, key)
       : null;
     const stored = typeof secretStore.set === "function"
-      ? secretStore.set(match.pluginId, key, value, { stashPrevious: true })
+      ? secretStore.set(match.pluginId, key, value, { stashPrevious: true, providerId, actor: String(event.sender.id) })
       : null;
     if (!stored) {
       throw new Error("Plugin sync secret storage is unavailable");
+    }
+    // On renderer reset keep encrypted candidate rows for reconciliation against
+    // whichever opaque credential was actually saved, not a blind rollback.
+    if (typeof secretStore.abandonSyncStaging === "function") {
+      let stagedProviders = syncStagingBySender.get(event.sender);
+      if (!stagedProviders) {
+        stagedProviders = new Map();
+        syncStagingBySender.set(event.sender, stagedProviders);
+        const actor = String(event.sender.id);
+        observeSenderReset(event.sender, () => {
+          for (const [id, plugin] of stagedProviders) secretStore.abandonSyncStaging(plugin, id, actor);
+          stagedProviders.clear();
+        });
+      }
+      stagedProviders.set(providerId, match.pluginId);
     }
     // Remember which plugin owns this provider so disconnect can clean secrets
     // after the contribution is gone (disabled/uninstalled).
@@ -1387,6 +1410,11 @@ function registerPluginBridge(ipcMain, options) {
     }
     if (!pluginId) return { restored: 0, discarded: 0 };
     const discard = payload?.discard === true;
+    if (typeof secretStore.finishSyncStaging === "function") {
+      const validKeys = keys.map(assertSecretKey);
+      const count = secretStore.finishSyncStaging(pluginId, providerId, validKeys, discard, String(event.sender.id), true);
+      return { restored: discard ? 0 : count, discarded: discard ? count : 0 };
+    }
     let restored = 0;
     let discarded = 0;
     for (const rawKey of keys) {

@@ -486,6 +486,7 @@ export const ruAiMessages: Messages = {
   "ai.privacy.applying": "Применение...",
   "ai.privacy.applied": "Настройки конфиденциальности ИИ применены. Начните новый управляемый диалог и переподключите внешние MCP-клиенты.",
   "ai.privacy.failed": "Настройки конфиденциальности ИИ не применены.",
+  "ai.privacy.requestFailed": "Защита конфиденциальности ИИ не смогла завершить запрос. Проверьте настройки и обновите баланс перед повторной попыткой.",
   'ai.externalMcp.http.title': 'Streamable HTTP',
   'ai.externalMcp.http.description': 'Отдает те же инструменты External MCP по Streamable HTTP клиентам, которые не могут запустить stdio CLI, например Codex в WSL. По умолчанию выключено.',
   'ai.externalMcp.http.enable': 'Включить HTTP',

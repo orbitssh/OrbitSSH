@@ -1867,3 +1867,37 @@ test("plugin view badges IPC lists current badges passively, rejects untrusted s
   assert.equal((await listHandler({ trusted: true }))[0].tone, "warning");
   viewBadgeService.shutdown();
 });
+
+test("sync credential IPC stages candidates, rejects a second editor and promotes only after validation", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "orbitssh-staged-ipc-"));
+  const {PluginDatabase} = require("./database.cjs");
+  const {PluginSecretStore} = require("./secretStore.cjs");
+  const database = new PluginDatabase(join(root, "plugins.sqlite"));
+  t.after(async () => { database.close(); await rm(root, {recursive:true,force:true}); });
+  const store = new PluginSecretStore({database, safeStorage:{
+    isEncryptionAvailable: () => true,
+    encryptString: value => Buffer.from(Buffer.from(value).toString("base64")),
+    decryptString: value => Buffer.from(value.toString(), "base64").toString(),
+  }});
+  const pluginId = "com.example"; const providerId = "com.example.sync";
+  const old = store.set(pluginId, "sync-credential", "old-fixture");
+  const ipcMain = createIpcMain();
+  registerPluginBridge(ipcMain, { manager:{async initialize(){}}, secretStore:store, env:{NETCATTY_PLUGIN_DEV:"1"}, isTrustedSender:()=>true,
+    extensionProviderService:{listProviders:()=>[{pluginId,provider:{id:providerId}}], async connectSync(params) {
+      assert.equal(store.resolve(pluginId, params.credential), "new-fixture");
+      assert.equal(store.resolve(pluginId, old), "old-fixture");
+      return {account:{id:"fixture"}};
+    }} });
+  const sender = id => ({sender:{id,once(){},isDestroyed:()=>false}});
+  const a = sender(1); const b = sender(2);
+  const put = ipcMain.handlers.get(CHANNELS.syncPutSecret);
+  const connect = ipcMain.handlers.get(CHANNELS.syncConnect);
+  const finish = ipcMain.handlers.get(CHANNELS.syncRestoreSecrets);
+  const candidate = await put(a,{providerId,key:"sync-credential",value:"new-fixture"});
+  await assert.rejects(put(b,{providerId,key:"sync-credential",value:"other-fixture"}), /in progress/);
+  await connect(a,{providerId,requestId:"fixture",credential:candidate});
+  assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,old.id);
+  await finish(a,{providerId,keys:["sync-credential"],discard:true});
+  assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,candidate.id);
+  assert.equal(store.resolve(pluginId,candidate),"new-fixture");
+});

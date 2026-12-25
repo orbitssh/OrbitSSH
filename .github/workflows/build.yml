@@ -103,7 +103,11 @@ env:
   NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "10000"
   MOSH_BIN_RELEASE: ${{ github.event.inputs.mosh_bin_release || vars.MOSH_BIN_RELEASE || '' }}
   BUNDLE_MOSH: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))) || (github.event_name == 'workflow_dispatch' && inputs.mosh_bin_release != '') }}
-  ET_BIN_RELEASE: ${{ github.event.inputs.et_bin_release || vars.ET_BIN_RELEASE || '' }}
+  # Both the resolver and downloader must use the same explicitly selected binary source.
+  ET_BIN_OWNER: binaricat
+  ET_BIN_REPO: Netcatty-et-bin
+  ET_BIN_ALLOW_UNVERIFIED: 'false'
+  ET_BIN_RELEASE: ${{ github.event.inputs.et_bin_release || vars.ET_BIN_RELEASE || 'et-bin-6.2.10-1' }}
   BUNDLE_ET: ${{ (startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))) || (github.event_name == 'workflow_dispatch' && inputs.et_bin_release != '') }}
   STRICT_VERSION_REF_RE: '^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[A-Za-z][0-9A-Za-z-]*|[0-9A-Za-z][0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[A-Za-z][0-9A-Za-z-]*|[0-9A-Za-z][0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?$'
 
@@ -287,16 +291,46 @@ jobs:
           echo "Setting version to ${VERSION}"
           npm pkg set version="${VERSION}"
 
-      - name: Build package
+      - name: Build Windows package
+        if: matrix.name == 'windows'
         env:
           ELECTRON_BUILDER_PUBLISH: "never"
-          # macOS code signing & notarization (only for macOS builds)
-          CSC_LINK: ${{ matrix.name == 'macos' && secrets.MAC_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.name == 'macos' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ matrix.name == 'macos' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.name == 'macos' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ matrix.name == 'macos' && secrets.APPLE_TEAM_ID || '' }}
         run: npm run ${{ matrix.pack_script }}
+
+      # Normal branch builds must never import an empty signing certificate or
+      # access release credentials. Produce an ad-hoc, non-notarized test build.
+      - name: Build macOS test package (not for public distribution)
+        if: |
+          matrix.name == 'macos'
+          && !(startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)))
+        env:
+          ELECTRON_BUILDER_PUBLISH: "never"
+          ORBITSSH_MAC_TEST_BUILD: '1'
+        run: npm run ${{ matrix.pack_script }}
+
+      - name: Build signed macOS release package
+        if: |
+          matrix.name == 'macos' && startsWith(github.ref, 'refs/tags/v')
+          && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))
+        shell: bash
+        env:
+          ELECTRON_BUILDER_PUBLISH: "never"
+          ORBITSSH_MAC_RELEASE_BUILD: '1'
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          # Fail closed before packaging if any required release credential is unset.
+          for name in CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing signing/notarization credential: $name"
+              exit 1
+            fi
+          done
+          npm run ${{ matrix.pack_script }}
 
       - name: Verify signed OrbitSSH macOS release and update archives
         if: |
@@ -407,28 +441,15 @@ jobs:
           # AlmaLinux 8's libarchive package is often library-only in minimal
           # images (no /usr/bin/bsdtar). electron-builder pacman packaging needs
           # bsdtar; pull a Debian tools package that runs on glibc 2.28.
-          # Prefer Buster (published as +deb10u1 on archive.debian.org).
+          # Buster package, SHA256 pinned to its official archived Packages.xz
+          # entry. Never extract or execute a fallback download without verification.
           if [[ ! -x /usr/bin/bsdtar ]]; then
-            echo "bsdtar missing; installing CLI from Debian libarchive-tools"
+            echo "bsdtar missing; installing verified Debian libarchive-tools"
             mkdir -p /tmp/bsdtar-deb
-            BSDTAR_DEB_URLS=(
-              "http://archive.debian.org/debian/pool/main/liba/libarchive/libarchive-tools_3.3.3-4+deb10u1_amd64.deb"
-              "http://archive.debian.org/debian/pool/main/liba/libarchive/libarchive-tools_3.2.2-2+deb9u2_amd64.deb"
-            )
-            BSDTAR_DEB_OK=0
-            for url in "${BSDTAR_DEB_URLS[@]}"; do
-              echo "trying ${url}"
-              if curl -fsSL --retry 4 --retry-connrefused --connect-timeout 20 --max-time 300 \
-                -o /tmp/libarchive-tools.deb "${url}"; then
-                BSDTAR_DEB_OK=1
-                break
-              fi
-              echo "download failed for ${url}"
-            done
-            if [[ "${BSDTAR_DEB_OK}" -ne 1 ]]; then
-              echo "::error::Could not download Debian libarchive-tools for bsdtar"
-              exit 1
-            fi
+            curl -fsSL --proto '=https' --proto-redir '=https' --retry 4 --retry-connrefused --connect-timeout 20 --max-time 300 \
+              -o /tmp/libarchive-tools.deb \
+              "https://archive.debian.org/debian/pool/main/liba/libarchive/libarchive-tools_3.3.3-4+deb10u1_amd64.deb"
+            echo "878613ab54253d74030b3bd2edeac789a4997430d95192a2cc8675f2c364383a  /tmp/libarchive-tools.deb" | sha256sum --check --strict -
             dpkg-deb -x /tmp/libarchive-tools.deb /tmp/bsdtar-deb
             install -m 0755 /tmp/bsdtar-deb/usr/bin/bsdtar /usr/local/bin/bsdtar-bin
             # Prefer system libarchive.so if present; fall back to the deb's.
@@ -507,19 +528,13 @@ jobs:
           done
           rpmbuild --version
           bsdtar --version | head -n 1
-          # Official Node 22 linux-x64 tarball (same major as other package jobs).
-          NODE_VERSION="$(curl -fsSL --retry 4 --retry-connrefused --connect-timeout 20 --max-time 300 \
-            https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt \
-            | awk '/node-v[0-9.]+-linux-x64\.tar\.xz$/{print $2; exit}' \
-            | sed -E 's/^node-(v[0-9.]+)-linux-x64\.tar\.xz$/\1/')"
-          if [[ -z "${NODE_VERSION}" ]]; then
-            echo "::error::Could not resolve latest Node 22 linux-x64 tarball version."
-            exit 1
-          fi
-          echo "Installing Node ${NODE_VERSION} from nodejs.org"
-          curl -fsSL --retry 4 --retry-connrefused --connect-timeout 20 --max-time 300 \
-            "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz" \
-            | tar -xJ -C /usr/local --strip-components=1
+          # Official Node release and SHA256, pinned from its SHASUMS256.txt.
+          NODE_VERSION=v22.24.0
+          NODE_TARBALL=/tmp/node-linux-x64.tar.xz
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 4 --retry-connrefused --connect-timeout 20 --max-time 300 \
+            -o "$NODE_TARBALL" "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-x64.tar.xz"
+          echo "d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2  $NODE_TARBALL" | sha256sum --check --strict -
+          tar -xJf "$NODE_TARBALL" -C /usr/local --strip-components=1
           node -v
           npm -v
           # node-gyp 12 needs Python >=3.8; AlmaLinux 8 default is older.
@@ -675,12 +690,17 @@ jobs:
           printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/20260901T000000Z/ bullseye-security main\n' >> /etc/apt/sources.list
           apt-get -o Acquire::Retries=4 update
           apt-get -o Acquire::Retries=4 install -y curl build-essential python3 git libfuse2 file rpm \
-            libarchive-tools \
+            ca-certificates xz-utils libarchive-tools \
             libglib2.0-0 libgtk-3-0 libnss3 libxss1 libxtst6 libasound2 \
             libatk-bridge2.0-0 libdrm2 libgbm1 libx11-xcb1 libxcb-dri3-0
-          curl -fsSL --retry 4 --retry-all-errors --connect-timeout 20 --max-time 300 \
-            https://deb.nodesource.com/setup_22.x | bash -
-          apt-get -o Acquire::Retries=4 install -y nodejs
+          NODE_VERSION=v22.24.0
+          NODE_TARBALL=/tmp/node-linux-arm64.tar.xz
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --connect-timeout 20 --max-time 300 \
+            -o "$NODE_TARBALL" "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-linux-arm64.tar.xz"
+          echo "2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152  $NODE_TARBALL" | sha256sum --check --strict -
+          tar -xJf "$NODE_TARBALL" -C /usr/local --strip-components=1
+          node -v
+          npm -v
 
       - name: Checkout
         uses: actions/checkout@v7.0.1
@@ -782,52 +802,45 @@ jobs:
             exit 1
           fi
 
-      - name: Download artifacts
+      - name: Download platform artifacts separately
         uses: actions/download-artifact@v8.0.2
         with:
-          path: artifacts
-          merge-multiple: true
+          path: artifact-downloads
+          pattern: netcatty-*
 
-      - name: List artifacts
-        run: ls -la artifacts/
-
-      - name: Verify update metadata files
+      - name: Validate and collect release artifacts
+        shell: bash
         run: |
-          missing=0
-          for f in latest-mac.yml latest.yml latest-linux.yml latest-linux-arm64.yml; do
-            if [ ! -f "artifacts/$f" ]; then
-              echo "::warning::Missing $f in merged artifacts, attempting recovery..."
-              missing=1
-            fi
-          done
-          if [ "$missing" = "1" ]; then
-            echo "Re-downloading individual artifacts to recover missing files..."
-            for name in netcatty-macos netcatty-windows netcatty-linux-x64 netcatty-linux-arm64; do
-              tmpdir="/tmp/artifact-${name}"
-              gh run download ${{ github.run_id }} --name "${name}" --dir "${tmpdir}" 2>/dev/null || true
-              if [ -d "${tmpdir}" ]; then
-                for yml in "${tmpdir}"/latest*.yml; do
-                  [ -f "$yml" ] && cp -v "$yml" artifacts/
-                done
-              fi
-            done
-            echo "After recovery:"
-            ls -la artifacts/*.yml
-          fi
-          # Final check — fail if any update yml is still missing
-          for f in latest-mac.yml latest.yml latest-linux.yml latest-linux-arm64.yml; do
-            if [ ! -f "artifacts/$f" ]; then
-              echo "::error::$f is still missing after recovery attempt"
+          set -euo pipefail
+          mkdir artifacts
+          shopt -s nullglob
+          for name in netcatty-macos netcatty-windows netcatty-linux-x64 netcatty-linux-arm64; do
+            dir="artifact-downloads/$name"
+            test -d "$dir" || { echo "::error::Missing artifact $name"; exit 1; }
+            entries=("$dir"/*)
+            if (( ${#entries[@]} == 0 )); then
+              echo "::error::Empty artifact $name"
               exit 1
             fi
+            for file in "${entries[@]}"; do
+              test -f "$file" && test ! -L "$file" && test -s "$file" || { echo "::error::Invalid release file $file"; exit 1; }
+              dest="artifacts/${file##*/}"
+              if [[ -e "$dest" ]]; then
+                echo "::error::Duplicate release filename ${file##*/}"
+                exit 1
+              fi
+              cp -- "$file" "$dest"
+            done
           done
-          echo "All update metadata files present."
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          for f in latest-mac.yml latest.yml latest-linux.yml latest-linux-arm64.yml; do
+            test -s "artifacts/$f" || { echo "::error::Missing $f"; exit 1; }
+          done
+          ls -la artifacts/
 
       - name: Generate Release Body
         run: node .github/scripts/generate-release-note.js
         env:
+          ARTIFACTS_DIR: artifacts
           GITHUB_REF_NAME: ${{ github.ref_name }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
@@ -856,7 +869,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: release
     if: |
-      github.repository == 'binaricat/Netcatty'
+      github.repository == 'orbitssh/OrbitSSH'
       && startsWith(github.ref, 'refs/tags/v')
       && !contains(github.ref_name, '-')
       && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish_release))

@@ -7,7 +7,7 @@ const { DatabaseSync } = require("node:sqlite");
 
 const { LOCAL_SOURCE, assertSource, privateOwner } = require("./sourceIdentity.cjs");
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const MAX_SECURITY_AUDIT_DETAILS_BYTES = 16 * 1024;
 const MAX_SECURITY_AUDIT_RECORDS_PER_PLUGIN = 1_000;
 const REQUIRED_SCHEMA_COLUMNS = Object.freeze({
@@ -22,6 +22,7 @@ const REQUIRED_SCHEMA_COLUMNS = Object.freeze({
   plugin_view_state: ["plugin_id", "view_id", "scope_id", "state_json", "updated_at"],
   plugin_permission_grants: ["plugin_id", "permission", "resource", "resource_kind", "declaration_hash", "granted_at"],
   plugin_secrets: ["plugin_id", "key", "secret_ref", "ciphertext", "created_at", "updated_at"],
+  plugin_sync_secret_staging: ["plugin_id", "provider_id", "key", "secret_ref", "ciphertext", "created_at", "updated_at"],
   plugin_security_audit: ["id", "plugin_id", "event", "details_json", "created_at"],
   // User-owned encrypted-sync sidecars: no FK cascade on package uninstall.
   plugin_sync_sidecars: ["plugin_id", "kind", "key", "value_json", "updated_at"],
@@ -223,6 +224,18 @@ class PluginDatabase {
     if (version <= 4) this.transaction(() => this.db.exec(`
       CREATE TABLE IF NOT EXISTS plugin_source_bindings (plugin_id TEXT PRIMARY KEY, source_json TEXT NOT NULL);
     `));
+    if (version <= 7) this.transaction(() => this.db.exec(`
+      CREATE TABLE IF NOT EXISTS plugin_sync_secret_staging (
+        plugin_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        key TEXT NOT NULL,
+        secret_ref TEXT NOT NULL UNIQUE,
+        ciphertext BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (plugin_id, key)
+      );
+    `));
     this.#assertSchemaLayout();
     if (version <= 5) this.transaction(() => {
       // Upgraded installs and retained local private records must keep their
@@ -260,6 +273,7 @@ class PluginDatabase {
       }
       this.db.exec("PRAGMA user_version = 7");
     });
+    if (version <= 7) this.transaction(() => this.db.exec("PRAGMA user_version = 8"));
     // Legacy-map backfill is deferred until PackageStore.recover() has finished
     // (hostService seeds after package initialize). Running here would promote
     // sole map candidates before recovered manifests are visible, then skip
@@ -332,7 +346,7 @@ class PluginDatabase {
     if (this.getPluginSource(pluginId).id !== expectedSourceId) throw new Error("Plugin source changed; review the reset again");
     const owner = this.privateOwner(pluginId);
     this.transaction(() => {
-      for (const table of ["plugin_settings", "plugin_view_state", "plugin_permission_grants", "plugin_secrets", "plugin_sync_sidecars", "plugin_sync_provider_bindings"]) {
+      for (const table of ["plugin_settings", "plugin_view_state", "plugin_permission_grants", "plugin_secrets", "plugin_sync_secret_staging", "plugin_sync_sidecars", "plugin_sync_provider_bindings"]) {
         this.db.prepare(`DELETE FROM ${table} WHERE plugin_id = ? OR plugin_id = ?`).run(owner, pluginId);
       }
       this.db.prepare("DELETE FROM plugin_host_preferences WHERE key LIKE ?").run(`permission:${owner}:%`);
@@ -908,8 +922,54 @@ class PluginDatabase {
     );
   }
 
+  getStagedSyncSecretByKey(pluginId, key) {
+    const row = this.db.prepare("SELECT * FROM plugin_sync_secret_staging WHERE plugin_id = ? AND key = ?")
+      .get(this.privateOwner(pluginId), key);
+    return row ? { ...this.#mapSecret(row), providerId: row.provider_id } : null;
+  }
+
+  getStagedSyncSecretByRef(pluginId, secretRef) {
+    const row = this.db.prepare("SELECT * FROM plugin_sync_secret_staging WHERE plugin_id = ? AND secret_ref = ?")
+      .get(this.privateOwner(pluginId), secretRef);
+    return row ? { ...this.#mapSecret(row), providerId: row.provider_id } : null;
+  }
+
+  listStagedSyncSecrets(pluginId) {
+    return this.db.prepare("SELECT * FROM plugin_sync_secret_staging WHERE plugin_id = ? ORDER BY created_at, key")
+      .all(this.privateOwner(pluginId)).map(row => ({ ...this.#mapSecret(row), providerId: row.provider_id }));
+  }
+
+  stageSyncSecret(record, providerId) {
+    const now = this.clock();
+    const owner = this.privateOwner(record.pluginId);
+    this.transaction(() => {
+      const rows = this.listStagedSyncSecrets(record.pluginId);
+      if (rows.some(row => row.providerId !== providerId)) throw new Error("Another sync provider has pending credentials");
+      this.db.prepare(`INSERT INTO plugin_sync_secret_staging
+        (plugin_id, provider_id, key, secret_ref, ciphertext, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(plugin_id, key) DO UPDATE SET
+          secret_ref = excluded.secret_ref, ciphertext = excluded.ciphertext, updated_at = excluded.updated_at`)
+        .run(owner, providerId, record.key, record.secretRef, record.ciphertext, now, now);
+    });
+  }
+
+  finishStagedSyncSecrets(pluginId, providerId, keys, commit) {
+    const owner = this.privateOwner(pluginId);
+    return this.transaction(() => {
+      const requested = new Set(keys);
+      const staged = this.listStagedSyncSecrets(pluginId).filter(record => record.providerId === providerId && requested.has(record.key));
+      for (const record of staged) {
+        if (commit) this.upsertSecret({ ...record, pluginId });
+        this.db.prepare("DELETE FROM plugin_sync_secret_staging WHERE plugin_id = ? AND key = ?")
+          .run(owner, record.key);
+      }
+      return staged.length;
+    });
+  }
+
   deleteSecret(pluginId, key) {
     pluginId = this.privateOwner(pluginId);
+    this.db.prepare("DELETE FROM plugin_sync_secret_staging WHERE plugin_id = ? AND key = ?").run(pluginId, key);
     this.db.prepare("DELETE FROM plugin_secrets WHERE plugin_id = ? AND key = ?")
       .run(pluginId, key);
   }
@@ -917,6 +977,10 @@ class PluginDatabase {
   /** Delete all secrets whose key equals prefix or starts with `${prefix}:`. */
   deleteSecretsByKeyPrefix(pluginId, prefix) {
     pluginId = this.privateOwner(pluginId);
+    const staged = this.listStagedSyncSecrets(pluginId).filter(record => record.key === prefix || record.key.startsWith(`${prefix}:`));
+    for (const record of staged) {
+      this.db.prepare("DELETE FROM plugin_sync_secret_staging WHERE plugin_id = ? AND key = ?").run(pluginId, record.key);
+    }
     const result = this.db.prepare(`
       DELETE FROM plugin_secrets
       WHERE plugin_id = ?

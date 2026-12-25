@@ -1,6 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {createOrbitAI, registerOrbitAI} = require('./orbitCloudAI.cjs');
+const {createOrbitAI: createOrbitAIService, registerOrbitAI} = require('./orbitCloudAI.cjs');
+const { createAiPrivacyService } = require('../shared/aiPrivacyService.cjs');
+// Existing ordinary tests intentionally exercise the supported disabled policy.
+const createOrbitAI = (fetch, privacy = createAiPrivacyService()) => createOrbitAIService(fetch, privacy);
 const quota = {kind:'quota', token:'fixture-token'};
 const balance = {remaining:10, model:'fixture', builtinAvailable:true};
 const question = {kind:'chat', id:'a', text:'hello'};
@@ -74,4 +77,60 @@ test('untrusted windows and locked app cannot use AI', async () => {
   assert.equal((await handler(event,quota)).error,'login');
   locked=false;
   assert.equal((await handler(event,quota)).error,'login');
+});
+
+test('enabled policy redacts the paid cloud request and restores only known response aliases locally', async () => {
+  const privacy = createAiPrivacyService();
+  privacy.configure({ enabled: true });
+  const prompt = 'host 192.0.2.8 password=fixture-password';
+  const seen = [];
+  const svc = createOrbitAI(async (_, options) => {
+    if (options.method === 'GET') return Response.json(balance);
+    const body = JSON.parse(options.body);
+    const content = body.messages.at(-1).content;
+    seen.push(content);
+    assert.equal(body.purpose, 'explain');
+    assert.doesNotMatch(content, /192\.0\.2\.8|fixture-password/);
+    assert.match(content, /\[NC_/);
+    return Response.json({ ...answer, content });
+  }, privacy);
+  const { session } = await svc.run(1, quota);
+  for (const id of ['first', 'second']) {
+    const result = await svc.run(1, { ...question, id, session, explain: true, text: prompt });
+    assert.equal(result.content, prompt);
+  }
+  assert.notEqual(seen[0], seen[1], 'one-shot prompts do not share reverse maps');
+});
+
+test('privacy not loaded or invalid before a request means no unprotected POST', async () => {
+  const privacy = createAiPrivacyService({ initialized: false });
+  let posts = 0;
+  const svc = createOrbitAI(async (_, options) => {
+    if (options.method === 'GET') return Response.json(balance);
+    posts++;
+    return Response.json(answer);
+  }, privacy);
+  const { session } = await svc.run(1, quota);
+  assert.deepEqual(await svc.run(1, { ...question, session }), { error: 'privacy' });
+  try { privacy.configure({ enabled: 'bad' }); } catch { /* intentionally invalid policy */ }
+  assert.deepEqual(await svc.run(1, { ...question, id: 'b', session }), { error: 'privacy' });
+  assert.equal(posts, 0);
+  privacy.configure({ enabled: false });
+  assert.deepEqual(await svc.run(1, { ...question, id: 'c', session }), answer);
+  assert.equal(posts, 1);
+});
+
+test('policy change during response prevents an old map from being restored or reopened', async () => {
+  const privacy = createAiPrivacyService();
+  privacy.configure({ enabled: true });
+  const svc = createOrbitAI(async (_, options) => {
+    if (options.method === 'GET') return Response.json(balance);
+    const content = JSON.parse(options.body).messages.at(-1).content;
+    assert.doesNotMatch(content, /192\.0\.2\.8/);
+    privacy.configure({ enabled: false });
+    privacy.configure({ enabled: true });
+    return Response.json({ ...answer, content });
+  }, privacy);
+  const { session } = await svc.run(1, quota);
+  assert.deepEqual(await svc.run(1, { ...question, session, text: 'host 192.0.2.8' }), { error: 'privacy' });
 });

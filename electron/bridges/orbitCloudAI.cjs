@@ -2,7 +2,7 @@ const { ORBIT_CLOUD_ORIGIN } = require("./orbitCloudAuth.cjs");
 const { randomUUID } = require("node:crypto");
 const validCount = n => Number.isSafeInteger(n) && n >= 0;
 
-function createOrbitAI(fetchCloud) {
+function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacyService.cjs").aiPrivacyService) {
   const sessions = new Map();
   const busy = new Set();
   function clear(sender) {
@@ -30,6 +30,7 @@ function createOrbitAI(fetchCloud) {
     }
     const { token } = session;
     let payload;
+    let privacySession;
     if (!quota) {
       if (input.kind !== "chat" || typeof input.id !== "string" || !input.id ||
           typeof input.text !== "string" || !input.text.trim() || input.text.length > 32000) return { error: "invalid" };
@@ -50,6 +51,22 @@ function createOrbitAI(fetchCloud) {
     }
     const seq = session.seq = (session.seq || 0) + 1;
     try {
+      if (!quota) {
+        // Use the main-owned policy and the very same detector as ordinary
+        // model/agent requests. Never accept a renderer-supplied privacy flag.
+        // Cloud AI is a one-shot prompt, so its alias map belongs to this
+        // request alone and can be discarded when the response/cancel arrives.
+        privacySession = "orbit-cloud:" + randomUUID();
+        try {
+          const text = privacyService.redact(privacySession, input.text);
+          if (typeof text !== "string") return { error: "privacy" };
+          payload.messages[payload.messages.length - 1].content = text;
+        } catch {
+          // An unavailable, invalid or not-yet-initialized policy must not
+          // result in a paid, unprotected request.
+          return { error: "privacy" };
+        }
+      }
       const response = await fetchCloud(ORBIT_CLOUD_ORIGIN + (quota ? "/api/ai/quota" : "/api/ai/chat"), {
         method: quota ? "GET" : "POST", redirect: "error", credentials: "omit", cache: "no-store",
         headers: { Authorization: "Bearer " + token, "Content-Type": "application/json", Accept: "application/json" },
@@ -73,10 +90,20 @@ function createOrbitAI(fetchCloud) {
       }
       if (!validCount(data.billed) || typeof data.content !== "string") return { error: "failed" };
       session.remaining = data.remaining;
-      return { content: data.content, billed: data.billed, remaining: data.remaining, model: data.model };
+      let content;
+      try {
+        // Display the user's own original values locally when echoed by the
+        // model. A policy change retires the map; never reopen a retired map.
+        content = privacyService.restore(privacySession, data.content);
+        if (typeof content !== "string") return { error: "privacy" };
+      } catch {
+        return { error: "privacy" };
+      }
+      return { content, billed: data.billed, remaining: data.remaining, model: data.model };
     } catch {
       return { error: session.pending?.signal.aborted ? "cancelled" : "failed" };
     } finally {
+      if (privacySession) privacyService.clearSession(privacySession);
       if (!quota) { busy.delete(token); session.pending = undefined; }
     }
   }

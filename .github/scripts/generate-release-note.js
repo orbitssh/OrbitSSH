@@ -79,6 +79,18 @@ const files = {
   }
 };
 
+if (process.env.ARTIFACTS_DIR) {
+  const visit = (tree) => Object.values(tree).flatMap(value =>
+    typeof value === 'string' ? [value] : visit(value));
+  for (const name of visit(files)) {
+    const file = path.join(process.env.ARTIFACTS_DIR, name);
+    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile() || !stat.size) {
+      throw new Error(`Release is missing advertised artifact: ${name}`);
+    }
+  }
+}
+
 const badges = {
   win: {
     setup_x64: `[![Setup x64](https://img.shields.io/badge/Setup-x64-0078D6?style=flat-square&logo=windows)](${baseUrl}/${files.win.x64})`

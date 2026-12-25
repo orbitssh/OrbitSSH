@@ -11,7 +11,7 @@ const {
   inviteSecrets, sealInvite, openInvite, inviteTag, fingerprint,
 } = require("./orbitTeamCrypto.cjs");
 const {
-  openVault, sealVault, protectCredentials, listHosts, writeHost, readHostCredentials,
+  openVault, sealVault, protectCredentials, listHosts, writeHost, removeHost, readHostCredentials,
 } = require("./orbitTeamVault.cjs");
 const { createTeamTrustStore } = require("./orbitTeamTrust.cjs");
 const { createOrbitTeams } = require("./orbitTeams.cjs");
@@ -83,6 +83,40 @@ test("viewer projection excludes credentials and host edits preserve legacy vaul
   assert.throws(() => readHostCredentials(read, host.id, cred), { message: "TEAM_DECRYPT_FAILED" });
   assert.deepEqual(read.snippets, [{ label: "legacy-snippet" }]);
   assert.equal(read.schema, 3);
+});
+
+test("host key replacement and removal prune only unreferenced editor-managed keys", () => {
+  const team = randomBytes(32);
+  const cred = randomBytes(32);
+  const vault = openVault(team, null, 0);
+  const input = { label: "Dev", address: "dev.example.test", port: 22, username: "tester" };
+  const pem = value => `-----BEGIN OPENSSH PRIVATE KEY-----\n${value}\n-----END OPENSSH PRIVATE KEY-----`;
+  writeHost(vault, { ...input, privateKey: pem("first-fixture") }, cred);
+  const [host] = listHosts(vault);
+  const firstKeyId = vault.hosts[0].keyId;
+  assert.equal(vault.keys[0].orbitManagedForHostId, host.id);
+  writeHost(vault, { ...input, id: host.id, privateKey: pem("second-fixture") }, cred);
+  assert.equal(vault.keys.some(key => key.id === firstKeyId), false);
+  const secondKeyId = vault.hosts[0].keyId;
+  vault.identities.push({ id: "shared", keyId: secondKeyId });
+  writeHost(vault, { ...input, id: host.id, privateKey: pem("third-fixture") }, cred);
+  assert.equal(vault.keys.some(key => key.id === secondKeyId), true);
+  const thirdKeyId = vault.hosts[0].keyId;
+  vault.keys.push({ id: "legacy", privatePem: "legacy-opaque" });
+  removeHost(vault, host.id);
+  assert.equal(vault.keys.some(key => key.id === thirdKeyId), false);
+  assert.equal(vault.keys.some(key => key.id === secondKeyId), true);
+  assert.equal(vault.keys.some(key => key.id === "legacy"), true);
+  // Unknown nested references also prevent deletion, and legacy keys are retained.
+  writeHost(vault, { ...input, privateKey: pem("fourth-fixture") }, cred);
+  const fourthKeyId = vault.hosts[0].keyId;
+  vault.legacy = { nested: [{ id: fourthKeyId }] };
+  removeHost(vault, vault.hosts[0].id);
+  assert.equal(vault.keys.some(key => key.id === fourthKeyId), true);
+  writeHost(vault, input, cred);
+  vault.hosts[0].keyId = "legacy";
+  removeHost(vault, vault.hosts[0].id);
+  assert.equal(vault.keys.some(key => key.id === "legacy"), true);
 });
 
 test("checks an invite's membership proof and blocks changed keys until fingerprint verification", async (t) => {

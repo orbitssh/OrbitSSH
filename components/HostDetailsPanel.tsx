@@ -48,6 +48,8 @@ import {
   resolveDetailsTelnetUsername,
   resolvePrimaryProtocolSavePort,
   resolvePrimaryProtocolSwitchPort,
+  planSshProtocolRemoval,
+  resolveSelectedHostTestProtocol,
   prepareTelnetCredentialsForSave,
   prepareProxyConfigForSave,
   mapProxySaveErrorKey,
@@ -297,11 +299,9 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
   });
 
   const handleStartTest = () => {
+    const protocolOverride = resolveSelectedHostTestProtocol(form, activeProtocolTab);
+    if (!protocolOverride) return;
     setTestOpen(true);
-    const protocolOverride =
-      isCurrentTabEnabled && (activeProtocolTab === "rdp" || activeProtocolTab === "vnc")
-        ? activeProtocolTab
-        : undefined;
     void hostConnectionTest.startTest(undefined, protocolOverride);
   };
 
@@ -923,26 +923,18 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
         return;
       }
       if (proto === "ssh") {
-        // Promote remaining enabled protocol to standalone primary
-        const nextPrimary: EditableHostProtocol =
-          form.rdpConfig?.enabled && form.rdpConfig?.defaultConnect
-            ? "rdp"
-            : form.vncConfig?.enabled && form.vncConfig?.defaultConnect
-              ? "vnc"
-              : form.rdpConfig?.enabled
-                ? "rdp"
-                : form.vncConfig?.enabled
-                  ? "vnc"
-                  : "telnet";
-        handleSwitchOnlyProtocol(nextPrimary);
-        setForm((prev) => ({
-          ...prev,
-          connectProtocolBehavior: undefined,
-          protocols: prev.protocols?.filter((p) => p.protocol !== "ssh"),
-        }));
+        const plan = planSshProtocolRemoval(form, effectiveAuthHost, companionCredentialDrafts);
+        if (!plan.ok) {
+          toast.error(t(plan.reason === "tunnel"
+            ? "hostDetails.protocol.sshRemovalTunnel"
+            : "hostDetails.protocol.sshRemovalMultiple"));
+          return;
+        }
+        handleSwitchOnlyProtocol(plan.protocol);
+        setForm((prev) => ({ ...prev, ...plan.patch }));
       }
     },
-    [enabledProtocolCount, form.rdpConfig?.defaultConnect, form.rdpConfig?.enabled, form.vncConfig?.defaultConnect, form.vncConfig?.enabled, handleSwitchOnlyProtocol],
+    [enabledProtocolCount, form, effectiveAuthHost, companionCredentialDrafts, handleSwitchOnlyProtocol, t],
   );
 
   const handleSubmit = async () => {
@@ -1625,7 +1617,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
       }
       actions={
         <>
-          {!pluginProtocolActive && form.protocol !== "telnet" && (
+          {!pluginProtocolActive && form.protocol !== "telnet" && activeProtocolTab !== "telnet" && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-flex">
@@ -1634,7 +1626,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
                     size="icon"
                     className="h-8 w-8"
                     onClick={handleStartTest}
-                    disabled={!canSaveHost}
+                    disabled={!canSaveHost || !resolveSelectedHostTestProtocol(form, activeProtocolTab)}
                     aria-label={t("hostConnectionTest.title")}
                   >
                     <PlugZap size={16} />

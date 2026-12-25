@@ -1,5 +1,5 @@
 {
-  description = "Netcatty packages";
+  description = "OrbitSSH packages";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -22,17 +22,20 @@
           pkgs = import nixpkgs { inherit system; };
         in
         rec {
-          netcatty = pkgs.callPackage ./nix/package.nix { };
-          default = netcatty;
+          orbitssh = pkgs.callPackage ./nix/package.nix { };
+          # Preserve the old attribute name, but never fetch the upstream app.
+          netcatty = orbitssh;
+          default = orbitssh;
         }
       );
 
       apps = forAllSystems (system: {
-        netcatty = {
+        orbitssh = {
           type = "app";
-          program = "${nixpkgs.lib.getExe self.packages.${system}.netcatty}";
+          program = "${nixpkgs.lib.getExe self.packages.${system}.orbitssh}";
         };
-        default = self.apps.${system}.netcatty;
+        netcatty = self.apps.${system}.orbitssh;
+        default = self.apps.${system}.orbitssh;
       });
     };
 }

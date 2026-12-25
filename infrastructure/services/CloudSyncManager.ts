@@ -234,7 +234,7 @@ export class CloudSyncManager {
   private providerWriteSeq: Record<CloudProvider, number> = {
     github: 0, google: 0, onedrive: 0, webdav: 0, s3: 0,
   };
-  private providerWritePending: Partial<Record<CloudProvider, Promise<void>>> = {};
+  private providerWritePending: Partial<Record<CloudProvider, Promise<boolean>>> = {};
   /** Optional abort signal for the in-flight syncNow / convergent upload path. */
   activeSyncAbortSignal: AbortSignal | undefined;
 
@@ -273,7 +273,7 @@ export class CloudSyncManager {
     authAttemptId?: number,
     assertCanPersist?: () => void,
     preserveStoredSecrets = false,
-  ): Promise<void> {
+  ): Promise<boolean> {
     return saveProviderConnectionImpl.call(
       this, provider, connection, authAttemptId, assertCanPersist, preserveStoredSecrets,
     );

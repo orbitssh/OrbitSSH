@@ -87,6 +87,29 @@ function checkHostInput(input) {
   return { label, address, username, port, password };
 }
 
+// Only keys created by the dedicated host editor carry this marker. Existing
+// vault keys without provenance are never automatically deleted. Treat any
+// exact reference anywhere else in the vault (including unknown legacy fields)
+// as shared; this is deliberately conservative rather than guessing schema.
+function removeUnreferencedManagedKey(vault, keyId) {
+  if (typeof keyId !== "string" || !keyId || !Array.isArray(vault.keys)) return;
+  const matches = vault.keys.filter(key => key?.id === keyId);
+  if (matches.length !== 1 || typeof matches[0].orbitManagedForHostId !== "string") return;
+  const managed = matches[0];
+  const stack = Object.entries(vault)
+    .filter(([field]) => field !== "keys")
+    .map(([, value]) => value);
+  for (const key of vault.keys) if (key !== managed) stack.push(key);
+  while (stack.length) {
+    const value = stack.pop();
+    if (value === keyId) return;
+    if (value && typeof value === "object") {
+      for (const child of Object.values(value)) stack.push(child);
+    }
+  }
+  vault.keys.splice(vault.keys.indexOf(managed), 1);
+}
+
 function writeHost(vault, input, credentialKey) {
   const { password, ...host } = checkHostInput(input);
   const rows = vault.hosts ??= [];
@@ -94,6 +117,8 @@ function writeHost(vault, input, credentialKey) {
   if (input.id !== undefined && (!existing || (existing.protocol && existing.protocol !== "ssh"))) {
     throw new Error("TEAM_HOST_NOT_FOUND");
   }
+  const hostId = existing?.id ?? randomUUID();
+  const previousKeyId = existing?.keyId;
   const { privateKey } = input;
   let keyId;
   if (privateKey !== undefined) {
@@ -105,7 +130,7 @@ function writeHost(vault, input, credentialKey) {
     if (keyId) {
       (vault.keys ??= []).push({
         id: keyId, label: host.label, privatePem: seal(credentialKey, privateKey),
-        publicKey: "", fingerprint: "", createdAt: Date.now(),
+        publicKey: "", fingerprint: "", createdAt: Date.now(), orbitManagedForHostId: hostId,
       });
     }
   }
@@ -113,10 +138,11 @@ function writeHost(vault, input, credentialKey) {
   if (existing) {
     Object.assign(existing, host, sealedPassword === undefined ? {} : { password: sealedPassword },
       keyId === undefined ? {} : { keyId });
+    if (keyId !== undefined && keyId !== previousKeyId) removeUnreferencedManagedKey(vault, previousKeyId);
     return;
   }
   rows.push({
-    ...host, id: randomUUID(), protocol: "ssh", password: sealedPassword ?? null, keyId: keyId ?? null,
+    ...host, id: hostId, protocol: "ssh", password: sealedPassword ?? null, keyId: keyId ?? null,
     tags: [], groupId: null, createdAt: Date.now(),
   });
 }
@@ -124,7 +150,8 @@ function writeHost(vault, input, credentialKey) {
 function removeHost(vault, id) {
   const index = vault.hosts?.findIndex(host => host?.id === id) ?? -1;
   if (index < 0) throw new Error("TEAM_HOST_NOT_FOUND");
-  vault.hosts.splice(index, 1);
+  const [removed] = vault.hosts.splice(index, 1);
+  removeUnreferencedManagedKey(vault, removed?.keyId);
 }
 
 function readHostCredentials(vault, id, credentialKey) {

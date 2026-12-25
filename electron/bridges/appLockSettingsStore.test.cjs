@@ -48,7 +48,7 @@ test("settings store loads disabled config when no persisted file exists", async
   assert.deepEqual(store.getSnapshot(), settings);
 });
 
-test("settings store normalizes malformed persisted config to disabled defaults", async () => {
+test("malformed enabled records stay unavailable and cannot be overwritten", async () => {
   const store = createAppLockSettingsStore({
     filePath: "/tmp/app-lock-settings.json",
     readFile: async () =>
@@ -60,14 +60,9 @@ test("settings store normalizes malformed persisted config to disabled defaults"
     writeFile: async () => {},
   });
 
-  const settings = await store.load();
-  assert.deepEqual(settings, {
-    enabled: false,
-    timeoutMinutes: 15,
-    systemUnlockEnabled: false,
-    systemUnlockAutoPromptEnabled: false,
-    passwordVerifier: null,
-  });
+  await assert.rejects(store.load(), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+  assert.throws(() => store.getSnapshot(), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+  await assert.rejects(store.save({ enabled: false }), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
 });
 
 test("settings store saves normalized settings and updates snapshot", async () => {
@@ -111,7 +106,7 @@ test("settings store saves normalized settings and updates snapshot", async () =
   });
 });
 
-test("settings store clears system unlock when no valid verifier exists", async () => {
+test("a missing verifier in an enabled lock does not fall back to system unlock or an unlocked workspace", async () => {
   const store = createAppLockSettingsStore({
     filePath: "/tmp/app-lock-settings.json",
     readFile: async () =>
@@ -125,14 +120,55 @@ test("settings store clears system unlock when no valid verifier exists", async 
     writeFile: async () => {},
   });
 
-  const settings = await store.load();
-  assert.deepEqual(settings, {
-    enabled: false,
-    timeoutMinutes: 5,
-    systemUnlockEnabled: false,
-    systemUnlockAutoPromptEnabled: false,
-    passwordVerifier: null,
+  await assert.rejects(store.load(), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+});
+
+test("explicitly disabled settings and a valid legacy lock remain supported", async () => {
+  let raw = JSON.stringify({ enabled: false, passwordVerifier: null, timeoutMinutes: 5 });
+  const store = createAppLockSettingsStore({
+    filePath: "/tmp/app-lock-settings.json",
+    readFile: async () => raw,
+    writeFile: async () => assert.fail("load should not write"),
   });
+  assert.equal((await store.load()).enabled, false);
+  raw = JSON.stringify({ enabled: true, passwordVerifier: VALID_VERIFIER, timeoutMinutes: 5 });
+  assert.equal(canLockFromSettings(await store.load()), true);
+});
+
+test("unreadable or corrupt settings cannot be treated as a missing file or overwritten", async () => {
+  for (const raw of ["{", "null", "{}", JSON.stringify({ enabled: true, passwordVerifier: VALID_VERIFIER, slots: [] }), undefined]) {
+    let writes = 0;
+    let repaired = false;
+    const store = createAppLockSettingsStore({
+      filePath: "/tmp/app-lock-settings.json",
+      readFile: async () => {
+        if (repaired) return JSON.stringify({ enabled: true, passwordVerifier: VALID_VERIFIER });
+        if (raw !== undefined) return raw;
+        throw Object.assign(new Error("read denied"), { code: "EACCES" });
+      },
+      writeFile: async () => { writes++; },
+    });
+    await assert.rejects(store.load(), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+    assert.throws(() => store.getSnapshot(), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+    await assert.rejects(store.save({ enabled: false }), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+    assert.equal(writes, 0);
+    repaired = true;
+    assert.equal(canLockFromSettings(await store.load()), true);
+  }
+});
+
+test("an early window creation is gated by the completed startup security checks", () => {
+  const mainSource = fs.readFileSync(path.join(__dirname, "../main.cjs"), "utf8");
+  const gate = mainSource.indexOf("if (!await startupSecurityReady)");
+  const creating = mainSource.indexOf("const win = await createWindow({ startHidden });");
+  const loading = mainSource.indexOf("persistedAppLockSettings = await appLockSettingsStore.load()");
+  const failure = mainSource.indexOf("completeStartupSecurity(false)");
+  const success = mainSource.indexOf("completeStartupSecurity(true)");
+  const runtime = mainSource.indexOf("appLockRuntimeBridge.initialize(", failure);
+  const permissions = mainSource.indexOf("defaultSession.setPermissionCheckHandler", runtime);
+  assert.ok(gate > 0 && gate < creating);
+  assert.ok(loading < failure && failure < runtime && runtime < permissions && permissions < success);
+  assert.match(mainSource.slice(failure, runtime), /app\.exit\(1\);[\s\S]*return;/);
 });
 
 test("canLockFromSettings requires enabled and a verifier", async () => {

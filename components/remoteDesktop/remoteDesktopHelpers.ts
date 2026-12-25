@@ -30,7 +30,7 @@ import type {
   RemoteDesktopCaptureRequest,
   RemoteDesktopProviderFrame,
 } from '../../infrastructure/remoteDesktop/remoteDesktopSnapshotRegistry';
-import { getKnownRemoteDesktopFingerprints } from './knownRemoteDesktopCerts';
+import { getKnownRemoteDesktopFingerprints, resolveRemoteDesktopCertHost } from './knownRemoteDesktopCerts';
 import type { RemoteDesktopSpecialKeyId } from './vncKeymap';
 
 export {
@@ -407,7 +407,7 @@ export function buildRemoteDesktopStartPayload(args: {
 
   const baseFingerprints = getKnownRemoteDesktopFingerprints(
     spec.protocol,
-    spec.hostHostname,
+    resolveRemoteDesktopCertHost(spec, host.port, host.id),
     spec.port,
   );
   const fingerprintSet = new Set<string>(baseFingerprints.map((fp) => fp.trim().toUpperCase()).filter(Boolean));

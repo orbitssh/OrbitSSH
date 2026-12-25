@@ -324,7 +324,6 @@ const getHttpNetworkProxyBridge = createLazyModule("./bridges/httpNetworkProxyBr
 const getWindowManager = createLazyModule("./bridges/windowManager.cjs");
 const getVaultBackupBridge = createLazyModule("./bridges/vaultBackupBridge.cjs");
 const {
-  DEFAULT_APP_LOCK_SETTINGS,
   canLockFromSettings,
   createAppLockSettingsStore,
 } = require("./bridges/appLockSettingsStore.cjs");
@@ -783,8 +782,16 @@ async function createWindow({ startHidden = false } = {}) {
 }
 
 let mainWindowStartupPromise = null;
+// Second-instance events can arrive while app.whenReady() is still loading
+// the lock and installing permission handlers. No app renderer may start
+// until those checks have finished.
+let completeStartupSecurity;
+const startupSecurityReady = new Promise((resolve) => { completeStartupSecurity = resolve; });
 
 async function createAndShowMainWindow() {
+  if (!await startupSecurityReady) {
+    throw Object.assign(new Error("App lock settings unavailable"), { code: "APP_LOCK_SETTINGS_UNAVAILABLE" });
+  }
   if (mainWindowStartupPromise) return mainWindowStartupPromise;
 
   // macOS Dock/tray reopen after every app-content window was closed leaves the
@@ -1337,7 +1344,7 @@ function hasUsableWindow() {
 
 function showStartupError(err) {
   const code = err && typeof err === "object" ? err.code : null;
-  if (code === "WINDOW_CLOSED_BEFORE_SHOW") return;
+  if (code === "WINDOW_CLOSED_BEFORE_SHOW" || code === "APP_LOCK_SETTINGS_UNAVAILABLE") return;
   const title = "OrbitSSH";
   const chinese = app.getLocale?.().toLowerCase().startsWith("zh");
   const message = code === "ENOENT"
@@ -1496,15 +1503,27 @@ function showStartupError(err) {
       rename: (from, to) => fs.promises.rename(from, to),
     });
 
-    let persistedAppLockSettings = DEFAULT_APP_LOCK_SETTINGS;
+    let persistedAppLockSettings;
     try {
       persistedAppLockSettings = await appLockSettingsStore.load();
       if (managedWorkspace && !workspaceHandoff && persistedAppLockSettings.enabled && !persistedAppLockSettings.slots) {
         persistedAppLockSettings = await appLockSettingsStore.save(persistedAppLockSettings);
       }
-    } catch (err) {
-      console.warn("[Main] Failed to load app lock settings, defaulting to disabled:", err);
-      persistedAppLockSettings = appLockSettingsStore.getSnapshot();
+    } catch {
+      // The native recovery dialog is deliberately outside the renderer. Do
+      // not start an unlocked workspace or reset/overwrite the damaged file.
+      console.error("[Main] App lock settings could not be verified; startup blocked.");
+      completeStartupSecurity(false);
+      const chinese = app.getLocale?.().toLowerCase().startsWith("zh");
+      try {
+        electronModule.dialog?.showErrorBox?.("OrbitSSH",
+          chinese
+            ? "无法读取或验证应用锁配置。为了保护本地数据，OrbitSSH 已停止启动。请恢复原配置文件的访问权限，或从可信备份恢复完整的配置文件，再重新启动。应用不会自动清除或关闭应用锁。"
+            : "App lock settings could not be read or verified. OrbitSSH cannot start safely. Restore access to the original settings file or recover the intact file from a trusted backup, then restart. App Lock will not be cleared or disabled automatically.");
+      } finally {
+        app.exit(1);
+      }
+      return;
     }
 
     const lockOnStartup = canLockFromSettings(persistedAppLockSettings);
@@ -1692,6 +1711,8 @@ function showStartupError(err) {
       }
     });
 
+    // All startup security checks precede every app-content window.
+    completeStartupSecurity(true);
     // Create the main window
     void createAndShowMainWindow().then(async (win) => {
       // Empty cold-start queues would otherwise notify immediately (before the

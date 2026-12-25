@@ -138,6 +138,7 @@ main() {
   local expected_machine
   local deb_file
   local control_arch
+  local package_root
   local electron_bin
   local main_binary
   local build_release_pty
@@ -184,11 +185,13 @@ main() {
   trap 'rm -rf "${TEMP_DIR:-}"' EXIT
   dpkg-deb -x "${deb_file}" "${TEMP_DIR}"
 
-  electron_bin="${TEMP_DIR}/opt/Netcatty/netcatty"
-  main_binary="${TEMP_DIR}/opt/Netcatty/netcatty"
-  build_release_pty="${TEMP_DIR}/opt/Netcatty/resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node"
-  prebuild_pty="${TEMP_DIR}/opt/Netcatty/resources/app.asar.unpacked/node_modules/node-pty/prebuilds/linux-${prebuild_arch}/pty.node"
-  serialport_root="${TEMP_DIR}/opt/Netcatty/resources/app.asar.unpacked/node_modules/@serialport/bindings-cpp"
+  # productName and linux.executableName in electron-builder.config.cjs.
+  package_root="${TEMP_DIR}/opt/OrbitSSH"
+  electron_bin="${package_root}/orbitssh"
+  main_binary="${electron_bin}"
+  build_release_pty="${package_root}/resources/app.asar.unpacked/node_modules/node-pty/build/Release/pty.node"
+  prebuild_pty="${package_root}/resources/app.asar.unpacked/node_modules/node-pty/prebuilds/linux-${prebuild_arch}/pty.node"
+  serialport_root="${package_root}/resources/app.asar.unpacked/node_modules/@serialport/bindings-cpp"
   build_release_serialport="${serialport_root}/build/Release/bindings.node"
   prebuild_serialport="$(resolve_serialport_prebuild "${serialport_root}" "${prebuild_arch}")"
 

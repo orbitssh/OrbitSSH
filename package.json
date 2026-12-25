@@ -10,7 +10,7 @@
     "packages/*",
     "examples/plugins/*"
   ],
-  "author": "OrbitSSH contributors",
+  "author": { "name": "OrbitSSH contributors", "email": "333259354+orbitssh@users.noreply.github.com", "url": "https://github.com/orbitssh/OrbitSSH" },
   "contributors": ["binaricat <support@netcatty.com>"],
   "license": "GPL-3.0-or-later",
   "engines": {

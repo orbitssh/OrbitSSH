@@ -9,15 +9,15 @@
 }:
 
 let
-  pname = "netcatty";
+  pname = "orbitssh";
   inherit (release) sources version;
 
   source =
     sources.${stdenv.hostPlatform.system}
-      or (throw "Netcatty AppImage packages are available for x86_64-linux and aarch64-linux only.");
+      or (throw "No verified OrbitSSH AppImage is published for this platform yet. Use an official OrbitSSH release when available.");
 
   src = fetchurl {
-    url = "https://github.com/binaricat/Netcatty/releases/download/v${version}/Netcatty-${version}-linux-${source.appImageArch}.AppImage";
+    url = "https://github.com/orbitssh/OrbitSSH/releases/download/v${version}/OrbitSSH-${version}-linux-${source.appImageArch}.AppImage";
     inherit (source) hash;
   };
 
@@ -38,7 +38,7 @@ let
       owner="$(stat -c %u -L "$config" 2>/dev/null || true)"
       me="$(id -u)"
       if [ -n "$owner" ] && [ "$owner" != "$me" ] && [ "$owner" != 0 ]; then
-        cache="''${XDG_CACHE_HOME:-$HOME/.cache}/netcatty"
+        cache="''${XDG_CACHE_HOME:-$HOME/.cache}/orbitssh"
         snap="$cache/ssh_config"
         mkdir -p "$cache"
         # Always refresh: nix store files have frozen old mtimes, so -nt
@@ -63,11 +63,11 @@ appimageTools.wrapType2 {
   extraInstallCommands = ''
     desktopSource="$(find ${appimageContents} -maxdepth 3 -name '*.desktop' -print -quit)"
     if [ -n "$desktopSource" ]; then
-      desktopFile="$out/share/applications/netcatty.desktop"
+      desktopFile="$out/share/applications/orbitssh.desktop"
       install -Dm444 "$desktopSource" "$desktopFile"
       substituteInPlace "$desktopFile" \
-        --replace "Exec=AppRun" "Exec=netcatty" \
-        --replace "Exec=Netcatty" "Exec=netcatty"
+        --replace "Exec=AppRun" "Exec=orbitssh" \
+        --replace "Exec=OrbitSSH" "Exec=orbitssh"
     fi
 
     if [ -d "${appimageContents}/usr/share/icons" ]; then
@@ -78,9 +78,9 @@ appimageTools.wrapType2 {
 
   meta = {
     description = "Modern SSH client and terminal manager";
-    homepage = "https://github.com/binaricat/Netcatty";
+    homepage = "https://github.com/orbitssh/OrbitSSH";
     license = lib.licenses.gpl3Plus;
-    mainProgram = "netcatty";
+    mainProgram = "orbitssh";
     platforms = builtins.attrNames sources;
     sourceProvenance = [ lib.sourceTypes.binaryNativeCode ];
   };

@@ -9,6 +9,7 @@ import {
   normalizeCertFingerprint,
   parseRemoteDesktopCertKey,
   readKnownRemoteDesktopCerts,
+  resolveRemoteDesktopCertHost,
   removeKnownRemoteDesktopCert,
   removeKnownRemoteDesktopCertByKey,
   subscribeKnownRemoteDesktopCerts,
@@ -207,5 +208,50 @@ test('subscribeKnownRemoteDesktopCerts notifies on both same-window writes and c
     Object.defineProperty(globalThis, 'addEventListener', { value: prevAdd, configurable: true });
     Object.defineProperty(globalThis, 'removeEventListener', { value: prevRemove, configurable: true });
     Object.defineProperty(globalThis, 'dispatchEvent', { value: prevDispatch, configurable: true });
+  }
+});
+
+test('route-aware certificate pins keep legacy entries without trusting their ambiguous aliases', () => {
+  memoryStorage.clear();
+  trustKnownRemoteDesktopCert('rdp', 'gateway.example', 3389, { fingerprintSha256: 'aa:bb' });
+  trustKnownRemoteDesktopCert('rdp', '10.0.0.10', 3389, { fingerprintSha256: 'cc:dd' });
+  const tunnel = (hostname: string, gateway = 'gateway.example', port = 22, scope = 'saved-a') =>
+    resolveRemoteDesktopCertHost({ hostname, hostHostname: gateway, tunnelViaHostSsh: true }, port, scope);
+  const a = tunnel('10.0.0.10');
+  const b = tunnel('10.0.0.11');
+  const direct = resolveRemoteDesktopCertHost({ hostname: '10.0.0.10', hostHostname: '10.0.0.10', tunnelViaHostSsh: false });
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', a, 3389), []);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', direct, 3389), []);
+  assert.notEqual(a, b);
+  assert.notEqual(a, tunnel('10.0.0.10', 'other.example'));
+  assert.notEqual(a, tunnel('10.0.0.10', 'gateway.example', 2222));
+  assert.notEqual(a, tunnel('10.0.0.10', 'gateway.example', 22, 'saved-b'));
+  assert.equal(a, tunnel('10.0.0.10', 'GATEWAY.EXAMPLE'));
+  trustKnownRemoteDesktopCert('rdp', a, 3389, { fingerprintSha256: '11:22' });
+  trustKnownRemoteDesktopCert('rdp', b, 3389, { fingerprintSha256: '33:44' });
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', a, 3389), ['11:22']);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', b, 3389), ['33:44']);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', direct, 3389), []);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('vnc', a, 3389), []);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', a, 3390), []);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', 'gateway.example', 3389), ['AA:BB']);
+  assert.equal(listKnownRemoteDesktopCerts().length, 4);
+});
+
+test('certificate trust and removal report failed persistence without announcing success', () => {
+  memoryStorage.clear();
+  const info = { fingerprintSha256: 'aa:bb' };
+  trustKnownRemoteDesktopCert('vnc', 'host', 5900, info);
+  const original = mockLocalStorage.setItem;
+  try {
+    mockLocalStorage.setItem = () => { throw new Error('quota'); };
+    assert.equal(trustKnownRemoteDesktopCert('rdp', 'host', 3389, info), null);
+    assert.equal(removeKnownRemoteDesktopCert('vnc', 'host', 5900), false);
+    assert.equal(clearAllKnownRemoteDesktopCerts(), 0);
+    assert.deepEqual(getKnownRemoteDesktopFingerprints('vnc', 'host', 5900), ['AA:BB']);
+    mockLocalStorage.setItem = () => {}; // Nonthrowing storage failure.
+    assert.equal(trustKnownRemoteDesktopCert('rdp', 'host', 3389, info), null);
+  } finally {
+    mockLocalStorage.setItem = original;
   }
 });

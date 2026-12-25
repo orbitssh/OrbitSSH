@@ -95,6 +95,7 @@ import {
 import { canGrabRemoteDesktopKeyboard } from '../../application/state/remoteDesktopKeyboardGrab';
 import { useRemoteDesktopKeyboardGrab } from '../../application/state/useRemoteDesktopKeyboardGrab';
 import {
+  resolveRemoteDesktopCertHost,
   trustKnownRemoteDesktopCert,
   verifyKnownRemoteDesktopCert,
 } from './knownRemoteDesktopCerts';
@@ -231,6 +232,13 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const canvasAreaRef = useRef<HTMLDivElement | null>(null);
   const canvasHandleRef = useRef<RemoteDesktopCanvasHandle | null>(null);
   const activeBackendSessionIdRef = useRef<string | null>(null);
+  const activeCertRouteRef = useRef<{
+    sessionId: string;
+    protocol: RemoteDesktopProtocol;
+    host: string;
+    port: number;
+    label?: string;
+  } | null>(null);
   const attemptNonceRef = useRef(0);
   const closeCaptureNeverConnectedRef = useRef(false);
   const closeCaptureDoneRef = useRef(false);
@@ -360,7 +368,11 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const [aiOverlayCanvasRect, setAiOverlayCanvasRect] = useState<RemoteDesktopAiOverlayRect | null>(null);
   const [pendingCert, setPendingCert] = useState<{
     event: RemoteDesktopCertVerifyEvent;
+    certHost: string;
+    certPort: number;
     previousFingerprint: string | null;
+    routeLabel?: string;
+    saveError?: string;
   } | null>(null);
   const [remoteClipboardFiles, setRemoteClipboardFiles] = useState<RemoteDesktopClipboardFileOffer[]>([]);
   const [clipboardFileTransferStatus, setClipboardFileTransferStatus] = useState<string | null>(null);
@@ -986,10 +998,15 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
       const activeId = activeBackendSessionIdRef.current;
       if (!activeId || event.sessionId !== activeId) return;
 
+      const route = activeCertRouteRef.current;
+      if (!route || route.sessionId !== activeId || route.protocol !== event.protocol || route.port !== event.port) {
+        void rdBridge.respondCertDecision(event.requestId, 'reject');
+        return;
+      }
       const check = verifyKnownRemoteDesktopCert(
-        event.protocol,
-        event.host || spec.hostHostname,
-        event.port || spec.port,
+        route.protocol,
+        route.host,
+        route.port,
         event.fingerprintSha256,
       );
 
@@ -1010,6 +1027,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
 
       setPendingCert({
         event,
+        certHost: route.host,
+        certPort: route.port,
+        routeLabel: route.label,
         previousFingerprint: check.previousFingerprint ?? event.previousFingerprint,
       });
     });
@@ -1044,6 +1064,15 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
     let startedBackend = false;
     const attemptSessionId = `${sessionId}:${connectAttempt}:${++attemptNonceRef.current}`;
     activeBackendSessionIdRef.current = attemptSessionId;
+    activeCertRouteRef.current = {
+      sessionId: attemptSessionId,
+      protocol: spec.protocol,
+      host: resolveRemoteDesktopCertHost(spec, host.port, host.id),
+      port: spec.port,
+      label: spec.tunnelViaHostSsh
+        ? `${spec.hostHostname}:${host.port || 22} → ${spec.hostname}:${spec.port}`
+        : undefined,
+    };
     const currentRedirection = activeRedirectionRef.current;
     setGraphics('pending');
     setWsUrl(null);
@@ -1108,6 +1137,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             return;
           }
           activeBackendSessionIdRef.current = result.sessionId;
+          if (activeCertRouteRef.current?.sessionId === attemptSessionId) {
+            activeCertRouteRef.current.sessionId = result.sessionId;
+          }
           setWsUrl(result.wsUrl);
           setStageMessage(isRdp ? 'Completing TLS & NLA handshake...' : 'Completing RFB handshake...');
         })
@@ -1126,6 +1158,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
       if (activeBackendSessionIdRef.current === attemptSessionId) {
         activeBackendSessionIdRef.current = null;
       }
+      if (activeCertRouteRef.current?.sessionId === attemptSessionId) {
+        activeCertRouteRef.current = null;
+      }
       if (startedBackend) {
         void rdBridge.stop(attemptSessionId).catch(() => {});
       }
@@ -1138,13 +1173,15 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const handleCertDecision = useCallback(
     (decision: RemoteDesktopCertDecisionValue) => {
       const current = pendingCert;
-      setPendingCert(null);
-      if (!current) return;
+      if (!current || current.event.sessionId !== activeBackendSessionIdRef.current) {
+        setPendingCert(null);
+        return;
+      }
       if (decision === 'accept-always') {
-        trustKnownRemoteDesktopCert(
+        const saved = trustKnownRemoteDesktopCert(
           current.event.protocol,
-          current.event.host || spec.hostHostname,
-          current.event.port || spec.port,
+          current.certHost,
+          current.certPort,
           {
             fingerprintSha256: current.event.fingerprintSha256,
             subject: current.event.subject,
@@ -1153,7 +1190,15 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             validTo: current.event.validTo,
           },
         );
+        if (!saved) {
+          setPendingCert({
+            ...current,
+            saveError: tr(t, 'remoteDesktop.cert.saveFailed', 'Unable to save the trusted certificate. Try again or trust only for this connection.'),
+          });
+          return;
+        }
       }
+      setPendingCert(null);
       void getRemoteDesktopBridge()?.respondCertDecision(current.event.requestId, decision);
       if (decision === 'reject') {
         clearActiveRedirection();
@@ -1161,7 +1206,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         updateStatus('disconnected');
       }
     },
-    [clearActiveRedirection, pendingCert, spec.hostHostname, spec.port, t, updateStatus],
+    [clearActiveRedirection, pendingCert, t, updateStatus],
   );
 
   const handleAuthSubmit = useCallback(
@@ -1275,27 +1320,38 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   }, [appendSessionEvent, t]);
 
   const handleScreenshotSave = useCallback(async () => {
-    const blob = await canvasHandleRef.current?.captureScreenshot();
-    if (!blob) return;
-    const safeHost = effectiveLabel.replace(/[^a-zA-Z0-9._-]+/g, '_');
-    const fileName = `${safeHost}-${protocol}-${Date.now()}.png`;
-    const rdBridge = getRemoteDesktopBridge();
-    if (rdBridge?.saveClipboardFile) {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const res = await rdBridge.saveClipboardFile({ action: 'oneshot', fileName, data: bytes });
-      if (res?.ok && !res.canceled) {
+    const onFailure = () => toast.error(tr(t, 'remoteDesktop.screenshot.saveFailed', 'Could not save the screenshot.'));
+    try {
+      const blob = await canvasHandleRef.current?.captureScreenshot();
+      if (!blob) { onFailure(); return; }
+      const safeHost = effectiveLabel.replace(/[^a-zA-Z0-9._-]+/g, '_');
+      const fileName = `${safeHost}-${protocol}-${Date.now()}.png`;
+      const rdBridge = getRemoteDesktopBridge();
+      if (rdBridge?.saveClipboardFile) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const res = await rdBridge.saveClipboardFile({ action: 'oneshot', fileName, data: bytes });
+        if (res?.canceled) return;
+        if (!res?.ok || res.bytesWritten !== bytes.byteLength) {
+          onFailure();
+          return;
+        }
         appendSessionEvent('screenshot', 'Saved PNG screenshot', { detail: fileName });
         toast.success(tr(t, 'remoteDesktop.screenshot.saved', 'Screenshot saved'));
+        return;
       }
-      return;
+      const url = URL.createObjectURL(blob);
+      try {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        a.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      appendSessionEvent('screenshot', 'Requested PNG screenshot download', { detail: fileName });
+    } catch {
+      onFailure();
     }
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = fileName;
-    a.click();
-    URL.revokeObjectURL(url);
-    appendSessionEvent('screenshot', 'Saved PNG screenshot', { detail: fileName });
   }, [appendSessionEvent, effectiveLabel, protocol, t]);
 
   const handleCanvasError = useCallback(
@@ -2444,6 +2500,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
           <RemoteDesktopCertDialog
             event={pendingCert.event}
             previousFingerprint={pendingCert.previousFingerprint}
+            routeLabel={pendingCert.routeLabel}
+            saveError={pendingCert.saveError}
             onDecision={handleCertDecision}
           />
         )}

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { useI18n } from "../../application/i18n/I18nProvider";
@@ -31,6 +31,8 @@ const RemoteDesktopProbeSummaryCard: React.FC<{
 }> = ({ probe, certHost, onTrusted }) => {
   const isRdp = probe.protocol === "rdp";
   const cert = probe.cert;
+  const { t } = useI18n();
+  const [trustFailed, setTrustFailed] = useState(false);
 
   const handleTrust = () => {
     if (!cert) return;
@@ -41,7 +43,11 @@ const RemoteDesktopProbeSummaryCard: React.FC<{
       ...(cert.validFrom ? { validFrom: cert.validFrom } : {}),
       ...(cert.validTo ? { validTo: cert.validTo } : {}),
     } as Parameters<typeof trustKnownRemoteDesktopCert>[3];
-    trustKnownRemoteDesktopCert(probe.protocol, certHost, probe.port, info);
+    if (!trustKnownRemoteDesktopCert(probe.protocol, certHost, probe.port, info)) {
+      setTrustFailed(true);
+      return;
+    }
+    setTrustFailed(false);
     onTrusted();
   };
 
@@ -141,6 +147,11 @@ const RemoteDesktopProbeSummaryCard: React.FC<{
               {cert.subject || cert.issuer}
             </div>
           )}
+          {trustFailed && (
+            <div role="alert" className="text-[11px] text-destructive">
+              {t("hostConnectionTest.certSaveFailed")}
+            </div>
+          )}
           {(cert.trustStatus === "first-seen" || cert.trustStatus === "changed") && (
             <div className="pt-1 flex justify-end">
               <Button
@@ -178,6 +189,17 @@ export interface HostConnectionTestDialogProps {
  */
 export const HostConnectionTestDialog: React.FC<HostConnectionTestDialogProps> = ({
   open,
+  ...props
+}) => {
+  // Only the open test owns ephemeral credentials. Unmounting also covers
+  // parent-driven closure; a different target must never see an old draft.
+  if (!open) return null;
+  const { host, test } = props;
+  const target = JSON.stringify([host.id, host.hostname, host.port, test.state.activeProtocol]);
+  return <OpenHostConnectionTestDialog key={target} {...props} />;
+};
+
+const OpenHostConnectionTestDialog: React.FC<Omit<HostConnectionTestDialogProps, "open">> = ({
   onClose,
   host,
   keys,
@@ -195,6 +217,17 @@ export const HostConnectionTestDialog: React.FC<HostConnectionTestDialogProps> =
   const [authPassphrase, setAuthPassphrase] = useState("");
   const [showAuthPassphrase, setShowAuthPassphrase] = useState(false);
   const [showAuthPassword, setShowAuthPassword] = useState(false);
+
+  useEffect(() => {
+    if (state.status !== "connected") return;
+    setAuthMethod("password");
+    setAuthUsername(host.username || "root");
+    setAuthPassword("");
+    setAuthKeyId(null);
+    setAuthPassphrase("");
+    setShowAuthPassphrase(false);
+    setShowAuthPassword(false);
+  }, [state.status, host.username]);
 
   const handleClose = () => {
     if (state.status === "connecting") {
@@ -230,8 +263,6 @@ export const HostConnectionTestDialog: React.FC<HostConnectionTestDialogProps> =
     });
   };
 
-  if (!open) return null;
-
   const dialogStatus =
     state.status === "connecting"
       ? "connecting"
@@ -266,12 +297,13 @@ export const HostConnectionTestDialog: React.FC<HostConnectionTestDialogProps> =
         showLogs={showLogs}
         _setShowLogs={setShowLogs}
         keys={keys}
-        protocolOverride={state.activeProtocol !== "ssh" ? state.activeProtocol : undefined}
+        protocolOverride={state.activeProtocol}
         summaryContent={
-          state.probeResult && state.probeResult.ok ? (
+          state.probeResult && state.probeResult.ok && state.probeCertHost ? (
             <RemoteDesktopProbeSummaryCard
               probe={state.probeResult}
-              certHost={host.hostname || state.probeResult.host}
+              key={state.probeCertHost + ":" + state.probeResult.cert?.fingerprintSha256}
+              certHost={state.probeCertHost}
               onTrusted={test.markProbeCertTrusted}
             />
           ) : undefined

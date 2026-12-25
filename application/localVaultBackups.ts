@@ -270,64 +270,137 @@ const RESTORE_BARRIER_HOLD_MS = 60_000;
  */
 const RESTORE_BARRIER_HEARTBEAT_MS = Math.max(1_000, Math.floor(RESTORE_BARRIER_HOLD_MS / 3));
 
-/**
- * Run `task` while holding a cross-window "restore in progress" barrier.
- *
- * The barrier is a localStorage key readable by every window of the same
- * origin. useAutoSync reads it on each auto-sync and on each data-change
- * debounce tick, refusing to push while the deadline is still in the
- * future. We write a time-bounded deadline (rather than a boolean) so a
- * crashed window can never leave sync permanently wedged.
- *
- * While the task runs, a heartbeat timer re-writes the deadline so a
- * slow apply (large vault, slow keychain) keeps the barrier held rather
- * than exposing a post-deadline window to concurrent auto-sync. The
- * heartbeat is cleared and the barrier is released in a finally block
- * so success, throw, and unexpected early-return all converge on the
- * same cleanup.
- */
-export async function withRestoreBarrier<T>(
-  task: () => Promise<T>,
-  holdMs: number = RESTORE_BARRIER_HOLD_MS,
-): Promise<T> {
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  // Shared locks allow existing nested restore helpers. Cleanup never queues
-  // an exclusive lock, so a nested helper cannot wait behind its own cleanup.
-  return locks
-    ? locks.request(BACKUP_APPLY_LOCK, { mode: 'shared' }, () => runWithRestoreBarrier(task, holdMs))
-    : runWithRestoreBarrier(task, holdMs);
+// Separate from the cleanup lock. Independent restores must not overlap,
+// including across renderer windows. The cleanup lock still lets a restore
+// wait for an already-running cleanup and prevents cleanup during a restore.
+const RESTORE_OPERATION_LOCK = 'netcatty:vault-restore-operation';
+const restoreScopeBrand: unique symbol = Symbol('restoreScope');
+
+export interface RestoreBarrierScope {
+  readonly [restoreScopeBrand]: true;
 }
 
-async function runWithRestoreBarrier<T>(task: () => Promise<T>, holdMs: number): Promise<T> {
-  const writeDeadline = () => {
-    try {
-      localStorageAdapter.writeNumber(
-        STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL,
-        Date.now() + holdMs,
-      );
-    } catch (error) {
-      // If we can't write the barrier we still proceed — the UI-side
-      // `isSyncBusy` guard and same-window debounce cancellation are a
-      // secondary defense. Better to complete the restore than refuse on
-      // a broken localStorage.
-      console.warn('[localVaultBackups] Failed to set restore barrier:', error);
-    }
-  };
+let activeRestoreScope: RestoreBarrierScope | null = null;
+let activeProtectedApply: RestoreBarrierScope | null = null;
+const activeNestedRestoreTasks = new Set<Promise<unknown>>();
 
-  writeDeadline();
-  const heartbeat = setInterval(
-    writeDeadline,
-    Math.max(1_000, Math.min(holdMs / 3, RESTORE_BARRIER_HEARTBEAT_MS)),
+export class VaultRestoreBusyError extends Error {
+  constructor() {
+    super('Another vault restore is in progress. Try again when it finishes.');
+    this.name = 'VaultRestoreBusyError';
+  }
+}
+
+/**
+ * The deadline is a crash-recoverable, cross-window marker. Check the
+ * operation lock too, because a suspended renderer can miss heartbeats
+ * without relinquishing its Web Lock. Readers must never clear a marker
+ * that another window may have just refreshed.
+ */
+export async function isVaultRestoreInProgress(): Promise<boolean> {
+  if (activeRestoreScope) return true;
+  try {
+    const deadline = localStorageAdapter.readNumber(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL);
+    const now = Date.now();
+    if (deadline !== null && deadline > now && deadline - now <= 10 * 60_000) return true;
+  } catch {
+    return true;
+  }
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (locks?.query) {
+    try {
+      const snapshot = await locks.query();
+      return activeRestoreScope !== null ||
+        Boolean(snapshot.held?.some((lock) => lock.name === RESTORE_OPERATION_LOCK));
+    } catch {
+      // If the cross-window guard cannot be read, do not push.
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Run an explicitly scoped restore. Top-level operations acquire an
+ * exclusive cross-window lock and fail fast on contention; queuing a
+ * second destructive action could apply a stale snapshot after the first.
+ * A nested helper must receive the scope of its awaited parent. Merely
+ * being called in the same renderer never makes an operation reentrant.
+ */
+export async function withRestoreBarrier<T>(
+  task: (scope: RestoreBarrierScope) => Promise<T>,
+  holdMs: number = RESTORE_BARRIER_HOLD_MS,
+  parentScope?: RestoreBarrierScope,
+): Promise<T> {
+  if (parentScope !== undefined) {
+    if (parentScope !== activeRestoreScope) throw new VaultRestoreBusyError();
+    const work = Promise.resolve().then(() => task(parentScope));
+    activeNestedRestoreTasks.add(work);
+    const finish = () => { activeNestedRestoreTasks.delete(work); };
+    void work.then(finish, finish);
+    return work;
+  }
+
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  if (!locks) {
+    // Without Web Locks a real renderer cannot guarantee cross-window
+    // exclusion. Only non-browser contexts can use the local fallback.
+    if (typeof window !== 'undefined' && window === globalThis) {
+      throw new Error('Exclusive vault restore locking is unavailable');
+    }
+    return runWithRestoreBarrier(task, holdMs);
+  }
+  return locks.request(BACKUP_APPLY_LOCK, { mode: 'shared' }, () =>
+    locks.request(RESTORE_OPERATION_LOCK, { mode: 'exclusive', ifAvailable: true }, (lock) => {
+      if (!lock) throw new VaultRestoreBusyError();
+      return runWithRestoreBarrier(task, holdMs);
+    }),
+  );
+}
+
+async function runWithRestoreBarrier<T>(
+  task: (scope: RestoreBarrierScope) => Promise<T>,
+  holdMs: number,
+): Promise<T> {
+  if (activeRestoreScope) throw new VaultRestoreBusyError();
+  const scope: RestoreBarrierScope = { [restoreScopeBrand]: true };
+  const writeDeadline = () => localStorageAdapter.writeNumber(
+    STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL,
+    Date.now() + holdMs,
   );
 
+  // Do not begin destructive work if no initial marker can be persisted.
+  activeRestoreScope = scope;
   try {
-    return await task();
+    if (!writeDeadline()) {
+      throw new Error('Cannot persist the vault restore barrier; local data was not changed');
+    }
+  } catch (error) {
+    activeRestoreScope = null;
+    throw error;
+  }
+  const heartbeat = setInterval(() => {
+    try {
+      if (!writeDeadline()) console.warn('[localVaultBackups] Failed to refresh restore barrier');
+    } catch (error) {
+      console.warn('[localVaultBackups] Failed to refresh restore barrier:', error);
+    }
+  }, Math.max(1_000, Math.min(holdMs / 3, RESTORE_BARRIER_HEARTBEAT_MS)));
+
+  try {
+    return await task(scope);
   } finally {
+    // A mistakenly detached nested helper must not outlive the barrier.
+    while (activeNestedRestoreTasks.size) {
+      await Promise.allSettled([...activeNestedRestoreTasks]);
+    }
     clearInterval(heartbeat);
     try {
       localStorageAdapter.writeNumber(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL, 0);
     } catch {
       /* ignore — the deadline will expire naturally */
+    } finally {
+      activeRestoreScope = null;
     }
   }
 }
@@ -431,6 +504,7 @@ type ProtectedApplyCallback = () => void | Promise<void>;
 export type ApplyProtectedSyncPayloadOptions = {
   buildPreApplyPayload: () => SyncPayload | Promise<SyncPayload>;
   translateProtectiveBackupFailure: (message: string) => string;
+  restoreScope?: RestoreBarrierScope;
 } & (
   | { applyPayload: ProtectedApplyCallback; prepareApply?: never }
   | { applyPayload?: never; prepareApply: () => Promise<ProtectedApplyCallback> }
@@ -440,42 +514,50 @@ export function applyProtectedSyncPayload(
   options: ApplyProtectedSyncPayloadOptions,
 ): Promise<void> {
   const { buildPreApplyPayload, translateProtectiveBackupFailure } = options;
-  return withRestoreBarrier(async () => {
-    const applyPayload = options.prepareApply
-      ? await options.prepareApply()
-      : options.applyPayload;
-    const pre = await buildPreApplyPayload();
-    let protectiveBackupId: string | null = null;
+  return withRestoreBarrier(async (scope) => {
+    // An explicitly nested wrapper can reuse the restore lock, but two
+    // protected applies must never share the same interruption marker.
+    if (activeProtectedApply) throw new VaultRestoreBusyError();
+    activeProtectedApply = scope;
     try {
-      const backup = await createRequiredProtectiveLocalVaultBackup(pre);
-      protectiveBackupId = backup?.id ?? null;
-    } catch (error) {
-      // Destructive apply without a working safety net is exactly the
-      // overwrite-without-recovery regression this module was added to
-      // prevent. Surface the failure to the caller; every call site
-      // currently aborts the apply and shows a user-visible error.
-      if (error instanceof ProtectiveBackupUnavailableError) {
-        throw new Error(translateProtectiveBackupFailure(error.message));
+      const applyPayload = options.prepareApply
+        ? await options.prepareApply()
+        : options.applyPayload;
+      const pre = await buildPreApplyPayload();
+      let protectiveBackupId: string | null = null;
+      try {
+        const backup = await createRequiredProtectiveLocalVaultBackup(pre);
+        protectiveBackupId = backup?.id ?? null;
+      } catch (error) {
+        // Destructive apply without a working safety net is exactly the
+        // overwrite-without-recovery regression this module was added to
+        // prevent. Surface the failure to the caller; every call site
+        // currently aborts the apply and shows a user-visible error.
+        if (error instanceof ProtectiveBackupUnavailableError) {
+          throw new Error(translateProtectiveBackupFailure(error.message));
+        }
+        throw error;
       }
-      throw error;
+
+      // Mark the apply as in-progress. If the renderer crashes between
+      // the first localStorage write inside `applyPayload` and the
+      // successful completion below, the next session will observe this
+      // sentinel and refuse to auto-sync the partial state.
+      writeApplyInProgressSentinel({
+        startedAt: Date.now(),
+        protectiveBackupId,
+      });
+
+      // Only clear the sentinel on successful completion. A throw from
+      // `applyPayload` deliberately leaves the sentinel set: the partial
+      // write is still on disk, and the next session must observe the
+      // flag so auto-sync refuses to push the half-applied state.
+      await applyPayload();
+      clearInterruptedVaultApply();
+    } finally {
+      activeProtectedApply = null;
     }
-
-    // Mark the apply as in-progress. If the renderer crashes between
-    // the first localStorage write inside `applyPayload` and the
-    // successful completion below, the next session will observe this
-    // sentinel and refuse to auto-sync the partial state.
-    writeApplyInProgressSentinel({
-      startedAt: Date.now(),
-      protectiveBackupId,
-    });
-
-    // Only clear the sentinel on successful completion. A throw from
-    // `applyPayload` deliberately leaves the sentinel set: the partial
-    // write is still on disk, and the next session must observe the
-    // flag so auto-sync refuses to push the half-applied state.
-    await applyPayload();
-    clearInterruptedVaultApply();
-  });
+  }, undefined, options.restoreScope);
 }
 
 export async function ensureVersionChangeBackup(

@@ -16,7 +16,7 @@ import {
   resolveRemoteDesktopConnectionSpec,
 } from "../../domain/remoteDesktop";
 import { resolveEffectiveTerminalHost } from "../../domain/terminalHostResolution";
-import { getKnownRemoteDesktopFingerprints } from "../../components/remoteDesktop/knownRemoteDesktopCerts";
+import { getKnownRemoteDesktopFingerprints, resolveRemoteDesktopCertHost } from "../../components/remoteDesktop/knownRemoteDesktopCerts";
 import { getTerminalSettingsSnapshot } from "./terminalSettingsStore";
 import { useTerminalBackend } from "./useTerminalBackend";
 
@@ -48,6 +48,7 @@ export type HostConnectionTestState = {
   isAwaitingUserInput: boolean;
   isCancelling: boolean;
   probeResult: RemoteDesktopProbeResult | null;
+  probeCertHost: string | null;
   activeProtocol: "ssh" | "rdp" | "vnc";
 };
 
@@ -92,6 +93,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
   const [isAwaitingUserInput, setIsAwaitingUserInput] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [probeResult, setProbeResult] = useState<RemoteDesktopProbeResult | null>(null);
+  const [probeCertHost, setProbeCertHost] = useState<string | null>(null);
   const [activeProtocol, setActiveProtocol] = useState<"ssh" | "rdp" | "vnc">(
     isRemoteDesktopProtocol(host.protocol) ? host.protocol : "ssh",
   );
@@ -117,6 +119,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
     setIsCancelling(false);
     setTimeLeft(0);
     setProbeResult(null);
+    setProbeCertHost(null);
     pendingHostKeyRequestIdRef.current = null;
   }, []);
 
@@ -220,6 +223,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
       setActiveProtocol(targetProtocol);
 
       let knownRemoteDesktopFingerprints: string[] | undefined;
+      let certHost: string | null = null;
       if (targetProtocol === "rdp" || targetProtocol === "vnc") {
         const effective = resolveEffectiveTerminalHost({
           host,
@@ -227,7 +231,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
           proxyProfiles,
         });
         const spec = resolveRemoteDesktopConnectionSpec(effective, targetProtocol, identities);
-        const certHost = spec.hostHostname || spec.hostname;
+        certHost = resolveRemoteDesktopCertHost(spec, effective.port, effective.id);
         if (certHost) {
           knownRemoteDesktopFingerprints = getKnownRemoteDesktopFingerprints(
             targetProtocol,
@@ -279,6 +283,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
         try {
           const result = await backend.testRemoteDesktopConnection(plan.options);
           if (disposedRef.current || sessionIdRef.current !== sessionId) return;
+          setProbeCertHost(certHost);
           setProbeResult(result);
           setChainProgress(null);
           if (result.ok) {
@@ -350,7 +355,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
 
   const submitAuth = useCallback(
     (auth: HostConnectionTestAuthOverride) => {
-      void startTest(auth);
+      void startTest(auth, lastProtocolOverrideRef.current);
     },
     [startTest],
   );
@@ -416,6 +421,7 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
       isAwaitingUserInput,
       isCancelling,
       probeResult,
+      probeCertHost,
       activeProtocol,
     } satisfies HostConnectionTestState,
     startTest,

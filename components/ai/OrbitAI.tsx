@@ -36,7 +36,7 @@ function Workspace({ account, selection }: {
         </>}
       </div>
       {login && <OrbitAccountButton connection={account.connection} expired={error === 'login'} />}
-      {problem && <p role="status" className="text-sm text-muted-foreground">{t('orbitAI.' + problem)}</p>}
+      {problem && <p role="status" className="text-sm text-muted-foreground">{t(problem === 'privacy' ? 'ai.privacy.requestFailed' : 'orbitAI.' + problem)}</p>}
       {!login && loading && !quota && <p role="status" className="text-xs text-muted-foreground">{t('orbitAI.loadingBalance')}</p>}
       <p id={noteId} className="text-xs text-muted-foreground">{t('orbitAI.note')}</p>
       <textarea data-orbit-prompt="" aria-label={t('orbitAI.ask')} aria-describedby={noteId} placeholder={t('orbitAI.ask')}

@@ -256,3 +256,25 @@ test("export excludes an expired active segment even when its mtime is recent", 
   assert.equal(records.length, 1);
   assert.equal(records[0].operation, "synthetic.new-segment");
 });
+
+
+test("atomic log export preserves the previous file after a failed rename and can be retried", async (t) => {
+  const f = await fixture(t);
+  await f.service.configure({ saveToDisk: true, verbose: false });
+  f.logger.audit({ operation: "filesystem.stat", result: "ok", authorization: "allowed" });
+  await f.service.sink.flush();
+  const destination = path.join(f.root, "export.jsonl");
+  await fs.writeFile(destination, "previous export");
+  const actualRename = fs.rename;
+  const rename = t.mock.method(fs, "rename", async (source, target) => {
+    if (target === destination) throw Object.assign(new Error("synthetic rename failure"), { code: "EIO" });
+    return actualRename(source, target);
+  });
+  await assert.rejects(f.service.exportLogs(), /synthetic rename failure/);
+  assert.equal(await fs.readFile(destination, "utf8"), "previous export");
+  assert.equal((await fs.readdir(f.root)).some((name) => name.startsWith(".orbitssh-plugin-export-")), false);
+  rename.mock.restore();
+  await f.service.exportLogs();
+  assert.equal(JSON.parse(await fs.readFile(destination, "utf8")).operation, "filesystem.stat");
+  assert.equal((await fs.readdir(f.root)).some((name) => name.startsWith(".orbitssh-plugin-export-")), false);
+});

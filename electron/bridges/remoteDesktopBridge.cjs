@@ -2394,8 +2394,32 @@ function registerMainOsHandlers(ipcMain, options = {}) {
         : typeof data === "string"
           ? Buffer.from(data, payload.encoding === "utf8" ? "utf8" : "base64")
           : Buffer.alloc(0);
-    await fsImpl.promises.writeFile(result.filePath, buf);
-    return { ok: true, filePath: result.filePath, bytesWritten: buf.length };
+    // Preserve the previous file on disk-full, write, close or rename failure.
+    // Stage in the same directory so the final replacement is atomic.
+    const tempPath = pathImpl.join(pathImpl.dirname(result.filePath), `.orbitssh-clipboard-${crypto.randomUUID()}.part`);
+    let handle;
+    let created = false;
+    try {
+      handle = await fsImpl.promises.open(tempPath, "wx", 0o600);
+      created = true;
+      await handle.writeFile(buf);
+      if ((await handle.stat()).size !== buf.length) throw new Error("Clipboard file size does not match");
+      await handle.sync();
+      await handle.close();
+      handle = null;
+      await fsImpl.promises.rename(tempPath, result.filePath);
+      created = false;
+      return { ok: true, filePath: result.filePath, bytesWritten: buf.length };
+    } catch (err) {
+      return { ok: false, error: err?.message || "Failed to save clipboard file" };
+    } finally {
+      if (handle) {
+        try { await handle.close(); } catch { /* ignore */ }
+      }
+      if (created) {
+        try { await fsImpl.promises.unlink(tempPath); } catch { /* ignore */ }
+      }
+    }
   });
 
   ipcMain.handle("netcatty:remote-desktop:open-system-client", async (event, payload = {}) => {

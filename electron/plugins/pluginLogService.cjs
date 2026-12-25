@@ -124,7 +124,26 @@ class PluginLogService {
             if (await this.sink.retained(this.sink.file(index))) chunks.push(await fsp.readFile(this.sink.file(index)));
           } catch (error) { if (error.code !== "ENOENT") throw error; }
         }
-        await fsp.writeFile(result.filePath, Buffer.concat(chunks), { mode: 0o600 });
+        // Write a private, exclusively created sibling and commit with a single
+        // rename. A partial disk write or failed rename never truncates the
+        // destination (including an existing export or a file it replaced).
+        const destination = path.resolve(result.filePath);
+        const temporary = path.join(path.dirname(destination), `.orbitssh-plugin-export-${randomBytes(16).toString("hex")}.tmp`);
+        let handle;
+        let created = false;
+        try {
+          handle = await fsp.open(temporary, "wx", 0o600);
+          created = true;
+          await handle.writeFile(Buffer.concat(chunks));
+          await handle.sync();
+          await handle.close();
+          handle = undefined;
+          await fsp.rename(temporary, destination);
+          created = false;
+        } finally {
+          if (handle) await handle.close().catch(() => {});
+          if (created) await fsp.unlink(temporary).catch(() => {});
+        }
       });
       this.sink.queue = task.catch(() => {});
       await task;

@@ -15,9 +15,11 @@ import {
 import { useLocalVaultBackups } from '../../application/state/useLocalVaultBackups';
 import {
     LocalVaultBackupBusyError,
+    VaultRestoreBusyError,
     MAX_LOCAL_VAULT_BACKUP_MAX_COUNT,
     MIN_LOCAL_VAULT_BACKUP_MAX_COUNT,
     withRestoreBarrier,
+    type RestoreBarrierScope,
 } from '../../application/localVaultBackups';
 import { useI18n } from '../../application/i18n/I18nProvider';
 
@@ -33,7 +35,7 @@ import { toast } from '../ui/toast';
 // ============================================================================
 interface LocalBackupsPanelProps {
     inDialog?: boolean;
-    onApplyPayload: (payload: SyncPayload) => void | Promise<void>;
+    onApplyPayload: (payload: SyncPayload, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
     /**
      * When true, the panel hides the Restore button entirely — e.g. while the
      * master key has not been configured yet, a restore would land credentials
@@ -175,20 +177,22 @@ export const LocalBackupsPanel: React.FC<LocalBackupsPanelProps> = ({
             // store-listener notification OR add an explicit
             // `rehydrateAllFromStorage` call here — do not assume
             // restore is "just" a payload swap.
-            await withRestoreBarrier(async () => {
+            await withRestoreBarrier(async (restoreScope) => {
                 const detail = await readBackup(backupId);
                 if (!detail) {
                     throw new Error(t('cloudSync.localBackups.restoreMissing'));
                 }
-                await Promise.resolve(onApplyPayload(detail.payload));
+                await Promise.resolve(onApplyPayload(detail.payload, restoreScope));
             });
             await refreshBackups();
             toast.success(t('cloudSync.localBackups.restoreSuccess'));
         } catch (error) {
             toast.error(
-                error instanceof Error && error.message.includes('VAULT_BACKUP_DECRYPT_FAILED')
-                    ? t('cloudSync.localBackups.decryptFailed')
-                    : error instanceof Error ? error.message : t('common.unknownError'),
+                error instanceof VaultRestoreBusyError
+                    ? t('sync.autoSync.restoreInProgress')
+                    : error instanceof Error && error.message.includes('VAULT_BACKUP_DECRYPT_FAILED')
+                        ? t('cloudSync.localBackups.decryptFailed')
+                        : error instanceof Error ? error.message : t('common.unknownError'),
                 t('cloudSync.localBackups.restoreFailedTitle'),
             );
         } finally {

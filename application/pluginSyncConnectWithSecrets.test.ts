@@ -134,4 +134,16 @@ describe('storePluginSyncSecretsThenConnect', () => {
     assert.deepEqual(deletedKeys, []);
     assert.deepEqual(restoredKeys, [['sync-credential']]);
   });
+  it('commits all staged keys together only after connectivity and persistence succeed', async () => {
+    const steps: string[] = [];
+    await storePluginSyncSecretsThenConnect({
+      providerId: 'com.example.sync',
+      secrets: [{ secretKey: 'first', value: 'new' }, { secretKey: 'second', value: 'new' }],
+      putSecret: async ({key}) => { steps.push(`stage:${key}`); return { kind: 'secret', id: `ref-${key}`, key, created: key === 'first' }; },
+      deleteSecrets: async () => { throw new Error('must not delete'); },
+      connect: async () => { steps.push('connect and persist'); },
+      restoreSecrets: async ({keys, discard}) => { assert.equal(discard, true); steps.push(`commit:${keys.join(',')}`); },
+    });
+    assert.deepEqual(steps, ['stage:first', 'stage:second', 'connect and persist', 'commit:first,second']);
+  });
 });

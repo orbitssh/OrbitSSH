@@ -448,6 +448,7 @@ export const arAiMessages: Messages = {
   "ai.privacy.applying": "جارٍ التطبيق...",
   "ai.privacy.applied": "تم تطبيق إعدادات خصوصية الذكاء الاصطناعي. ابدأ محادثة مُدارة جديدة وأعد توصيل عملاء MCP الخارجيين.",
   "ai.privacy.failed": "لم تُطبَّق إعدادات خصوصية الذكاء الاصطناعي.",
+  "ai.privacy.requestFailed": "تعذّر على حماية خصوصية الذكاء الاصطناعي إكمال الطلب. تحقّق من إعدادات الخصوصية وحدّث الرصيد قبل إعادة المحاولة.",
   "ai.externalMcp.http.title": "Streamable HTTP",
   "ai.externalMcp.http.description": "تقديم أدوات MCP الخارجي نفسها عبر Streamable HTTP للعملاء الذين لا يمكنهم تشغيل stdio CLI، مثل Codex داخل WSL. معطَّل افتراضيًا.",
   "ai.externalMcp.http.enable": "تفعيل HTTP",

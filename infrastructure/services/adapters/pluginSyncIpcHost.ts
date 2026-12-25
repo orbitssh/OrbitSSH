@@ -419,7 +419,7 @@ export async function deletePluginSyncSecrets(params: {
   });
 }
 
-/** Restore host-stashed plaintext after a rejected overwrite during reconnect. */
+/** Atomically discard or promote encrypted staged sync credentials. */
 export async function restorePluginSyncSecrets(params: {
   providerId: string;
   keys: string[];

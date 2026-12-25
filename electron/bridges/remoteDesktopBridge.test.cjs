@@ -1936,3 +1936,56 @@ describe('remote clipboard file atomic saves', () => {
     });
   }
 });
+
+describe('remote screenshot one-shot atomic saves', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  for (const scenario of ['success', 'write-failure', 'rename-failure']) {
+    it(scenario + ' preserves the old destination unless replacement completes', async () => {
+      const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'orbit-rdp-shot-'));
+      const target = path.join(dir, 'existing.png');
+      await fs.promises.writeFile(target, 'original');
+      const fsImpl = {
+        ...fs,
+        promises: {
+          ...fs.promises,
+          open: async (...args) => {
+            const handle = await fs.promises.open(...args);
+            if (scenario === 'write-failure') {
+              return {
+                close: () => handle.close(),
+                writeFile: async () => {
+                  await handle.writeFile('partial');
+                  throw new Error('disk full');
+                },
+              };
+            }
+            return handle;
+          },
+          rename: async (...args) => {
+            assert.equal(await fs.promises.readFile(target, 'utf8'), 'original');
+            if (scenario === 'rename-failure') throw new Error('rename denied');
+            return fs.promises.rename(...args);
+          },
+        },
+      };
+      const handlers = new Map();
+      const bridge = registerMainOsHandlers({ handle: (key, handler) => handlers.set(key, handler) }, {
+        electronModule: { dialog: { showSaveDialog: async () => ({ canceled: false, filePath: target }) } },
+        fsImpl,
+      });
+      try {
+        const save = handlers.get('netcatty:remote-desktop:save-clipboard-file');
+        const result = await save({}, { action: 'oneshot', fileName: 'existing.png', data: Uint8Array.from([97,98,99]) });
+        assert.equal(result.ok, scenario === 'success');
+        if (result.ok) assert.equal(result.bytesWritten, 3);
+        assert.equal(await fs.promises.readFile(target, 'utf8'), scenario === 'success' ? 'abc' : 'original');
+        assert.deepEqual(await fs.promises.readdir(dir), ['existing.png']);
+      } finally {
+        await bridge.cleanupMainOsResources();
+        await fs.promises.rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});

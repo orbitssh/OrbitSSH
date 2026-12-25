@@ -14,7 +14,7 @@ import {
   NETWORK_DEVICE_OPTIONS,
   POSIX_PLATFORM_OPTIONS,
 } from "../domain/host";
-import { parseVncPortOrDisplay } from "../domain/remoteDesktop";
+import { getHostEnabledProtocols, parseVncPortOrDisplay } from "../domain/remoteDesktop";
 
 export const parseOptionalPortInput = (value: string): number | undefined =>
   value ? Number(value) : undefined;
@@ -282,4 +282,86 @@ export const nextFormAfterRemoveHostFromChain = (
   const ids = resolveFormHostChainIds(prev, groupDefaults).filter((_, i) => i !== index);
   if (ids.length > 0) return { ...prev, hostChain: { hostIds: ids } };
   return nextFormAfterClearHostChain(prev, groupDefaults);
+};
+
+
+type HostTestProtocol = "ssh" | "rdp" | "vnc";
+
+export const resolveSelectedHostTestProtocol = (
+  host: Host,
+  selected: HostTestProtocol | "telnet",
+): HostTestProtocol | null => {
+  if (selected === "telnet" || !getHostEnabledProtocols(host).includes(selected)) return null;
+  // A standalone or Telnet-primary record may store the SSH port separately.
+  // Until the test path supports that layout, don't mislabel a test on its port.
+  if (host.protocol === "telnet") return null;
+  if (selected === "ssh" && (host.protocol === "rdp" || host.protocol === "vnc")) return null;
+  return selected;
+};
+
+type SshProtocolRemovalPlan =
+  | { ok: false; reason: "multiple" | "tunnel" }
+  | { ok: true; protocol: "rdp" | "vnc" | "telnet"; patch: Partial<Host> };
+
+type CompanionCredentialDraft = { username: string; password: string };
+
+/**
+ * The editor saves an RDP/VNC-primary host as a single protocol. Do not
+ * silently promote one remaining companion and discard the rest, and don't
+ * convert an SSH-tunneled destination into a direct connection.
+ */
+export const planSshProtocolRemoval = (
+  host: Host,
+  effectiveHost: Host,
+  drafts: Partial<Record<"rdp" | "vnc", CompanionCredentialDraft>> = {},
+): SshProtocolRemovalPlan => {
+  const remaining = getHostEnabledProtocols(host).filter((protocol) => protocol !== "ssh");
+  if (remaining.length !== 1) return { ok: false, reason: "multiple" };
+  const protocol = remaining[0];
+  const patch: Partial<Host> = {
+    connectProtocolBehavior: undefined,
+    protocols: host.protocols?.filter((entry) => entry.protocol !== "ssh"),
+  };
+
+  if (protocol === "telnet") {
+    const port = effectiveHost.telnetPort ?? (host.protocol === "telnet" ? effectiveHost.port : undefined) ?? 23;
+    return { ok: true, protocol, patch: { ...patch, port, telnetPort: port } };
+  }
+  const config = protocol === "rdp" ? effectiveHost.rdpConfig : effectiveHost.vncConfig;
+  if (host.protocol !== protocol && config?.tunnelViaHostSsh !== false) {
+    return { ok: false, reason: "tunnel" };
+  }
+  const port = config?.port ?? (host.protocol === protocol ? effectiveHost.port : undefined)
+    ?? (protocol === "rdp" ? 3389 : 5900);
+  if (host.protocol === protocol) return { ok: true, protocol, patch: { ...patch, port } };
+
+  // The old SSH credential is only appropriate for a companion that opted in
+  // to using it. When the companion had its own credential, carry that one.
+  const companionIdentityId = config?.identityId;
+  const reuseHostCredentials = !companionIdentityId && config?.useHostCredentials === true;
+  if (companionIdentityId) {
+    Object.assign(patch, {
+      identityId: companionIdentityId,
+      password: undefined,
+      username: config?.username ?? "",
+      savePassword: true,
+    });
+  } else if (reuseHostCredentials) {
+    Object.assign(patch, {
+      identityId: effectiveHost.identityId,
+      username: config?.username ?? host.username ?? effectiveHost.username ?? "",
+      password: host.password,
+      savePassword: host.savePassword,
+    });
+  } else {
+    const draft = drafts[protocol];
+    Object.assign(patch, {
+      // Explicitly opt out of inheriting the old SSH identity.
+      identityId: "",
+      username: draft?.username ?? config?.username ?? "",
+      password: draft?.password || undefined,
+      savePassword: !!draft?.password,
+    });
+  }
+  return { ok: true, protocol, patch: { ...patch, port } };
 };

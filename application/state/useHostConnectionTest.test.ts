@@ -201,6 +201,7 @@ test("remote desktop host connection test routes to remoteDesktop.testConnection
   assert.equal(current().state.status, "connected");
   assert.equal(current().state.activeProtocol, "rdp");
   assert.equal(current().state.probeResult?.rttMs, 14);
+  assert.equal(current().state.probeCertHost, 'route-v2/direct/' + encodeURIComponent(rdpHost.hostname.toLowerCase()));
   assert.equal(current().state.probeResult?.cert?.trustStatus, "first-seen");
 
   await act(async () => {

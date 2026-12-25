@@ -28,6 +28,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
 import { toast } from '../ui/toast';
 import { GoogleDriveIcon, OneDriveIcon, ProviderCard, Toggle } from './CloudSyncControls';
 import { LocalBackupsPanel } from './CloudSyncLocalBackupsPanel';
+import type { RestoreBarrierScope } from '../../application/localVaultBackups';
 import { ConvergentSyncPanel } from './ConvergentSyncPanel';
 import { OrbitTeamsPanel } from './OrbitTeamsPanel';
 import { SettingsAnchor } from '../settings/settings-ui';
@@ -53,8 +54,8 @@ interface CloudSyncDashboardTabsProps {
   openS3Dialog: () => void;
   handleOpenHistory: () => Promise<void>;
   handleSync: (provider: CloudProvider) => Promise<void>;
-  onApplyPayload: (payload: SyncPayload) => void | Promise<void>;
-  onApplyLocalPayload?: (payload: SyncPayload) => void | Promise<void>;
+  onApplyPayload: (payload: SyncPayload, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
+  onApplyLocalPayload?: (payload: SyncPayload, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
   setShowClearLocalDialog: Dispatch<SetStateAction<boolean>>;
   convergentConfig: { enabled: boolean; initialized: boolean };
   convergentPreview: ConvergentMigrationPreview | null;
@@ -198,9 +199,8 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
         const { putPluginSyncSecret, deletePluginSyncSecrets, restorePluginSyncSecrets } = await import(
           '../../infrastructure/services/adapters/pluginSyncIpcHost'
         );
-        // Put secrets before connect; roll back just-created keys if connect fails
-        // so a rejected password/token is not left readable in plugin_secrets.
-        // Overwrites restore the previous plaintext from the host stash.
+        // Stage encrypted candidates while keeping the previous committed
+        // credentials intact. Promote only after validation and persistence.
         await storePluginSyncSecretsThenConnect({
           providerId,
           secrets: credentialPlan.secrets.map((secret) => ({

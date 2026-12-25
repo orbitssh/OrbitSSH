@@ -7,7 +7,7 @@ import {
   getEffectivePortForwardingRulesForSync,
   prepareLocalVaultPayloadApply,
 } from "../../../application/syncPayload";
-import { applyProtectedSyncPayload } from "../../../application/localVaultBackups";
+import { applyProtectedSyncPayload, type RestoreBarrierScope } from "../../../application/localVaultBackups";
 import type { AiSessionSyncBaseline, SyncableVaultData } from "../../../application/syncPayload";
 import { useI18n } from "../../../application/i18n/I18nProvider";
 import { getEffectiveKnownHosts } from "../../../infrastructure/syncHelpers";
@@ -60,8 +60,9 @@ export default function SettingsSyncTab(props: {
   );
 
   const onApplyPayload = useCallback(
-    (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) =>
+    (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline, restoreScope?: RestoreBarrierScope) =>
       applyProtectedSyncPayload({
+        restoreScope,
         buildPreApplyPayload: onBuildLocalPayload,
         prepareApply: () => onPrepareMigrationPayload(payload, aiSessionBaseline),
         translateProtectiveBackupFailure: (message) =>
@@ -75,7 +76,9 @@ export default function SettingsSyncTab(props: {
       payload: SyncPayload,
       commitReplica: () => Promise<void>,
       aiSessionBaseline?: AiSessionSyncBaseline,
+      restoreScope?: RestoreBarrierScope,
     ) => applyProtectedSyncPayload({
+      restoreScope,
       buildPreApplyPayload: onBuildLocalPayload,
       prepareApply: async () => {
         const applyPreparedPayload = await onPrepareMigrationPayload(payload, aiSessionBaseline);
@@ -91,8 +94,9 @@ export default function SettingsSyncTab(props: {
   );
 
   const onApplyLocalPayload = useCallback(
-    (payload: SyncPayload) =>
+    (payload: SyncPayload, restoreScope?: RestoreBarrierScope) =>
       applyProtectedSyncPayload({
+        restoreScope,
         buildPreApplyPayload: onBuildLocalPayload,
         prepareApply: () =>
           prepareLocalVaultPayloadApply(payload, {

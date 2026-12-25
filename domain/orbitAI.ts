@@ -1,4 +1,4 @@
-export type OrbitAIError = 'login' | 'empty' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable';
+export type OrbitAIError = 'login' | 'empty' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'privacy';
 export type OrbitQuota = { session: string; model: string; remaining: number; available: boolean };
 export type OrbitAnswer = { content: string; model: string; billed: number; remaining: number };
 export type OrbitAIRequest =

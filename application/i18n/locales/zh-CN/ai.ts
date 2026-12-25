@@ -487,6 +487,7 @@ export const zhCNAiMessages: Messages = {
   "ai.privacy.applying": "正在应用...",
   "ai.privacy.applied": "AI 隐私设置已应用。请新建受管对话并重新连接外部 MCP 客户端。",
   "ai.privacy.failed": "AI 隐私设置未应用。",
+  "ai.privacy.requestFailed": "AI 隐私保护无法完成此请求。请检查隐私设置并刷新余额后再重试。",
   'ai.externalMcp.http.title': 'Streamable HTTP',
   'ai.externalMcp.http.description': '用 Streamable HTTP 提供同一套对外 MCP 工具，方便无法启动 stdio CLI 的客户端，例如 WSL 里的 Codex。默认关闭。',
   'ai.externalMcp.http.enable': '启用 HTTP',

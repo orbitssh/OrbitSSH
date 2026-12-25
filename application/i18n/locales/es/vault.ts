@@ -999,6 +999,8 @@ export const esVaultMessages: Messages = {
   'hostDetails.protocol.connectOptionAsk': 'Preguntar cada vez',
   'hostDetails.protocol.alsoEnable': 'Activar también',
   'hostDetails.protocol.removeProtocol': 'Quitar {protocol}',
+  'hostDetails.protocol.sshRemovalMultiple': "Mueve los otros protocolos habilitados a equipos separados o elimínalos primero; quitar SSH ahora descartaría su configuración.",
+  'hostDetails.protocol.sshRemovalTunnel': "Esta sesión de escritorio utiliza el túnel SSH de este equipo. Cambia a una conexión directa antes de quitar SSH.",
   'hostDetails.protocol.addProtocol': 'Añadir {protocol}',
   'hostDetails.section.connectBehavior': 'Comportamiento de conexión',
   'hostDetails.protocol.notEnabledDesc': '{protocol} aún no está habilitado en este host.',
@@ -1024,6 +1026,7 @@ export const esVaultMessages: Messages = {
   'hostConnectionTest.title': 'Probar conexión',
   'hostConnectionTest.retry': 'Reintentar',
   'hostConnectionTest.credentialsUnavailable': 'Las credenciales guardadas no se pueden descifrar en este dispositivo. Vuelve a ingresarlas abajo.',
+  'hostConnectionTest.certSaveFailed': "No se pudo guardar el certificado de confianza. Inténtalo de nuevo.",
 
   // Entradas de shell local (CMD) en la bóveda
   'localShell.subtitle': 'Shell local',

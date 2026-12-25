@@ -370,12 +370,13 @@ export function setAvailablePluginSyncProviderIdsImpl(
   }
 }
 
-export function registerPluginProviderIdImpl(this: any, provider: CloudProvider): void {
-  if (!isPluginCloudProviderId(provider)) return;
+export function registerPluginProviderIdImpl(this: any, provider: CloudProvider): boolean {
+  if (!isPluginCloudProviderId(provider)) return false;
   const next = new Set(listRegisteredPluginProviderIdsImpl.call(this));
   next.add(provider);
-  this.saveToStorage(SYNC_STORAGE_KEYS.PLUGIN_CLOUD_PROVIDERS, [...next].sort());
+  if (this.saveToStorage(SYNC_STORAGE_KEYS.PLUGIN_CLOUD_PROVIDERS, [...next].sort()) === false) return false;
   markPluginSyncProviderAvailableImpl.call(this, provider);
+  return true;
 }
 
 export function unregisterPluginProviderIdImpl(this: any, provider: CloudProvider): void {
@@ -424,7 +425,7 @@ export async function saveProviderConnectionImpl(this: any,
   authAttemptId?: number,
   assertCanPersist?: () => void,
   preserveStoredSecrets = false,
-): Promise<void> {
+): Promise<boolean> {
     const key = providerConnectionStorageKey(provider);
     // Use write-specific counter so status-only updates cannot discard
     // an in-flight encrypted write that must be persisted.
@@ -451,7 +452,8 @@ export async function saveProviderConnectionImpl(this: any,
         seq === this.providerWriteSeq[provider] &&
         (authAttemptId == null || this.isActiveAuthAttempt(provider, authAttemptId))
       ) {
-        this.saveToStorage(key, encrypted);
+        const saved = this.saveToStorage(key, encrypted);
+        if (saved === false) return false;
         // Keep dynamic plugin providers in the restart registry while connected
         // (or while credentials/config remain so a missing plugin cannot drop them).
         if (isPluginCloudProviderId(provider)) {
@@ -459,15 +461,20 @@ export async function saveProviderConnectionImpl(this: any,
           const hasData = encrypted.tokens != null
             || Object.prototype.hasOwnProperty.call(encrypted, 'config');
           if (hasData || encrypted.status === 'connected' || encrypted.status === 'syncing') {
-            registerPluginProviderIdImpl.call(this, provider);
+            // Connection persistence already succeeded; never turn a post-write
+            // notification into an apparent credential-validation failure.
+            try { registerPluginProviderIdImpl.call(this, provider); }
+            catch { console.warn('[OrbitSSH] Plugin sync registry update failed'); }
           }
         }
+        return true;
       }
+      return false;
     })();
     this.providerWritePending ??= {};
     this.providerWritePending[provider] = pending;
     try {
-      await pending;
+      return await pending;
     } finally {
       if (this.providerWritePending[provider] === pending) {
         delete this.providerWritePending[provider];

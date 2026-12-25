@@ -61,7 +61,9 @@ The following features can exchange information with Orbit Cloud or third partie
   retried after reconnecting. A local action while offline does not confirm
   a cloud change. Hiding data differs from deleting a live backup.
 - **Orbit Cloud AI:** If selected, requests and related context go through
-  Orbit Cloud to the model service. Usage may be metered.
+  Orbit Cloud to the model service. Usage may be metered. When AI privacy
+  filtering is enabled, supported sensitive patterns are redacted locally before
+  transmission. Automated filtering cannot recognize every possible secret.
 - **AI and agent features:** If you configure or use an AI provider or coding
   agent, prompts, conversation content, selected terminal or workspace
   context, tool inputs and outputs, and related request metadata may be sent to

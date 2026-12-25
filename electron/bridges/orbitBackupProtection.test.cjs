@@ -199,6 +199,7 @@ test("nudge during an in-flight failed flush coalesces and immediately retries o
   t.after(() => coordinator.dispose());
 
   const firstFlush = coordinator.flush();
+  await Promise.resolve(); // the worker owns inFlight before beginning I/O
   const nudged = coordinator.nudge();
   rejectFirst(new Error("timeout"));
 
@@ -424,4 +425,55 @@ test("an empty startup flush does not swallow a later ticket and lost replies re
   assert.equal(await coordinator.flush(), false);
   assert.equal(await coordinator.flush(), true);
   assert.equal(calls, 2);
+});
+
+test("a simultaneous empty flush and new ticket cannot pass the pre-sync barrier", async (t) => {
+  const entries = new Map();
+  let calls = 0;
+  const coordinator = createWorkspaceProtectionCoordinator({
+    service: { async activate(ticket) { assert.equal(ticket, TICKET_A); calls++; return true; } },
+    store: {
+      list: () => [...entries.values()],
+      remove: (id) => entries.delete(id),
+    },
+    ...createFakeTimers(),
+  });
+  t.after(() => coordinator.dispose());
+  const starting = coordinator.flush();
+  entries.set("first", { id: "first", ticket: TICKET_A });
+  await coordinator.ensureCleared();
+  assert.equal(await starting, true);
+  assert.equal(calls, 1);
+  assert.equal(entries.size, 0);
+
+  // The previous successful empty flush must not cause nudge to skip
+  // work that appeared after the queue was last observed.
+  entries.set("second", { id: "second", ticket: TICKET_A });
+  assert.equal(await coordinator.nudge(), true);
+  assert.equal(calls, 2);
+  assert.equal(entries.size, 0);
+});
+
+test("the sync barrier rechecks a ticket that appeared as an empty worker completed", async (t) => {
+  let entries = [];
+  let calls = 0;
+  let firstRead = true;
+  const coordinator = createWorkspaceProtectionCoordinator({
+    service: { async activate() { calls++; return true; } },
+    store: {
+      list: () => {
+        if (firstRead) {
+          firstRead = false;
+          queueMicrotask(() => { entries = [{ id: "late", ticket: TICKET_A }]; });
+        }
+        return entries.slice();
+      },
+      remove: (id) => { entries = entries.filter((entry) => entry.id !== id); },
+    },
+    ...createFakeTimers(),
+  });
+  t.after(() => coordinator.dispose());
+  await coordinator.ensureCleared();
+  assert.equal(calls, 1);
+  assert.deepEqual(entries, []);
 });

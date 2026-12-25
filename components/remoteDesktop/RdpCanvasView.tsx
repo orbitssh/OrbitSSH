@@ -41,6 +41,7 @@ import { cn } from '../../lib/utils';
 import { toast } from '../ui/toast';
 import { isGraphicsStatus, probeRdpAvc, RdpAvcDecoder, type RdpGraphicsStatus } from './rdpAvc';
 import { sampleRdpPaintRate } from './rdpPaintRate';
+import { ClipboardRequestTracker } from './clipboardRequestTracker';
 import { RdpAudioPlayer, type RdpAudioMessage } from './rdpAudioPlayer';
 import { createRdpCursorStyleHandler } from './rdpCursor';
 import {
@@ -104,6 +105,19 @@ const FILE_CONTENTS_FLAG_SIZE = 0x00000001;
 const FILE_CONTENTS_FLAG_RANGE = 0x00000002;
 const FILE_CHUNK_SIZE = 64 * 1024;
 const PROGRESS_THROTTLE_MS = 100;
+
+interface PendingClipboardDownload {
+  transferId: string;
+  file: RemoteDesktopClipboardFileOffer;
+  fileIndex: number;
+  clipDataId?: number;
+  offer: { clipDataId?: number; files: RemoteDesktopClipboardFileOffer[] };
+  stage: 'size' | 'range';
+  totalSize: number;
+  offset: number;
+  saveStreamId: string | null;
+  lastProgressEmitAt: number;
+}
 
 interface WebkitFileSystemEntryLike {
   isDirectory?: boolean;
@@ -304,23 +318,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
     const lastUploadProgressEmitRef = useRef<number>(0);
     const remoteFilesRef = useRef<{ clipDataId?: number; files: RemoteDesktopClipboardFileOffer[] }>({ files: [] });
     const nextStreamIdRef = useRef(1);
-    const pendingDownloadsRef = useRef<
-      Map<
-        number,
-        {
-          transferId: string;
-          file: RemoteDesktopClipboardFileOffer;
-          fileIndex: number;
-          clipDataId?: number;
-          offer: typeof remoteFilesRef.current;
-          stage: 'size' | 'range';
-          totalSize: number;
-          offset: number;
-          saveStreamId: string | null;
-          lastProgressEmitAt: number;
-        }
-      >
-    >(new Map());
+    const pendingDownloadsRef = useRef(new ClipboardRequestTracker<PendingClipboardDownload>());
     const dragDepthRef = useRef(0);
     const [remoteSize, setRemoteSize] = useState<{ width: number; height: number }>({
       width: rdpConfig.width || 1920,
@@ -564,6 +562,26 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       callbacksRef.current.onClipboardFileTransferStatus?.(transfer?.message ?? null);
     }, []);
 
+    const onClipboardRequestTimeout = useCallback((state: PendingClipboardDownload) => {
+      const bridge = getRemoteDesktopBridge();
+      if (state.saveStreamId && bridge) {
+        void bridge.saveClipboardFile({ action: 'abort', streamId: state.saveStreamId }).catch(() => {});
+      }
+      const message = `Timed out waiting for ${state.file.name} from the remote desktop`;
+      emitClipboardTransfer({
+        id: state.transferId,
+        direction: 'download',
+        phase: 'error',
+        fileName: state.file.name,
+        fileCount: 1,
+        transferredBytes: state.offset,
+        totalBytes: state.totalSize,
+        percent: state.totalSize > 0 ? Math.min(99, Math.round(state.offset * 100 / state.totalSize)) : 0,
+        message,
+        error: message,
+      });
+    }, [emitClipboardTransfer]);
+
     const clearLocalClipboardFiles = useCallback(() => {
       if (uploadedFilesRef.current.length === 0) return;
       uploadedFilesRef.current = [];
@@ -616,7 +634,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         offset: 0,
         saveStreamId: beginRes.streamId,
         lastProgressEmitAt: Date.now(),
-      });
+      }, onClipboardRequestTimeout);
       emitClipboardTransfer({
         id: transferId,
         direction: 'download',
@@ -657,7 +675,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
           error: errMessage,
         });
       }
-    }, [emitClipboardTransfer]);
+    }, [emitClipboardTransfer, onClipboardRequestTimeout]);
 
     const uploadLocalClipboardFiles = useCallback(async (filesInput: FileList | File[]) => {
       const session = sessionRef.current;
@@ -1538,9 +1556,8 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
               'file_contents_response_callback',
               (res: { streamId: number; isError?: boolean; data?: Uint8Array }) => {
                 if (disposed) return;
-                const state = pendingDownloadsRef.current.get(res.streamId);
+                const state = pendingDownloadsRef.current.take(res.streamId);
                 if (!state) return;
-                pendingDownloadsRef.current.delete(res.streamId);
                 const bridge = getRemoteDesktopBridge();
                 const session = sessionRef.current;
 
@@ -1616,7 +1633,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
                     totalSize,
                     offset: 0,
                     lastProgressEmitAt: Date.now(),
-                  });
+                  }, onClipboardRequestTimeout);
                   emitClipboardTransfer({
                     id: state.transferId,
                     direction: 'download',
@@ -1695,7 +1712,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
                     ...state,
                     offset: nextOffset,
                     lastProgressEmitAt: nextProgressEmitAt,
-                  });
+                  }, onClipboardRequestTimeout);
                   try {
                     session.invokeExtension(
                       new mod.Extension('request_file_contents', {
@@ -1837,12 +1854,11 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         if (bridge?.rdpdrCleanup && propsRef.current.sessionId) {
           void bridge.rdpdrCleanup(propsRef.current.sessionId).catch(() => {});
         }
-        for (const pending of pendingDownloads.values()) {
+        for (const pending of pendingDownloads.drain()) {
           if (pending.saveStreamId && bridge) {
             void bridge.saveClipboardFile({ action: 'abort', streamId: pending.saveStreamId }).catch(() => {});
           }
         }
-        pendingDownloads.clear();
         uploadedHighWater.clear();
         uploadedFilesRef.current = [];
         remoteFilesRef.current = { files: [] };

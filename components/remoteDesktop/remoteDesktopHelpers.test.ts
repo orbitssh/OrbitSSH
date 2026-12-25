@@ -16,6 +16,7 @@ import {
   formatTransferBytes,
 } from './remoteDesktopHelpers';
 import { resolveRemoteDesktopConnectionSpec } from '../../domain/remoteDesktop';
+import { resolveRemoteDesktopCertHost, trustKnownRemoteDesktopCert } from './knownRemoteDesktopCerts';
 
 test('formatTransferBytes formats zero, bytes, KB, MB, and GB cleanly', () => {
   assert.equal(formatTransferBytes(0), '0 B');
@@ -260,4 +261,37 @@ test('buildRemoteDesktopStartPayload merges ephemeral extraKnownCertFingerprints
 
   assert.deepEqual(payload.knownCertFingerprints, ['AA:BB:CC:DD']);
   assert.equal(payload.expectedCertFingerprint, undefined);
+});
+
+test('live tunnel payload trusts only the resolved SSH route and inner desktop target', () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
+  });
+  try {
+    const host = {
+      id: 'ssh-gateway', label: 'Gateway', hostname: 'gateway.example', port: 2222,
+      username: 'alice', protocol: 'ssh',
+      rdpConfig: { tunnelViaHostSsh: true, tunnelTargetHost: '10.0.0.10', port: 3389 },
+    } as unknown as Host;
+    const spec = resolveRemoteDesktopConnectionSpec(host, 'rdp', []);
+    const certHost = resolveRemoteDesktopCertHost(spec, host.port, host.id);
+    trustKnownRemoteDesktopCert('rdp', 'gateway.example', 3389, { fingerprintSha256: 'aa:bb' });
+    trustKnownRemoteDesktopCert('rdp', '10.0.0.10', 3389, { fingerprintSha256: 'aa:bb' });
+    const toPayload = (selected: Host, selectedSpec = resolveRemoteDesktopConnectionSpec(selected, 'rdp', [])) =>
+      buildRemoteDesktopStartPayload({
+        sessionId: 'test', host: selected, spec: selectedSpec,
+        credentials: { username: 'alice', password: 'dummy', domain: '' }, keys: [], identities: [],
+      });
+    assert.deepEqual(toPayload(host).knownCertFingerprints, []);
+    trustKnownRemoteDesktopCert('rdp', certHost, 3389, { fingerprintSha256: 'cc:dd' });
+    assert.equal(toPayload(host).expectedCertFingerprint, 'CC:DD');
+    const other = { ...host, rdpConfig: { ...host.rdpConfig, tunnelTargetHost: '10.0.0.11' } } as Host;
+    assert.deepEqual(toPayload(other).knownCertFingerprints, []);
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  }
 });

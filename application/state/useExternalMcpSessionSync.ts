@@ -19,43 +19,89 @@ type UseExternalMcpSessionSyncOptions = {
 
 export function createLatestPayloadSync<T>(
   send: (payload: T) => Promise<unknown>,
+  retryDelaysMs: readonly number[] = [100, 500, 1_500],
 ) {
-  let desired: { serialized: string; payload: T } | null = null;
-  let acknowledged = '';
+  type Desired = { serialized: string; payload: T };
+  let desired: Desired | null = null;
+  let acknowledged: string | null = null;
   let inFlight: Promise<void> | null = null;
+  let wakeRetry: (() => void) | null = null;
   let cancelled = false;
 
+  const waitForRetry = (delay: number): Promise<void> => new Promise((resolve) => {
+    const wake = () => {
+      clearTimeout(timer);
+      if (wakeRetry === wake) wakeRetry = null;
+      resolve();
+    };
+    const timer = setTimeout(wake, delay);
+    wakeRetry = wake;
+  });
+
   const pump = async () => {
-    while (!cancelled && desired && desired.serialized !== acknowledged) {
-      const target = desired;
-      try {
-        const result = await send(target.payload);
+    let lastFailedTarget: Desired | null = null;
+    let retryIndex = 0;
+    try {
+      while (!cancelled && desired && desired.serialized !== acknowledged) {
+        const target = desired;
+        if (lastFailedTarget !== target) {
+          lastFailedTarget = target;
+          retryIndex = 0;
+        }
+        let ok = false;
+        try {
+          const result = await send(target.payload);
+          ok = !(result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false);
+        } catch {
+          // Unknown outcome; the current desired payload remains dirty.
+        }
         if (cancelled) break;
-        if (result && typeof result === 'object' && 'ok' in result && (result as { ok?: boolean }).ok === false) {
-          if (desired === target) break;
+        if (ok) {
+          acknowledged = target.serialized;
           continue;
         }
-        acknowledged = target.serialized;
-      } catch {
-        if (desired === target) break;
+        // An IPC failure may have happened after applying the payload. Even a
+        // revert to the last acknowledged value must be sent again.
+        acknowledged = null;
+        if (desired !== target) continue;
+        if (retryIndex >= retryDelaysMs.length) break;
+        await waitForRetry(retryDelaysMs[retryIndex++]);
       }
+    } finally {
+      // Release ownership in the same synchronous step as the final dirty
+      // check. An intervening push must never attach to a completed pump.
+      inFlight = null;
     }
+  };
+
+  const ensurePump = (): Promise<void> => {
+    if (cancelled) return Promise.resolve();
+    if (inFlight) return inFlight;
+    let settle!: () => void;
+    const pending = new Promise<void>((resolve) => { settle = resolve; });
+    // Establish ownership before invoking send; even a synchronous reentrant
+    // push must join this pump instead of starting another in parallel.
+    inFlight = pending;
+    void pump().then(settle, settle);
+    return pending;
   };
 
   return {
     push(payload: T, serialized = JSON.stringify(payload)): Promise<void> {
       if (cancelled) return Promise.resolve();
-      desired = { payload, serialized };
-      if (!inFlight) {
-        inFlight = pump().finally(() => {
-          inFlight = null;
-        });
+      if (!desired || desired.serialized !== serialized) {
+        desired = { payload, serialized };
+        wakeRetry?.();
       }
-      return inFlight;
+      return ensurePump();
     },
+    // Bounded automatic retries avoid an endless retry loop on a permanently
+    // unavailable bridge. An online event (or subsequent push) retries dirty state.
+    retryPending: ensurePump,
     cancel(): void {
       cancelled = true;
       desired = null;
+      wakeRetry?.();
     },
   };
 }
@@ -116,6 +162,21 @@ export function useExternalMcpSessionSync({
 
   const liveSyncRef = useRef<ReturnType<typeof createLatestPayloadSync<typeof payload>> | null>(null);
   const externalSyncRef = useRef<ReturnType<typeof createLatestPayloadSync<typeof payload>> | null>(null);
+
+  useEffect(() => {
+    const retryOnOnline = () => {
+      void liveSyncRef.current?.retryPending();
+      if (readExternalMcpStoredEnabled()) void externalSyncRef.current?.retryPending();
+    };
+    window.addEventListener('online', retryOnOnline);
+    return () => {
+      window.removeEventListener('online', retryOnOnline);
+      liveSyncRef.current?.cancel();
+      liveSyncRef.current = null;
+      externalSyncRef.current?.cancel();
+      externalSyncRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isMainAppWindow()) return;

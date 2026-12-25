@@ -487,6 +487,7 @@ export const enAiMessages: Messages = {
   "ai.privacy.applying": "Applying...",
   "ai.privacy.applied": "AI privacy settings applied. Start a new managed conversation and reconnect external MCP clients.",
   "ai.privacy.failed": "AI privacy settings were not applied.",
+  "ai.privacy.requestFailed": "AI privacy protection could not complete this request. Check privacy settings and refresh the balance before retrying.",
   'ai.externalMcp.http.title': 'Streamable HTTP',
   'ai.externalMcp.http.description': 'Serve the same External MCP tools over Streamable HTTP for clients that cannot launch the stdio CLI, such as Codex inside WSL. Off by default.',
   'ai.externalMcp.http.enable': 'Enable HTTP',

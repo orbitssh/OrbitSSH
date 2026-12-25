@@ -89,6 +89,9 @@ const getProtocolInfo = (
     host: Host,
     protocolOverride?: 'ssh' | 'rdp' | 'vnc',
 ): { i18nKey: string; fallbackLabel?: string; showPort: boolean; port: number } => {
+    if (protocolOverride === 'ssh') {
+        return { i18nKey: 'terminal.connection.protocol.ssh', showPort: true, port: host.port || 22 };
+    }
     if (protocolOverride === 'rdp') {
         return {
             i18nKey: '',

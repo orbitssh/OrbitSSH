@@ -83,7 +83,11 @@ test('protected sync does not apply anything if storage cannot persist its inter
   const storage = globalThis.localStorage;
   const originalSetItem = storage.setItem;
   t.after(() => { storage.setItem = originalSetItem; });
-  storage.setItem = () => { throw new DOMException('No storage space', 'QuotaExceededError'); };
+  const { STORAGE_KEY_VAULT_APPLY_IN_PROGRESS } = await import('../infrastructure/config/storageKeys.ts');
+  storage.setItem = (key, value) => {
+    if (key === STORAGE_KEY_VAULT_APPLY_IN_PROGRESS) throw new DOMException('No storage space', 'QuotaExceededError');
+    originalSetItem(key, value);
+  };
   let applied = false;
 
   await assert.rejects(() => applyProtectedSyncPayload({
@@ -173,20 +177,24 @@ for (const localRestore of [false, true]) {
 
 function installBackupLocks(t: TestContext) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  let readers = 0;
-  let writer: Promise<void> | null = null;
+  const held = new Map<string, { readers: number; writer: Promise<void> | null }>();
   const locks = {
-    async request(_name: string, options: { mode: string; ifAvailable?: boolean }, callback: (lock: object | null) => Promise<unknown>) {
+    async request(name: string, options: { mode: string; ifAvailable?: boolean }, callback: (lock: object | null) => Promise<unknown>) {
+      let state = held.get(name);
+      if (!state) { state = { readers: 0, writer: null }; held.set(name, state); }
       if (options.mode === 'shared') {
-        if (writer) await writer;
-        readers += 1;
-        try { return await callback({}); } finally { readers -= 1; }
+        if (state.writer) await state.writer;
+        state.readers += 1;
+        try { return await callback({}); } finally { state.readers -= 1; }
       }
-      assert.equal(options.ifAvailable, true, 'cleanup must refuse rather than queue behind a restore');
-      if (readers || writer) return callback(null);
+      assert.equal(options.ifAvailable, true, 'exclusive operations must refuse rather than queue behind a restore');
+      if (state.readers || state.writer) return callback(null);
       let release!: () => void;
-      writer = new Promise<void>((resolve) => { release = resolve; });
-      try { return await callback({}); } finally { writer = null; release(); }
+      state.writer = new Promise<void>((resolve) => { release = resolve; });
+      try { return await callback({}); } finally { state.writer = null; release(); }
+    },
+    async query() {
+      return { held: [...held.entries()].filter(([, state]) => state.readers || state.writer).map(([name]) => ({ name })), pending: [] };
     },
   };
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { locks } });
@@ -214,7 +222,10 @@ test('cleanup refuses while another restore is applying, including nested restor
   let entered!: () => void;
   const active = new Promise<void>((resolve) => { entered = resolve; });
   const gate = new Promise<void>((resolve) => { finish = resolve; });
-  const restoring = withRestoreBarrier(() => withRestoreBarrier(async () => { entered(); await gate; }));
+  const restoring = withRestoreBarrier((scope) => withRestoreBarrier(async () => {
+    entered();
+    await gate;
+  }, undefined, scope));
   await active;
   try {
     await assert.rejects(clearLocalVaultBackups(), LocalVaultBackupBusyError);
@@ -255,4 +266,130 @@ test('cleanup retains recovery backups after an interrupted protected apply', as
   localStorageValues.set(STORAGE_KEY_VAULT_APPLY_IN_PROGRESS, JSON.stringify({ startedAt: Date.now(), protectiveBackupId: 'recovery' }));
   await assert.rejects(clearLocalVaultBackups(), LocalVaultBackupBusyError);
   assert.equal(clears, 0);
+});
+
+test('concurrent protected restores reject before touching the other operation marker', async (t) => {
+  installBackupLocks(t);
+  const { VaultRestoreBusyError, isVaultRestoreInProgress } = await import('./localVaultBackups.ts');
+  const { STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL } = await import('../infrastructure/config/storageKeys.ts');
+  let entered!: () => void;
+  let finish!: () => void;
+  const running = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  const first = applyProtectedSyncPayload({
+    buildPreApplyPayload: emptyPayload,
+    translateProtectiveBackupFailure: (message) => message,
+    applyPayload: async () => { entered(); await gate; },
+  });
+  await running;
+  try {
+    const marker = readInterruptedVaultApply();
+    const deadline = localStorageValues.get(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL);
+    assert.ok(marker);
+    assert.ok(Number(deadline) > Date.now());
+    let secondApplied = false;
+    const second = {
+      buildPreApplyPayload: emptyPayload,
+      translateProtectiveBackupFailure: (message: string) => message,
+      applyPayload: () => { secondApplied = true; },
+    };
+    await assert.rejects(() => applyProtectedSyncPayload(second), VaultRestoreBusyError);
+    assert.equal(secondApplied, false);
+    assert.deepEqual(readInterruptedVaultApply(), marker);
+    assert.equal(localStorageValues.get(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL), deadline);
+    assert.equal(await isVaultRestoreInProgress(), true);
+  } finally {
+    finish();
+    await first;
+  }
+  assert.equal(readInterruptedVaultApply(), null);
+  assert.equal(await isVaultRestoreInProgress(), false);
+  await applyProtectedSyncPayload({
+    buildPreApplyPayload: emptyPayload,
+    translateProtectiveBackupFailure: (message) => message,
+    applyPayload: () => {},
+  });
+});
+
+test('an explicitly nested protected apply retains its outer restore barrier', async (t) => {
+  installBackupLocks(t);
+  const { withRestoreBarrier, VaultRestoreBusyError, isVaultRestoreInProgress } = await import('./localVaultBackups.ts');
+  const { STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL } = await import('../infrastructure/config/storageKeys.ts');
+  let staleScope: Parameters<Parameters<typeof withRestoreBarrier>[0]>[0] | undefined;
+  await withRestoreBarrier(async (scope) => {
+    staleScope = scope;
+    await applyProtectedSyncPayload({
+      restoreScope: scope,
+      buildPreApplyPayload: emptyPayload,
+      translateProtectiveBackupFailure: (message) => message,
+      applyPayload: async () => {
+        assert.ok(readInterruptedVaultApply());
+        // Even the same owner cannot start a second destructive apply while
+        // the first owns the interruption marker.
+        await assert.rejects(() => applyProtectedSyncPayload({
+          restoreScope: scope,
+          buildPreApplyPayload: emptyPayload,
+          translateProtectiveBackupFailure: (message) => message,
+          applyPayload: () => assert.fail('must not overwrite the marker'),
+        }), VaultRestoreBusyError);
+      },
+    });
+    assert.equal(readInterruptedVaultApply(), null);
+    assert.ok(Number(localStorageValues.get(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL)) > Date.now());
+    assert.equal(await isVaultRestoreInProgress(), true);
+  });
+  assert.equal(await isVaultRestoreInProgress(), false);
+  assert.ok(staleScope);
+  await assert.rejects(() => withRestoreBarrier(async () => {}, undefined, staleScope), VaultRestoreBusyError);
+});
+
+test('another window checks the held operation lock even if its heartbeat deadline expired', async (t) => {
+  installBackupLocks(t);
+  const { isVaultRestoreInProgress } = await import('./localVaultBackups.ts');
+  const { STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL } = await import('../infrastructure/config/storageKeys.ts');
+  const expired = String(Date.now() - 1_000);
+  localStorageValues.set(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL, expired);
+  await navigator.locks.request('netcatty:vault-restore-operation', { mode: 'exclusive', ifAvailable: true }, async () => {
+    assert.equal(await isVaultRestoreInProgress(), true);
+  });
+  assert.equal(await isVaultRestoreInProgress(), false);
+  assert.equal(localStorageValues.get(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL), expired, 'a reader never clears another owner deadline');
+});
+
+test('restore rejects if storage cannot establish the initial barrier', async (t) => {
+  const { STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL } = await import('../infrastructure/config/storageKeys.ts');
+  const { withRestoreBarrier } = await import('./localVaultBackups.ts');
+  const storage = globalThis.localStorage;
+  const original = storage.setItem;
+  t.after(() => { storage.setItem = original; });
+  storage.setItem = (key, value) => {
+    if (key === STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL) throw new DOMException('No storage space', 'QuotaExceededError');
+    original(key, value);
+  };
+  await assert.rejects(() => withRestoreBarrier(async () => assert.fail('must not begin restore')), /restore barrier/);
+  assert.equal(readInterruptedVaultApply(), null);
+});
+
+test('an accidentally detached nested helper cannot outlive the outer barrier', async (t) => {
+  installBackupLocks(t);
+  const { withRestoreBarrier, isVaultRestoreInProgress } = await import('./localVaultBackups.ts');
+  let nested!: Promise<void>;
+  let entered!: () => void;
+  let finish!: () => void;
+  const running = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { finish = resolve; });
+  let outerFinished = false;
+  const outer = withRestoreBarrier(async (scope) => {
+    nested = withRestoreBarrier(async () => { entered(); await gate; }, undefined, scope);
+  }).then(() => { outerFinished = true; });
+  await running;
+  try {
+    assert.equal(outerFinished, false);
+    assert.equal(await isVaultRestoreInProgress(), true);
+  } finally {
+    finish();
+    await nested;
+    await outer;
+  }
+  assert.equal(await isVaultRestoreInProgress(), false);
 });

@@ -12,6 +12,7 @@ const script = path.resolve(__dirname, "fetch-et-binaries.cjs");
 const execFileAsync = promisify(execFile);
 const {
   parseEtBinRepository,
+  fetchSums,
   replaceDir,
   resolveHostTarget,
   resolveTarArchiveInvocation,
@@ -60,13 +61,20 @@ async function serveAssets(t, assets) {
 test("fetch-et-binaries defaults to the dedicated et binary repository", () => {
   assert.deepEqual(parseEtBinRepository({}), { owner: "binaricat", repo: "Netcatty-et-bin" });
   assert.deepEqual(parseEtBinRepository({ GITHUB_REPOSITORY: "owner/project" }), {
-    owner: "owner",
+    owner: "binaricat",
     repo: "Netcatty-et-bin",
   });
   assert.deepEqual(
     parseEtBinRepository({ GITHUB_REPOSITORY: "owner/project", ET_BIN_OWNER: "bin", ET_BIN_REPO: "binaries" }),
     { owner: "bin", repo: "binaries" },
   );
+});
+
+test("pinned manifest digest rejects substitutions even with allowUnverified", async (t) => {
+  const bytes = Buffer.from("80".repeat(32) + "  et-linux-x64.tar.gz\n");
+  const baseUrl = await serveAssets(t, { SHA256SUMS: bytes });
+  assert.equal((await fetchSums(baseUrl, { expectedDigest: sha256(bytes) })).get("et-linux-x64.tar.gz"), "80".repeat(32));
+  await assert.rejects(fetchSums(baseUrl, { expectedDigest: "0".repeat(64), allowUnverified: true }), /digest does not match pinned manifest/);
 });
 
 test("resolveHostTarget maps the local platform to the bundled target", () => {

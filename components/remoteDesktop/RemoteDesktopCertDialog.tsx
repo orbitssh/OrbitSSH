@@ -25,12 +25,16 @@ import {
 export interface RemoteDesktopCertDialogProps {
   event: RemoteDesktopCertVerifyEvent;
   previousFingerprint: string | null;
+  routeLabel?: string;
+  saveError?: string;
   onDecision: (decision: RemoteDesktopCertDecisionValue) => void;
 }
 
 export const RemoteDesktopCertDialog: React.FC<RemoteDesktopCertDialogProps> = ({
   event,
   previousFingerprint,
+  routeLabel,
+  saveError,
   onDecision,
 }) => {
   const { t } = useI18n();
@@ -88,6 +92,11 @@ export const RemoteDesktopCertDialog: React.FC<RemoteDesktopCertDialogProps> = (
               <div className="truncate font-mono text-[11px] text-muted-foreground">
                 {event.host}:{event.port}
               </div>
+              {routeLabel && (
+                <div title={routeLabel} className="truncate font-mono text-[11px] text-muted-foreground">
+                  {routeLabel}
+                </div>
+              )}
             </div>
           </div>
           <div
@@ -235,6 +244,9 @@ export const RemoteDesktopCertDialog: React.FC<RemoteDesktopCertDialogProps> = (
           )}
         </div>
 
+        {saveError && (
+          <p role="alert" className="px-5 pb-2 text-xs text-destructive">{saveError}</p>
+        )}
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border/60 px-5 py-3">
           <Button
             type="button"

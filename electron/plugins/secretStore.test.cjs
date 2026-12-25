@@ -420,66 +420,71 @@ test("unbind deletes owner map markers and blocks legacy re-promotion", (context
   database.close();
 });
 
-test("failed restoreOverwrite keeps stash for retry", (context) => {
+test("failed staged transaction leaves both candidate and committed credential for retry", (context) => {
   const database = createDatabase(context);
-  let failEncrypt = false;
-  const safeStorage = {
-    isEncryptionAvailable: () => true,
-    encryptString: (value) => {
-      if (failEncrypt) return Buffer.alloc(0);
-      return Buffer.from(`sealed:${Buffer.from(value).toString("base64")}`);
-    },
-    decryptString: (value) => {
-      const encoded = value.toString().slice("sealed:".length);
-      return Buffer.from(encoded, "base64").toString();
-    },
-  };
-  const store = new PluginSecretStore({ database, safeStorage });
+  const store = new PluginSecretStore({ database, safeStorage: fakeSafeStorage() });
   const first = store.set("com.example", "sync-credential", "good-password");
-  store.set("com.example", "sync-credential", "bad-password", { stashPrevious: true });
-  failEncrypt = true;
-  assert.throws(
-    () => store.restoreOverwrite("com.example", "sync-credential"),
-    (error) => error.code === RPC_ERRORS.unavailable,
-  );
-  failEncrypt = false;
+  const pending = store.set("com.example", "sync-credential", "bad-password", { stashPrevious: true });
+  const finish = database.finishStagedSyncSecrets.bind(database);
+  database.finishStagedSyncSecrets = () => { throw new Error("storage unavailable"); };
+  assert.throws(() => store.restoreOverwrite("com.example", "sync-credential"), /storage unavailable/);
+  assert.equal(store.resolve("com.example", first), "good-password");
+  assert.equal(store.resolve("com.example", pending), "bad-password");
+  database.finishStagedSyncSecrets = finish;
   assert.equal(store.restoreOverwrite("com.example", "sync-credential"), true);
   assert.equal(store.resolve("com.example", first), "good-password");
   database.close();
 });
 
-test("existing overwrite stash is preserved across retry puts and cleared by prefix delete", (context) => {
+test("candidate retry never changes committed original and prefix delete clears candidates", (context) => {
   const database = createDatabase(context);
-  let failEncrypt = false;
-  const safeStorage = {
-    isEncryptionAvailable: () => true,
-    encryptString: (value) => {
-      if (failEncrypt) return Buffer.alloc(0);
-      return Buffer.from(`sealed:${Buffer.from(value).toString("base64")}`);
-    },
-    decryptString: (value) => {
-      const encoded = value.toString().slice("sealed:".length);
-      return Buffer.from(encoded, "base64").toString();
-    },
-  };
-  const store = new PluginSecretStore({ database, safeStorage });
+  const store = new PluginSecretStore({ database, safeStorage: fakeSafeStorage() });
   const first = store.set("com.example", "sync-credential", "good-password");
   store.set("com.example", "sync-credential", "bad-password", { stashPrevious: true });
-  failEncrypt = true;
-  assert.throws(
-    () => store.restoreOverwrite("com.example", "sync-credential"),
-    (error) => error.code === RPC_ERRORS.unavailable,
-  );
-  failEncrypt = false;
-  // Retry put must not replace the original good-password stash with bad-password.
   store.set("com.example", "sync-credential", "worse-password", { stashPrevious: true });
+  assert.equal(store.resolve("com.example", first), "good-password");
   assert.equal(store.restoreOverwrite("com.example", "sync-credential"), true);
   assert.equal(store.resolve("com.example", first), "good-password");
-
   store.set("com.example", "sync-credential", "temp", { stashPrevious: true });
   store.deleteByKeyPrefix("com.example", "sync-credential");
   assert.equal(store.restoreOverwrite("com.example", "sync-credential"), false);
   assert.equal(store.getReference("com.example", "sync-credential"), undefined);
+  database.close();
+});
+
+test("reopening the SQLite database recovers multi-key sync staging by the saved reference", context => {
+  let database = createDatabase(context);
+  const filename = database.databasePath;
+  const safeStorage = fakeSafeStorage();
+  const plugin = "com.example"; const providerId = "com.example.sync";
+  const stageOpts = { stashPrevious: true, providerId, actor: "1" };
+  let store = new PluginSecretStore({ database, safeStorage });
+  const old = store.set(plugin, "sync-credential", "old-password");
+  const oldToken = store.set(plugin, "sync-credential:token", "old-token");
+  const candidate = store.set(plugin, "sync-credential", "new-password", stageOpts);
+  store.set(plugin, "sync-credential:token", "new-token", stageOpts);
+  assert.equal(store.getPlaintext(plugin, "sync-credential:token"), "new-token");
+  assert.equal(store.resolve(plugin, oldToken), "old-token");
+  assert.throws(() => store.reconcileSyncStaging(plugin, providerId, old, "2"), /in progress/);
+  database.close();
+  database = new PluginDatabase(filename);
+  store = new PluginSecretStore({ database, safeStorage });
+  assert.equal(store.resolve(plugin, old), "old-password");
+  assert.equal(store.getPlaintext(plugin, "sync-credential:token"), "old-token");
+  assert.equal(store.resolve(plugin, candidate), "new-password");
+  store.reconcileSyncStaging(plugin, providerId, old, "2");
+  assert.equal(database.listStagedSyncSecrets(plugin).length, 0);
+  assert.equal(store.getPlaintext(plugin, "sync-credential:token"), "old-token");
+  const accepted = store.set(plugin, "sync-credential", "accepted", stageOpts);
+  store.set(plugin, "sync-credential:token", "accepted-token", stageOpts);
+  database.close();
+  database = new PluginDatabase(filename);
+  store = new PluginSecretStore({ database, safeStorage });
+  store.reconcileSyncStaging(plugin, providerId, accepted, "2");
+  assert.equal(database.listStagedSyncSecrets(plugin).length, 0);
+  assert.equal(store.resolve(plugin, accepted), "accepted");
+  assert.equal(store.getPlaintext(plugin, "sync-credential:token"), "accepted-token");
+  assert.throws(() => store.resolve("com.other", accepted), /not found/);
   database.close();
 });
 

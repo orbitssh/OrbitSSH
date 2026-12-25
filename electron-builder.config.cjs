@@ -3,6 +3,9 @@ const { etExtraResources } = require('./scripts/et-extra-resources.cjs');
 const releaseRepository = require('./infrastructure/config/releaseRepository.json');
 const nodeProcess = require('node:process');
 const processEnv = nodeProcess.env;
+const macTestBuild = processEnv.ORBITSSH_MAC_TEST_BUILD === '1';
+const macReleaseBuild = processEnv.ORBITSSH_MAC_RELEASE_BUILD === '1';
+if (macTestBuild && macReleaseBuild) throw new Error('Conflicting macOS build modes');
 const includeWindowsHelloHelper = processEnv.NETCATTY_SKIP_WINDOWS_HELLO_HELPER !== '1';
 
 // IronRDP WASM and the AudioWorklet script are bundled into dist/ by Vite, so
@@ -357,8 +360,11 @@ module.exports = {
             }
         ],
         category: 'public.app-category.developer-tools',
-        hardenedRuntime: true,
-        notarize: true,
+        // Explicit ad-hoc CI artifacts are not notarized and are never released.
+        ...(macTestBuild ? { identity: '-' } : {}),
+        ...(macReleaseBuild ? { forceCodeSigning: true } : {}),
+        hardenedRuntime: !macTestBuild,
+        notarize: !macTestBuild,
         entitlements: 'electron/entitlements.mac.plist',
         entitlementsInherit: 'electron/entitlements.mac.plist',
         extendInfo: {
@@ -425,6 +431,8 @@ module.exports = {
         shortcutName: 'OrbitSSH'
     },
     linux: {
+        executableName: 'orbitssh',
+        maintainer: 'OrbitSSH contributors <333259354+orbitssh@users.noreply.github.com>',
         // Linux .deb/.rpm/AppImage icons come from build/icons/* (see
         // scripts/generate-linux-icons.sh). Point at the icons directory
         // under buildResources — electron-builder still falls back to the

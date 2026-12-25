@@ -30,7 +30,17 @@ function createExternalWindowApi(ctx) {
       const { backgroundColor, appIcon, getAppIcon } = options;
       const icon = resolveAppIconFromOptions(options);
       const electron = require("electron");
-      const { BrowserWindow, screen } = electron;
+      const { BrowserWindow, screen, session } = electron;
+      const partition = "persist:netcatty-fallback-browser";
+      // Electron permission handlers are session-specific. The isolated
+      // partition must deny all website access to native capabilities rather
+      // than inheriting Chromium's defaults. Install before creating/loading
+      // any window, including recursively opened fallback popups.
+      const fallbackSession = session.fromPartition(partition);
+      fallbackSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+      fallbackSession.setPermissionCheckHandler(() => false);
+      fallbackSession.setDevicePermissionHandler?.(() => false);
+      fallbackSession.setDisplayMediaRequestHandler?.((_request, callback) => callback({}));
     
       // Size and center relative to the main window when possible.
       let bounds = { width: 1100, height: 740 };
@@ -66,7 +76,7 @@ function createExternalWindowApi(ctx) {
           spellcheck: false,
           webSecurity: true,
           // Isolated session so users' browsing does not mix with main app state.
-          partition: "persist:netcatty-fallback-browser",
+          partition,
         },
       });
     

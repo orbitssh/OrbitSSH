@@ -129,60 +129,74 @@ function createWorkspaceProtectionCoordinator({
       rerunRequested = true;
       return inFlight;
     }
-    const work = (async () => {
-      while (!disposed) {
-        rerunRequested = false;
-        clearTimers();
-        const entries = store.list();
-        if (entries.length === 0) {
-          hasKnownPending = false;
-          attemptIndex = 0;
-          return true;
-        }
-        hasKnownPending = true;
-        for (const entry of entries) {
-          if (disposed) return false;
-          const completed = await service.activate(entry.ticket).catch(() => false);
-          if (completed === true) {
-            store.remove(entry.id);
+    // Defer the first queue read until inFlight is assigned, then clear
+    // ownership in the same turn that the worker exits. An empty worker
+    // cannot leave an already-resolved promise available for a new ticket.
+    const work = Promise.resolve().then(async () => {
+      try {
+        while (!disposed) {
+          rerunRequested = false;
+          clearTimers();
+          const entries = store.list();
+          if (entries.length === 0) {
+            hasKnownPending = false;
+            attemptIndex = 0;
+            return true;
+          }
+          hasKnownPending = true;
+          for (const entry of entries) {
+            if (disposed) return false;
+            const completed = await service.activate(entry.ticket).catch(() => false);
+            if (completed === true) {
+              store.remove(entry.id);
+            }
+          }
+          const remaining = store.list();
+          if (remaining.length === 0) {
+            hasKnownPending = false;
+            attemptIndex = 0;
+            if (!rerunRequested) return true;
+            continue;
+          }
+          hasKnownPending = true;
+          if (!rerunRequested) {
+            scheduleNextRetry();
+            return false;
           }
         }
-        const remaining = store.list();
-        if (remaining.length === 0) {
-          hasKnownPending = false;
-          attemptIndex = 0;
-          if (!rerunRequested) return true;
-          continue;
-        }
-        hasKnownPending = true;
-        if (!rerunRequested) {
-          scheduleNextRetry();
-          return false;
-        }
+        return store.list().length === 0;
+      } finally {
+        inFlight = null;
       }
-      return store.list().length === 0;
-    })();
-    // An empty queue completes synchronously, before inFlight is assigned.
+    });
     inFlight = work;
-    const clear = () => { if (inFlight === work) inFlight = null; };
-    work.then(clear, clear);
     return work;
   }
 
   function nudge() {
-    if (disposed || !hasKnownPending) return Promise.resolve(true);
+    if (disposed || (!hasKnownPending && store.list().length === 0)) return Promise.resolve(true);
+    hasKnownPending = true;
     attemptIndex = 0;
     return flush();
   }
 
   async function ensureCleared() {
-    if (disposed) return;
+    if (disposed) {
+      if (store.list().length > 0) throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
+      return;
+    }
     if (!hasKnownPending && store.list().length === 0) return;
     hasKnownPending = true;
     attemptIndex = 0;
-    const cleared = await flush();
-    if (!cleared) {
-      throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
+    for (;;) {
+      const cleared = await flush();
+      if (!cleared) {
+        throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
+      }
+      // A new handoff can arrive while the preceding promise resolves.
+      // The sync barrier must verify the actual queue before allowing a push.
+      if (store.list().length === 0) return;
+      if (disposed) throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
     }
   }
 

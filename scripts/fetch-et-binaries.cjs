@@ -16,7 +16,7 @@
 //   ET_BIN_RELEASE  — release tag in ${ET_BIN_OWNER}/${ET_BIN_REPO}.
 //                     Skip the whole step if unset (printed as a notice so
 //                     the build doesn't silently miss the bundling).
-//   ET_BIN_OWNER    — defaults to the GITHUB_REPOSITORY owner, or 'binaricat'
+//   ET_BIN_OWNER    — defaults to the upstream owner 'binaricat'
 //   ET_BIN_REPO     — default 'Netcatty-et-bin' (a dedicated binary
 //                     repository so the client repo stays source-only).
 //   ET_BIN_BASE_URL — full override (e.g. for staging / local mirror).
@@ -31,7 +31,12 @@ const https = require("node:https");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
-const { main: resolveEtBinRelease } = require("./resolve-et-bin-release.cjs");
+const { main: resolveEtBinRelease, parseRepository: parseEtBinRepository } = require("./resolve-et-bin-release.cjs");
+
+// Pin the manifest for the known upstream CI dependency independently of the
+// download URL. Other explicitly selected releases still require SHA256SUMS.
+const PINNED_UPSTREAM_RELEASE = "et-bin-6.2.10-1";
+const PINNED_UPSTREAM_SUMS = "9bc6a2cb44abe6c3059c7a973164ae1d7ae52e9eb62a48bd6bc6a8e20c309ae6";
 
 const ROOT = path.resolve(__dirname, "..");
 const DEFAULT_RES_DIR = path.join(ROOT, "resources", "et");
@@ -90,12 +95,15 @@ function parseSums(text) {
   return map;
 }
 
-async function fetchSums(baseUrl, { allowUnverified = false } = {}) {
+async function fetchSums(baseUrl, { allowUnverified = false, expectedDigest } = {}) {
   try {
     const buf = await follow(`${baseUrl}/SHA256SUMS`);
+    if (expectedDigest && crypto.createHash("sha256").update(buf).digest("hex") !== expectedDigest) {
+      throw new Error("SHA256SUMS digest does not match pinned manifest");
+    }
     return parseSums(buf.toString("utf8"));
   } catch (err) {
-    if (allowUnverified) {
+    if (allowUnverified && !expectedDigest) {
       warn(`could not fetch SHA256SUMS from ${baseUrl} (${err.message})`);
       return new Map();
     }
@@ -141,14 +149,6 @@ function chmodExecutable(filePath) {
   if (process.platform !== "win32" && fs.existsSync(filePath) && !fs.lstatSync(filePath).isSymbolicLink()) {
     try { fs.chmodSync(filePath, 0o755); } catch { /* ignore */ }
   }
-}
-
-function parseEtBinRepository(env) {
-  const githubOwner = (env.GITHUB_REPOSITORY || "").split("/")[0];
-  return {
-    owner: env.ET_BIN_OWNER || githubOwner || "binaricat",
-    repo: env.ET_BIN_REPO || "Netcatty-et-bin",
-  };
 }
 
 function resolveHostTarget(opts = {}) {
@@ -313,14 +313,19 @@ async function main(argv = process.argv.slice(2), env = process.env) {
   const archFilter = hostTarget?.arch || archArg;
 
   log(`release=${release} owner=${owner} repo=${repo}`);
-  const sums = await fetchSums(baseUrl, { allowUnverified });
+  const pinned = !env.ET_BIN_BASE_URL && owner === "binaricat" &&
+    repo === "Netcatty-et-bin" && release === PINNED_UPSTREAM_RELEASE;
+  const sums = await fetchSums(baseUrl, {
+    allowUnverified,
+    expectedDigest: pinned ? PINNED_UPSTREAM_SUMS : undefined,
+  });
   let ok = 0;
   let total = 0;
   for (const target of TARGETS) {
     if (platformFilter && target.platform !== platformFilter) continue;
     if (archFilter && target.arch !== archFilter) continue;
     total += 1;
-    if (await fetchOne(target, sums, { baseUrl, resDir, allowUnverified })) ok += 1;
+    if (await fetchOne(target, sums, { baseUrl, resDir, allowUnverified: allowUnverified && !pinned })) ok += 1;
   }
   log(`done - ${ok}/${total} binaries written`);
   if (ok < total) throw new Error(`only wrote ${ok}/${total} requested binaries`);
@@ -341,6 +346,7 @@ module.exports = {
   resolveHostTarget,
   resolveTarArchiveInvocation,
   parseSums,
+  fetchSums,
   validateTarEntries,
   assertExtractedTreeSafe,
   unpackTarGz,

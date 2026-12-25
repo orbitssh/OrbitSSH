@@ -1,5 +1,5 @@
 import { STORAGE_KEY_KNOWN_REMOTE_DESKTOP_CERTS } from '../../infrastructure/config/storageKeys';
-import type { RemoteDesktopProtocol } from '../../domain/remoteDesktop';
+import type { RemoteDesktopConnectionSpec, RemoteDesktopProtocol } from '../../domain/remoteDesktop';
 
 // Mirrors LOCAL_STORAGE_ADAPTER_CHANGED_EVENT from infrastructure/persistence/localStorageAdapter.ts
 // without violating the component -> infrastructure/persistence lint boundary.
@@ -34,13 +34,16 @@ function readRawStorage(key: string): unknown {
   }
 }
 
-function writeRawStorage(key: string, value: unknown): void {
-  if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) return;
+function writeRawStorage(key: string, value: unknown): boolean {
+  if (typeof globalThis === 'undefined' || !('localStorage' in globalThis)) return false;
   try {
-    globalThis.localStorage.setItem(key, JSON.stringify(value));
+    const serialized = JSON.stringify(value);
+    globalThis.localStorage.setItem(key, serialized);
+    if (globalThis.localStorage.getItem(key) !== serialized) return false;
     dispatchKnownCertsChanged();
+    return true;
   } catch {
-    // Ignore quota / private mode storage errors
+    return false;
   }
 }
 
@@ -87,6 +90,22 @@ export function normalizeCertFingerprint(fingerprint: string): string {
     return pairs.join(':');
   }
   return cleaned;
+}
+
+// Legacy entries have no route metadata: the probe used the SSH gateway while
+// the live connection could store the inner host. Neither identifies a
+// tunnel reliably; do not silently promote an old pin to any new route.
+// Leave the legacy entries available for review/removal and explicitly
+// re-confirm the certificate once. The route key is not a network address.
+export function resolveRemoteDesktopCertHost(
+  spec: Pick<RemoteDesktopConnectionSpec, 'hostname' | 'hostHostname' | 'tunnelViaHostSsh'>,
+  sshPort?: number,
+  sshScope?: string,
+): string {
+  const segment = (value: string) => encodeURIComponent(value.trim().toLowerCase());
+  if (!spec.tunnelViaHostSsh) return 'route-v2/direct/' + segment(spec.hostname);
+  const gatewayPort = Number.isInteger(sshPort) && sshPort! > 0 && sshPort! <= 65535 ? sshPort! : 22;
+  return ['route-v2/ssh', segment(spec.hostHostname), gatewayPort, segment(spec.hostname), segment(sshScope || '')].join('/');
 }
 
 export function getRemoteDesktopCertKey(
@@ -154,8 +173,8 @@ export function readKnownRemoteDesktopCerts(): RemoteDesktopCertMap {
   return result;
 }
 
-function writeKnownRemoteDesktopCerts(map: RemoteDesktopCertMap): void {
-  writeRawStorage(STORAGE_KEY_KNOWN_REMOTE_DESKTOP_CERTS, map);
+function writeKnownRemoteDesktopCerts(map: RemoteDesktopCertMap): boolean {
+  return writeRawStorage(STORAGE_KEY_KNOWN_REMOTE_DESKTOP_CERTS, map);
 }
 
 export function listKnownRemoteDesktopCerts(): KnownRemoteDesktopCertEntry[] {
@@ -245,8 +264,7 @@ export function trustKnownRemoteDesktopCert(
     lastSeenAt: now,
   };
   all[key] = record;
-  writeKnownRemoteDesktopCerts(all);
-  return record;
+  return writeKnownRemoteDesktopCerts(all) ? record : null;
 }
 
 export function removeKnownRemoteDesktopCert(
@@ -262,16 +280,14 @@ export function removeKnownRemoteDesktopCertByKey(key: string): boolean {
   const all = readKnownRemoteDesktopCerts();
   if (!(key in all)) return false;
   delete all[key];
-  writeKnownRemoteDesktopCerts(all);
-  return true;
+  return writeKnownRemoteDesktopCerts(all);
 }
 
 export function clearAllKnownRemoteDesktopCerts(): number {
   const all = readKnownRemoteDesktopCerts();
   const count = Object.keys(all).length;
   if (count === 0) return 0;
-  writeKnownRemoteDesktopCerts({});
-  return count;
+  return writeKnownRemoteDesktopCerts({}) ? count : 0;
 }
 
 export function subscribeKnownRemoteDesktopCerts(listener: () => void): () => void {

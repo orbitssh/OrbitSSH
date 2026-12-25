@@ -197,39 +197,56 @@ function createAppLockSettingsStore({
   }
 
   let snapshot = cloneSettings(DEFAULT_APP_LOCK_SETTINGS);
+  let loadFailed = false;
   // Serialize load/save so concurrent mutations cannot race on the same .tmp
   // path or overwrite each other with stale snapshots (Codex P2).
   let writeChain = Promise.resolve();
 
-  async function load() {
-    let raw;
+  function unavailableError(cause) {
+    const error = new Error("App lock settings could not be read or verified", { cause });
+    error.code = "APP_LOCK_SETTINGS_UNAVAILABLE";
+    return error;
+  }
 
+  async function load() {
     try {
-      raw = await readFile(filePath, "utf8");
-    } catch (err) {
-      if (err && err.code === "ENOENT") {
+      let raw;
+      try {
+        raw = await readFile(filePath, "utf8");
+      } catch (err) {
+        // A missing file on a fresh installation is normal. Other I/O errors
+        // and a file that disappears after loading an enabled lock are not.
+        if (err?.code !== "ENOENT" || snapshot.enabled || loadFailed) throw err;
         snapshot = cloneSettings(DEFAULT_APP_LOCK_SETTINGS);
         return cloneSettings(snapshot);
       }
-      throw err;
+      const persisted = JSON.parse(String(raw));
+      // Do not let normalization convert damage to an unlocked configuration.
+      // Legacy lock records may lack workspace slots; present but malformed
+      // slots must not be silently overwritten with empty slots.
+      if (!isRecord(persisted) || typeof persisted.enabled !== "boolean"
+          || ((persisted.enabled || persisted.passwordVerifier != null)
+            && !normalizeAppLockPasswordVerifier(persisted.passwordVerifier))
+          || (persisted.slots != null && !normalizeSlots(persisted.slots))) {
+        throw new Error("Invalid app lock record");
+      }
+      snapshot = normalizeAppLockSettings(persisted);
+      loadFailed = false;
+      return cloneSettings(snapshot);
+    } catch (error) {
+      loadFailed = true;
+      throw unavailableError(error);
     }
-
-    try {
-      snapshot = normalizeAppLockSettings(JSON.parse(String(raw)));
-    } catch {
-      snapshot = cloneSettings(DEFAULT_APP_LOCK_SETTINGS);
-    }
-
-    return cloneSettings(snapshot);
   }
 
   async function save(nextSettings) {
     const run = async () => {
+      if (loadFailed) throw unavailableError();
       const normalized = normalizeAppLockSettings(nextSettings);
       if (normalized.enabled && !normalized.slots) normalized.slots = blankSlots();
       const payload = `${JSON.stringify(normalized, null, 2)}\n`;
       // Atomic replace: write unique temp then rename so a crash mid-write cannot
-      // leave a truncated file that load() would treat as DEFAULT (Codex P2).
+      // leave an unreadable truncated settings file.
       if (typeof rename === "function") {
         const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
         await writeFile(tmpPath, payload, { mode: 0o600 });
@@ -246,6 +263,7 @@ function createAppLockSettingsStore({
   }
 
   function getSnapshot() {
+    if (loadFailed) throw unavailableError();
     return cloneSettings(snapshot);
   }
 

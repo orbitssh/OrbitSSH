@@ -31,8 +31,9 @@ function assertSecretRef(secret) {
 }
 
 class PluginSecretStore {
-  /** @type {Map<string, { value: string, secretRef: string }>} */
-  #overwriteStash = new Map();
+  // Only the live validator sees candidate keys by name. Encrypted staged rows
+  // remain durable and the committed credential survives process termination.
+  #activeStaging = new Map();
 
   constructor(options) {
     this.database = options.database;
@@ -40,13 +41,25 @@ class PluginSecretStore {
     this.randomBytes = options.randomBytes ?? randomBytes;
   }
 
-  #stashKey(pluginId, key) {
-    return `${this.database.privateOwner?.(pluginId) ?? pluginId}\0${key}`;
+  #owner(pluginId) {
+    return this.database.privateOwner?.(pluginId) ?? pluginId;
   }
 
   clearPluginMemory(pluginId) {
-    const prefix = `${this.database.privateOwner?.(pluginId) ?? pluginId}\0`;
-    for (const key of this.#overwriteStash.keys()) if (key.startsWith(prefix)) this.#overwriteStash.delete(key);
+    this.#activeStaging.delete(this.#owner(pluginId));
+  }
+
+  abandonSyncStaging(pluginId, providerId, actor) {
+    const owner = this.#owner(pluginId);
+    const active = this.#activeStaging.get(owner);
+    if (active?.providerId === providerId && active?.actor === actor) this.#activeStaging.delete(owner);
+  }
+
+  #visibleRecord(pluginId, key) {
+    const active = this.#activeStaging.get(this.#owner(pluginId));
+    const staged = active ? this.database.getStagedSyncSecretByKey(pluginId, key) : null;
+    if (staged && staged.providerId === active?.providerId) return staged;
+    return this.database.getSecretByKey(pluginId, key);
   }
 
   #assertAvailable() {
@@ -66,13 +79,13 @@ class PluginSecretStore {
 
   getReference(pluginId, key) {
     assertSecretKey(key);
-    const record = this.database.getSecretByKey(pluginId, key);
+    const record = this.#visibleRecord(pluginId, key);
     return record ? Object.freeze({ kind: "secret", id: record.secretRef, key: record.key }) : undefined;
   }
 
   getRecordByReference(pluginId, secret) {
     const reference = assertSecretRef(secret);
-    const record = this.database.getSecretByRef(pluginId, reference.id);
+    const record = this.database.getSecretByRef(pluginId, reference.id) ?? this.database.getStagedSyncSecretByRef(pluginId, reference.id);
     if (!record || record.key !== reference.key) {
       throw new PluginRpcError(RPC_ERRORS.notFound, "Plugin secret reference was not found");
     }
@@ -85,97 +98,109 @@ class PluginSecretStore {
     if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > MAX_SECRET_BYTES) {
       throw new PluginRpcError(RPC_ERRORS.invalidArgument, "Plugin secret value is invalid or too large");
     }
-    const stashPrevious = options.stashPrevious === true;
-    const stashKey = this.#stashKey(pluginId, key);
-    let stashed = false;
-    if (stashPrevious && !this.#overwriteStash.has(stashKey)) {
-      // Keep an existing stash (e.g. after a failed restore) so a later retry
-      // still recovers the original SecretRef, not a rejected replacement.
-      const existing = this.getReference(pluginId, key);
-      if (existing) {
-        try {
-          this.#overwriteStash.set(stashKey, {
-            value: this.resolve(pluginId, existing),
-            // Keep the prior SecretRef id so saved provider connections still resolve.
-            secretRef: existing.id,
-          });
-          stashed = true;
-        } catch {
-          /* keep going; restore may be unavailable for this key */
-        }
+    const owner = this.#owner(pluginId);
+    const providerId = options.providerId ?? "";
+    const actor = options.actor ?? "";
+    const stage = options.stashPrevious === true;
+    const active = this.#activeStaging.get(owner);
+    const pending = this.database.listStagedSyncSecrets(pluginId);
+    if (stage) {
+      if (active && (active.providerId !== providerId || active.actor !== actor)) {
+        throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
       }
-    }
-    try {
-      const secretRef = this.randomBytes(24).toString("base64url");
-      const ciphertext = this.safeStorage.encryptString(value);
-      if (!Buffer.isBuffer(ciphertext) || ciphertext.byteLength < 1) {
-        throw new PluginRpcError(RPC_ERRORS.unavailable, "OS-backed plugin secret encryption failed");
+      if (!active && pending.length) {
+        throw new PluginRpcError(RPC_ERRORS.unavailable, "Reconnect the saved sync provider to recover pending credentials before editing");
       }
-      this.database.upsertSecret({ pluginId, key, secretRef, ciphertext });
-      return Object.freeze({ kind: "secret", id: secretRef, key });
-    } catch (error) {
-      // Failed replacement must not leave prior plaintext stranded in memory.
-      if (stashed) this.#overwriteStash.delete(stashKey);
-      throw error;
+    } else if (pending.some(record => record.key === key)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential change is pending");
     }
-  }
-
-  /**
-   * Restore the plaintext (and SecretRef id) stashed by the last overwrite.
-   * Returns true when a stashed value was written back.
-   */
-  restoreOverwrite(pluginId, key) {
-    this.#assertAvailable();
-    assertSecretKey(key);
-    const stashKey = this.#stashKey(pluginId, key);
-    const previous = this.#overwriteStash.get(stashKey);
-    if (!previous || typeof previous.value !== "string" || typeof previous.secretRef !== "string") {
-      return false;
-    }
-    const ciphertext = this.safeStorage.encryptString(previous.value);
+    const secretRef = this.randomBytes(24).toString("base64url");
+    const ciphertext = this.safeStorage.encryptString(value);
     if (!Buffer.isBuffer(ciphertext) || ciphertext.byteLength < 1) {
       throw new PluginRpcError(RPC_ERRORS.unavailable, "OS-backed plugin secret encryption failed");
     }
-    this.database.upsertSecret({
-      pluginId,
-      key,
-      secretRef: previous.secretRef,
-      ciphertext,
-    });
-    // Drop the stash only after the prior value is durably written so a failed
-    // encrypt/upsert can still be retried.
-    this.#overwriteStash.delete(stashKey);
-    return true;
+    const record = { pluginId, key, secretRef, ciphertext };
+    if (stage) {
+      this.database.stageSyncSecret(record, providerId);
+      this.#activeStaging.set(owner, { providerId, actor });
+    } else {
+      this.database.upsertSecret(record);
+    }
+    return Object.freeze({ kind: "secret", id: secretRef, key });
+  }
+
+  // The renderer saved this opaque ref only after connectivity succeeded. On a
+  // restart (or window reset), an old persisted ref discards candidates and a
+  // new persisted ref promotes them transactionally. Never guess on mismatch.
+  reconcileSyncStaging(pluginId, providerId, credential, actor = "") {
+    const owner = this.#owner(pluginId);
+    const active = this.#activeStaging.get(owner);
+    const staged = this.database.listStagedSyncSecrets(pluginId);
+    if (!staged.length) return;
+    if (active) {
+      if (active.providerId !== providerId || active.actor !== actor || !staged.some(row => row.secretRef === credential?.id && row.key === credential?.key)) {
+        throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
+      }
+      return;
+    }
+    if (staged.some(row => row.providerId !== providerId)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "A different sync provider has pending credentials");
+    }
+    if (credential?.kind !== "secret") {
+      // No durable reference establishes that a previous first-time connect
+      // succeeded. Keep the staged bytes; an explicit disconnect can clear them.
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Reconnect the saved sync provider or disconnect to clear pending credentials");
+    }
+    const isNew = staged.some(row => row.secretRef === credential.id && row.key === credential.key);
+    const current = this.database.getSecretByRef(pluginId, credential.id);
+    if (!isNew && current?.key !== credential.key) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Saved sync credential does not match pending credentials");
+    }
+    this.database.finishStagedSyncSecrets(pluginId, providerId, staged.map(row => row.key), isNew);
+  }
+
+  finishSyncStaging(pluginId, providerId, keys, commit, actor = "", wholeBatch = false) {
+    const owner = this.#owner(pluginId);
+    const active = this.#activeStaging.get(owner);
+    if (active && (active.providerId !== providerId || active.actor !== actor)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
+    }
+    // A commit requires the live validation owner; restart recovery is done
+    // against the persisted reference, never on a stale renderer's assertion.
+    if (!active) throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential validation is no longer active");
+    const completeKeys = wholeBatch ? this.database.listStagedSyncSecrets(pluginId)
+      .filter(record => record.providerId === providerId).map(record => record.key) : keys;
+    const count = this.database.finishStagedSyncSecrets(pluginId, providerId, completeKeys, commit);
+    if (!this.database.listStagedSyncSecrets(pluginId).length) this.#activeStaging.delete(owner);
+    return count;
+  }
+
+  restoreOverwrite(pluginId, key) {
+    assertSecretKey(key);
+    const pending = this.database.getStagedSyncSecretByKey(pluginId, key);
+    if (!pending) return false;
+    const active = this.#activeStaging.get(this.#owner(pluginId));
+    return this.finishSyncStaging(pluginId, pending.providerId, [key], false, active?.actor ?? "") > 0;
   }
 
   clearOverwriteStash(pluginId, key) {
     assertSecretKey(key);
-    this.#overwriteStash.delete(this.#stashKey(pluginId, key));
+    const pending = this.database.getStagedSyncSecretByKey(pluginId, key);
+    if (!pending) return;
+    const active = this.#activeStaging.get(this.#owner(pluginId));
+    this.finishSyncStaging(pluginId, pending.providerId, [key], true, active?.actor ?? "");
   }
 
   delete(pluginId, key) {
     assertSecretKey(key);
-    this.#overwriteStash.delete(this.#stashKey(pluginId, key));
     this.database.deleteSecret(pluginId, key);
+    if (!this.database.listStagedSyncSecrets(pluginId).length) this.clearPluginMemory(pluginId);
   }
 
   deleteByKeyPrefix(pluginId, prefix) {
     assertSecretKey(prefix);
-    let deleted = 0;
-    if (typeof this.database.deleteSecretsByKeyPrefix !== "function") {
-      this.delete(pluginId, prefix);
-      deleted = 1;
-    } else {
-      deleted = this.database.deleteSecretsByKeyPrefix(pluginId, prefix);
-    }
-    const pluginPrefix = `${this.database.privateOwner?.(pluginId) ?? pluginId}\0`;
-    for (const stashKey of [...this.#overwriteStash.keys()]) {
-      if (!stashKey.startsWith(pluginPrefix)) continue;
-      const secretKey = stashKey.slice(pluginPrefix.length);
-      if (secretKey === prefix || secretKey.startsWith(`${prefix}:`)) {
-        this.#overwriteStash.delete(stashKey);
-      }
-    }
+    const deleted = this.database.deleteSecretsByKeyPrefix(pluginId, prefix);
+    if (!this.database.listStagedSyncSecrets(pluginId).length) this.clearPluginMemory(pluginId);
     return deleted;
   }
 
@@ -351,7 +376,7 @@ class PluginSecretStore {
   getPlaintext(pluginId, key) {
     this.#assertAvailable();
     assertSecretKey(key);
-    const record = this.database.getSecretByKey(pluginId, key);
+    const record = this.#visibleRecord(pluginId, key);
     if (!record) return undefined;
     try {
       return this.safeStorage.decryptString(record.ciphertext);

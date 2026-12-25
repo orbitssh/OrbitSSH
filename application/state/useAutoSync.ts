@@ -43,9 +43,8 @@ import {
 } from '../syncPayload';
 import { subscribeLocalAiSessionChanges } from './aiSessionIdbStorage';
 import { commitPluginSidecarsAfterSuccessfulSync } from '../pluginSyncSidecarBridge';
-import { readInterruptedVaultApply } from '../localVaultBackups';
+import { isVaultRestoreInProgress, readInterruptedVaultApply } from '../localVaultBackups';
 import {
-  STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL,
   STORAGE_KEY_AI_SESSIONS,
   STORAGE_KEY_CLOUD_SYNC_AI_SESSIONS,
 } from '../../infrastructure/config/storageKeys';
@@ -130,39 +129,6 @@ async function isOrbitSyncAllowed(config: WebDAVConfig | undefined): Promise<boo
   return result.status === 'ready' && canUploadOrbitBackup(result.account);
 }
 const SYNCABLE_SETTING_STORAGE_KEY_SET = new Set<string>(SYNCABLE_SETTING_STORAGE_KEYS);
-
-// Cross-window restore barrier: stored as an epoch-ms deadline. Any value
-// in the future means a restore is applying in some window and auto-sync
-// must not push concurrently. The writer (`withRestoreBarrier`) heartbeats
-// the deadline to keep it alive; a crashed window naturally expires within
-// ~RESTORE_BARRIER_HOLD_MS. We still defend against two degenerate cases:
-// (1) a stale deadline sitting in the past — harmless but pollutes debug
-//     state, so we opportunistically clear it; (2) a deadline absurdly far
-//     in the future (clock skew between windows, pathological holdMs, or a
-//     tampered value) — would otherwise lock auto-sync indefinitely, so we
-//     clear it and treat the barrier as inactive.
-const RESTORE_BARRIER_SANITY_MAX_MS = 10 * 60 * 1000; // 10 minutes
-const isRestoreInProgress = (): boolean => {
-  const raw = localStorageAdapter.readNumber(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL);
-  if (typeof raw !== 'number' || raw <= 0) return false;
-  const now = Date.now();
-  if (raw <= now) {
-    // Deadline is in the past — either a clean finish that failed to
-    // overwrite the key, or a crashed heartbeat. Clear so subsequent
-    // reads are cheap and the key doesn't linger forever.
-    localStorageAdapter.writeNumber(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL, 0);
-    return false;
-  }
-  if (raw - now > RESTORE_BARRIER_SANITY_MAX_MS) {
-    console.warn(
-      '[useAutoSync] Restore barrier deadline is absurdly far in the future; treating as corrupt and clearing.',
-      { deadline: raw, now },
-    );
-    localStorageAdapter.writeNumber(STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL, 0);
-    return false;
-  }
-  return true;
-};
 
 const getSyncPayloadDataHash = (payload: SyncPayload): string => {
   return JSON.stringify({
@@ -410,7 +376,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       // (the writer) and with the matching early-return in the
       // debounced-sync effect below (the other reader, which prevents
       // scheduling a push while the barrier is held).
-      if (isRestoreInProgress()) {
+      if (await isVaultRestoreInProgress()) {
         if (trigger === 'auto') {
           console.info('[AutoSync] Skipping: a vault restore is in progress in another window.');
           return false;
@@ -492,6 +458,17 @@ export const useAutoSync = (config: AutoSyncConfig) => {
           return false;
         }
         throw new Error(t('sync.autoSync.emptyVaultManual'));
+      }
+
+      // Building the payload may await keychain or other I/O. Recheck
+      // the restore guard before handing a possibly stale snapshot to sync.
+      if (await isVaultRestoreInProgress()) {
+        if (trigger === 'auto') return false;
+        throw new Error(t('sync.autoSync.restoreInProgress'));
+      }
+      if (readInterruptedVaultApply()) {
+        if (trigger === 'auto') return false;
+        throw new Error(t('sync.autoSync.interruptedApplyMessage'));
       }
 
       const results = await sync.syncNow(
@@ -662,9 +639,8 @@ export const useAutoSync = (config: AutoSyncConfig) => {
   // race on `commitRemoteInspection` + `onApplyPayload`: two merges
   // could both write-then-clear the apply-in-progress sentinel around
   // interleaved applies, and both could push post-merge snapshots to
-  // remote. The cross-window `withRestoreBarrier` protects other
-  // windows but does NOT serialize same-window re-entry, so this
-  // in-flight guard closes that gap at the top of the call.
+  // remote. Keep this guard around inspection as well as the protected
+  // apply, so overlapping inspections cannot produce stale snapshots.
   const checkRemoteInFlightRef = useRef(false);
   const lastRuntimeRemoteCheckAtRef = useRef<number | null>(null);
 
@@ -1130,7 +1106,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         // a restore — the restore is about to land via localStorage and the
         // debounce-fired syncNow would otherwise race it. The next data-
         // change tick after the restore barrier clears will re-enter here.
-        if (isRestoreInProgress()) {
+        if (await isVaultRestoreInProgress()) {
           return;
         }
 

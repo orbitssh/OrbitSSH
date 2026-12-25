@@ -1,14 +1,6 @@
+# No OrbitSSH public AppImage release/hash exists yet. Do not reuse Netcatty's hashes.
+# This file is populated from verified OrbitSSH release artifacts by the release workflow.
 {
-  version = "1.2.2";
-
-  sources = {
-    x86_64-linux = {
-      appImageArch = "x86_64";
-      hash = "sha256-00crU+JKd/a2qgVw91/zKGB5mee2FvZr+mbscmj5rIA=";
-    };
-    aarch64-linux = {
-      appImageArch = "arm64";
-      hash = "sha256-O/xOBnQrr8QdJS0HjLc7ZrA5N2rh1woIAZO1W36DLZE=";
-    };
-  };
+  version = "0.0.16";
+  sources = {};
 }
