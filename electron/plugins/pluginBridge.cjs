@@ -1412,6 +1412,16 @@ function registerPluginBridge(ipcMain, options) {
     const discard = payload?.discard === true;
     if (typeof secretStore.finishSyncStaging === "function") {
       const validKeys = keys.map(assertSecretKey);
+      if (discard) {
+        // The opaque connection reference lives in renderer DOMStorage. Flush it
+        // before replacing the old SQLite credentials; on failure leave both
+        // generations recoverable rather than guessing which ref was persisted.
+        const senderSession = event.sender.session;
+        if (typeof senderSession?.flushStorageData !== "function") {
+          throw new Error("Unable to flush saved sync credential reference");
+        }
+        senderSession.flushStorageData();
+      }
       const count = secretStore.finishSyncStaging(pluginId, providerId, validKeys, discard, String(event.sender.id), true);
       return { restored: discard ? 0 : count, discarded: discard ? count : 0 };
     }

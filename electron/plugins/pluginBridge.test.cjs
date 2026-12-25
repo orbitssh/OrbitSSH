@@ -1888,6 +1888,7 @@ test("sync credential IPC stages candidates, rejects a second editor and promote
       assert.equal(store.resolve(pluginId, old), "old-fixture");
       return {account:{id:"fixture"}};
     }} });
+  let flushed = 0;
   const sender = id => ({sender:{id,once(){},isDestroyed:()=>false}});
   const a = sender(1); const b = sender(2);
   const put = ipcMain.handlers.get(CHANNELS.syncPutSecret);
@@ -1897,7 +1898,11 @@ test("sync credential IPC stages candidates, rejects a second editor and promote
   await assert.rejects(put(b,{providerId,key:"sync-credential",value:"other-fixture"}), /in progress/);
   await connect(a,{providerId,requestId:"fixture",credential:candidate});
   assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,old.id);
+  await assert.rejects(finish(a,{providerId,keys:["sync-credential"],discard:true}), /flush/);
+  assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,old.id);
+  a.sender.session = {flushStorageData(){flushed++;}};
   await finish(a,{providerId,keys:["sync-credential"],discard:true});
+  assert.equal(flushed, 1);
   assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,candidate.id);
   assert.equal(store.resolve(pluginId,candidate),"new-fixture");
 });
