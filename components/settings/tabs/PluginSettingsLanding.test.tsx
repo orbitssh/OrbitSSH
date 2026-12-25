@@ -46,7 +46,7 @@ test('landing rows expose real sources/status/settings and quick toggles preserv
     const installedSection = () => document.querySelectorAll('section')[1];
     assert.doesNotMatch(installedSection().textContent!, /Running|Disabled|Source:/);
     const sourceRows = [...document.querySelectorAll('[data-plugin-author-row]')];
-    assert.equal(sourceRows[0].querySelector('[data-plugin-source]')?.textContent, 'Official');
+    assert.equal(sourceRows[0].querySelector('[data-plugin-source]')?.textContent, 'Community');
     const content = sourceRows[0].parentElement!;
     assert.ok(content.classList.contains('gap-1'), 'title, metadata and description have 4px vertical gaps');
     assert.ok(content.classList.contains('flex-col'));

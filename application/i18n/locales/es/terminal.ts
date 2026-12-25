@@ -420,6 +420,7 @@ export const esTerminalMessages: Messages = {
   'cloudSync.pluginConfig.label': 'Configuración del proveedor (JSON)',
   'cloudSync.pluginConfig.invalidJson': 'La configuración debe ser JSON válido.',
   'cloudSync.pluginConfig.schemaInvalid': 'La configuración no coincide con el esquema del proveedor.',
+  'cloudSync.pluginConfig.restartCredentialUpdate': 'Reinicia OrbitSSH para terminar de confirmar las credenciales guardadas antes de editar, reconectar o desconectar.',
   'cloudSync.lastSync.never': 'Nunca',
   'cloudSync.lastSync.justNow': 'Justo ahora',
   'cloudSync.lastSync.minutesAgo': 'Hace {minutes} min',

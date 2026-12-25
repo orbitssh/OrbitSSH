@@ -430,13 +430,16 @@ describe("SCP-mode session ops via fileOps entry points (AI/UI shared path)", ()
     assert.ok(commands.some((c) => c.includes("rm ")));
   });
 
-  it("write + homeDir work for SCP-mode session", async () => {
-    await api.writeSftp(null, {
-      sftpId: "scp-session-1",
-      path: "/home/agent/out.txt",
-      content: "hi\n",
-    });
-    assert.ok(commands.some((c) => c.includes("scp -t")));
+  it("write rejects safely and homeDir works for SCP-mode session", async () => {
+    await assert.rejects(
+      () => api.writeSftp(null, {
+        sftpId: "scp-session-1",
+        path: "/home/agent/out.txt",
+        content: "hi\n",
+      }),
+      /Safe remote save is not available in SCP mode/,
+    );
+    assert.equal(commands.some((c) => c.includes("scp -t")), false);
     const home = await api.getSftpHomeDir(null, { sftpId: "scp-session-1" });
     assert.equal(home.success, true);
     assert.equal(home.homeDir, "/home/agent");

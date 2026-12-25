@@ -195,7 +195,7 @@ test("package downloads use bounded retries and reusable caches", () => {
   assert.match(linuxX64, /dnf -y --setopt=retries=4 --setopt=timeout=30 install/);
   assert.match(
     linuxX64,
-    /curl -fsSL --retry 4 --retry-connrefused --connect-timeout 20 --max-time 300/g,
+    /curl -fsSL (?:--proto '=https' --proto-redir '=https' )?--retry 4 --retry-connrefused --connect-timeout 20 --max-time 300/g,
   );
   assert.match(linuxArm64, /apt-get -o Acquire::Retries=4 update/);
   assert.match(
@@ -205,7 +205,7 @@ test("package downloads use bounded retries and reusable caches", () => {
   assert.match(linuxArm64, /apt-get -o Acquire::Retries=4 install -y/);
   assert.match(
     linuxArm64,
-    /curl -fsSL --retry 4 --retry-all-errors --connect-timeout 20 --max-time 300/,
+    /curl -fsSL (?:--proto '=https' --proto-redir '=https' )?--retry 4 --retry-all-errors --connect-timeout 20 --max-time 300/,
   );
 });
 

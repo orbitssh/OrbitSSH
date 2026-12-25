@@ -440,6 +440,7 @@ export const ruTerminalMessages: Messages = {
   'cloudSync.pluginConfig.label': 'Конфигурация провайдера (JSON)',
   'cloudSync.pluginConfig.invalidJson': 'Конфигурация должна быть допустимым JSON.',
   'cloudSync.pluginConfig.schemaInvalid': 'Конфигурация не соответствует схеме провайдера.',
+  'cloudSync.pluginConfig.restartCredentialUpdate': 'Перезапустите OrbitSSH, чтобы завершить подтверждение сохранённых учётных данных перед изменением, повторным подключением или отключением.',
   'cloudSync.lastSync.never': 'Никогда',
   'cloudSync.lastSync.justNow': 'Только что',
   'cloudSync.lastSync.minutesAgo': '{minutes} мин назад',

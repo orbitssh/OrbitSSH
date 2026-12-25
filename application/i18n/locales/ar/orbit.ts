@@ -34,6 +34,7 @@ export const arOrbitMessages: Messages = {
   "settings.appLock.workspace.hideUnlimited": "حتى يعيد المسؤول إظهارها",
   "settings.appLock.workspace.cloudPurgeDescription": "يحذف النسخة الاحتياطية السحابية لهذا الحساب. يتطلب اتصالاً بالإنترنت ولا يمكن التراجع عنه.",
   "settings.appLock.workspace.cloudUnavailable": "تعذّر إعداد الحماية السحابية. تحقق من اتصالك بخدمة OrbitSSH Cloud واشتراكك.",
+  "settings.appLock.workspace.cloudStateUncertain": "قد لا تتطابق الحماية السحابية وإعدادات قفل التطبيق المحلية بعد الآن. أعد فتح القفل وأعد تكوين الحماية السحابية والتحقق منها قبل الاعتماد عليها.",
   "settings.update.noRelease": "لم يُنشر إصدار مستقر من OrbitSSH بعد.",
   "vault.hosts.filterTags": "تصفية المضيفين حسب الوسوم",
   "vault.hosts.sortLabel": "فرز المضيفين",

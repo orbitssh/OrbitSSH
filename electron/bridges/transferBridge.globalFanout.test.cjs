@@ -100,26 +100,21 @@ test("broadcastGlobalTransferEvent no-ops without transferId", () => {
   assert.doesNotThrow(() => bridge.broadcastGlobalTransferEvent(null));
 });
 
-test("same-host cp capability cache follows the live SFTP client, not a recycled session id", async () => {
+test("sameHostCopyDirectory declines remote cp so transfers use staged fallback", async () => {
   const bridge = require("./transferBridge.cjs");
   const sftpClients = new Map();
   bridge.init({ sftpClients });
 
-  const makeClient = (exitCode, calls) => ({
+  const calls = { count: 0 };
+  sftpClients.set("recycled-sftp-id", {
     async lstat() { throw Object.assign(new Error("ENOENT"), { code: 2 }); },
     client: {
       exec(_command, callback) {
         calls.count += 1;
-        const stream = new EventEmitter();
-        stream.stderr = new EventEmitter();
-        stream.close = () => {};
-        callback(null, stream);
-        queueMicrotask(() => stream.emit("close", exitCode));
+        callback(new Error("must not exec cp"));
       },
     },
   });
-  const firstCalls = { count: 0 };
-  const secondCalls = { count: 0 };
   const event = { sender: { send() {} } };
   const payload = {
     sftpId: "recycled-sftp-id",
@@ -128,13 +123,8 @@ test("same-host cp capability cache follows the live SFTP client, not a recycled
     encoding: "utf-8",
   };
 
-  sftpClients.set(payload.sftpId, makeClient(127, firstCalls));
-  assert.equal((await bridge.sameHostCopyDirectory(event, payload)).success, false);
-  assert.equal(firstCalls.count, 1);
-
-  sftpClients.set(payload.sftpId, makeClient(0, secondCalls));
-  assert.equal((await bridge.sameHostCopyDirectory(event, payload)).success, true);
-  assert.equal(secondCalls.count, 1, "a replacement connection must probe cp again");
+  assert.deepEqual(await bridge.sameHostCopyDirectory(event, payload), { success: false });
+  assert.equal(calls.count, 0);
 });
 
 test("worker transfer lifecycle epochs survive a reused id and clear after the latest start settles", async () => {

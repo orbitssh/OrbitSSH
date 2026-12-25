@@ -165,6 +165,7 @@ test("production quit commit awaits renderer logs and file streams before plugin
   const hiddenWindow = { webContents: {} };
   const context = {
     console,
+    require: (id) => id === "./main/lockedQuit.cjs" ? { createLockedQuit: () => () => {} } : require(id),
     getWindowManager: () => ({ setIsQuitting: () => calls.push("quitting"), getAppContentWindows: () => [hiddenWindow] }),
     electronModule: { ipcMain: {} },
     finalizeSessionLogs: (wc) => {

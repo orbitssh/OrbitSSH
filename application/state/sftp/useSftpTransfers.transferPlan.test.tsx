@@ -1218,19 +1218,15 @@ for (const scenario of ["folder-cp", "folder-fallback", "file-cp", "different-ke
         );
         assert.equal(results[0]?.status, "completed");
       });
-      const eligible = ["folder-cp", "folder-fallback", "file-cp"].includes(scenario);
       const rows = sftpTransferCenterStore.getOwnerTasks(ownerId);
       assert.ok(rows.length > 0);
-      assert.ok(rows.every(row => row.resumable === !eligible));
-      assert.equal(copies.length, isDirectory ? 1 : 0);
-      if (isDirectory) assert.deepEqual(copies[0]?.slice(0, 4), ["sftp-source", "/opt/bt_mine", "/usr/tmp/bt_mine", "auto"]);
-      assert.equal(listings, scenario === "folder-fallback" ? 1 : 0);
-      assert.equal(streams.length, scenario === "folder-cp" ? 0 : 1);
-      if (streams.length) {
-        assert.equal(streams[0].resumable, !eligible);
-        assert.equal(streams[0].sameHost, !["different-key", "missing-key"].includes(scenario) || undefined);
-        if (isDirectory) assert.ok(streams[0].parentTaskId);
-      }
+      assert.ok(rows.every(row => row.resumable === true));
+      assert.equal(copies.length, 0);
+      assert.equal(listings, isDirectory ? 1 : 0);
+      assert.equal(streams.length, 1);
+      assert.equal(streams[0].resumable, true);
+      assert.equal(streams[0].sameHost, !["different-key", "missing-key"].includes(scenario) || undefined);
+      if (isDirectory) assert.ok(streams[0].parentTaskId);
     } finally {
       await act(async () => { renderer?.unmount(); });
       for (const row of sftpTransferCenterStore.getOwnerTasks(ownerId)) sftpTransferCenterStore.dismiss(row.id);

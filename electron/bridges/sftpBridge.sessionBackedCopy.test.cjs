@@ -46,7 +46,7 @@ async function openSessionClient(t, { sourceIsLink = false, targetExists = false
   return { client: clients.get(sftpId), channel, commands, sftpId };
 }
 
-test("same-host file copy executes cp using the actual session-backed client (#4207)", async (t) => {
+test("same-host file copy uses staged transfer instead of remote cp", async (t) => {
   const { commands, sftpId } = await openSessionClient(t);
   const result = await transferBridge.startTransfer({ sender: { send() {} } }, {
     transferId: "session-backed-file-copy",
@@ -56,8 +56,8 @@ test("same-host file copy executes cp using the actual session-backed client (#4
     sourceEncoding: "utf-8", targetEncoding: "utf-8",
     totalBytes: 66, sameHost: true, resumable: false,
   });
-  assert.deepEqual(commands, ["cp -a '/source/file' '/target/file'"]);
-  assert.equal(result.error, undefined);
+  assert.deepEqual(commands, []);
+  assert.match(result.error ?? "", /pipelined READ/);
 });
 
 for (const sourceIsLink of [false, true]) {
@@ -82,13 +82,13 @@ for (const unsupported of ["missing-method", "server-error"]) {
 }
 
 for (const targetExists of [false, true]) {
-  test(`session-backed directory cp preserves the destination merge guard (${targetExists})`, async (t) => {
+  test(`session-backed directory copy declines remote cp (${targetExists})`, async (t) => {
     const { commands, sftpId } = await openSessionClient(t, { targetExists });
     const result = await transferBridge.sameHostCopyDirectory({ sender: { send() {} } }, {
       transferId: `session-backed-directory-copy-${targetExists}`,
       sftpId, sourcePath: "/source", targetPath: "/target", encoding: "utf-8",
     });
-    assert.equal(result.success, !targetExists);
-    assert.deepEqual(commands, targetExists ? [] : ["cp -ra '/source/.' '/target/'"]);
+    assert.equal(result.success, false);
+    assert.deepEqual(commands, []);
   });
 }

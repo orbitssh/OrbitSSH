@@ -219,7 +219,7 @@ test("schema-6 raw local data converts atomically without a runtime fallback", (
   assert.equal(db.getValue(id, "key"), "KEEP KV");
   assert.deepEqual(db.listKeys(id), ["key"]);
   assert.equal(db.listAllSettings()[0].pluginId, owner);
-  assert.equal(db.db.prepare("PRAGMA user_version").get().user_version, 7);
+  assert.equal(db.db.prepare("PRAGMA user_version").get().user_version, 8);
 });
 
 test("owner conversion conflict preserves schema-6 rows and does not publish schema 7", (t) => {

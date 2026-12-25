@@ -74,7 +74,9 @@ test('rejected privacy draft stays open and accepted draft commits once and retu
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     const saved = JSON.parse(dom.window.localStorage.getItem(STORAGE_KEY_AI_PRIVACY)!);
     assert.deepEqual(saved, { enabled: true, redactPrivateIps: false, cidrs: ['192.0.2.0/24', '2001:db8::/32'], patterns: ['INTERNAL_[A-Z0-9]+'] });
-    assert.deepEqual(calls[1], { redaction: saved });
+    assert.equal(calls.length, 3);
+    assert.deepEqual(calls[1], { redaction: null, privacyInvalidateWriteId: (calls[0] as { privacyWriteId?: string }).privacyWriteId });
+    assert.deepEqual({ redaction: (calls[2] as { redaction?: unknown }).redaction }, { redaction: saved });
     assert.equal(document.querySelector('[role="dialog"]'), null);
     assert.ok(document.activeElement === trigger, "focus returns to the dialog opener");
     assert.match(document.querySelector('[role="status"]')!.textContent!, /new managed conversation/);

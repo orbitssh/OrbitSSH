@@ -411,6 +411,7 @@ export const arTerminalMessages: Messages = {
   "cloudSync.pluginConfig.label": "تكوين المزوِّد (JSON)",
   "cloudSync.pluginConfig.invalidJson": "يجب أن يكون التكوين بتنسيق JSON صالح.",
   "cloudSync.pluginConfig.schemaInvalid": "لا يطابق التكوين مخطط المزوِّد.",
+  "cloudSync.pluginConfig.restartCredentialUpdate": "أعد تشغيل OrbitSSH لإكمال تأكيد بيانات الاعتماد المحفوظة قبل التعديل أو إعادة الاتصال أو قطع الاتصال.",
   "cloudSync.lastSync.never": "أبدًا",
   "cloudSync.lastSync.justNow": "الآن",
   "cloudSync.lastSync.minutesAgo": "منذ {minutes} د",

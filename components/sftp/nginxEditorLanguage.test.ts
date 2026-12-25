@@ -57,6 +57,7 @@ test('SFTP modal uses full paths, preserves manual selection and saves exact con
     leftPane: { id: 'nginx-pane', connection }, rightPane: { id: 'nginx-pane', connection },
     joinPath: (parent: string, name: string) => `${parent}/${name}`,
     readTextFile: async () => original,
+    readBinaryFile: async () => Buffer.from(original, 'utf8'),
     writeTextFile: async (...args: unknown[]) => { writes.push(args); },
   } as unknown as SftpStateApi };
   function Probe() {

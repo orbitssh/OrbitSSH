@@ -24,6 +24,7 @@ export const zhTWOrbitMessages: Messages = {
   'settings.appLock.workspace.hideUnlimited': "直到管理員解除",
   'settings.appLock.workspace.cloudPurgeDescription': "聯網後會刪除該帳號的新客戶端雲備份，刪除後無法恢復。",
   'settings.appLock.workspace.cloudUnavailable': "雲端處置未保存，請檢查 OrbitSSH 雲連線和訂閱。",
+  'settings.appLock.workspace.cloudStateUncertain': "雲端保護與本機鎖定設定可能已不一致。請重新解鎖、重新設定並驗證雲端保護，在確認前切勿依賴此功能。",
   'cloudSync.orbit.backupIntro': "用 OrbitSSH 帳號加密備份保險庫。",
   'cloudSync.orbit.backupNow': "立即備份",
   'cloudSync.orbit.legacyConnections': "已連線的舊服務",

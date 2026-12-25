@@ -18,6 +18,7 @@ for (const action of ["onPopOut", "onPromoteToTab"] as const) {
       sftpRef: { current: {
         leftPane: { id: "pane", connection: { id: "conn", hostId: "host" } },
         readTextFile: async () => "original",
+        readBinaryFile: async () => new TextEncoder().encode("original"),
       } },
       behaviorRef: { current: "" }, autoSyncRef: { current: false },
       getOpenerForFileRef: { current: () => null }, setOpenerForExtension: () => {},
@@ -68,6 +69,7 @@ for (const focusSucceeds of [true, false]) {
       sftpRef: { current: {
         leftPane: { id: "pane", connection: { id: "conn", hostId: "host" } },
         readTextFile: async () => "original",
+        readBinaryFile: async () => new TextEncoder().encode("original"),
       } },
       behaviorRef: { current: "" }, autoSyncRef: { current: false },
       getOpenerForFileRef: { current: () => null }, setOpenerForExtension: () => {},

@@ -24,6 +24,7 @@ export const ruOrbitMessages: Messages = {
   'settings.appLock.workspace.hideUnlimited': "До отмены администратором",
   'settings.appLock.workspace.cloudPurgeDescription': "При подключении к сети облачные копии нового клиента для этого аккаунта будут удалены безвозвратно.",
   'settings.appLock.workspace.cloudUnavailable': "Действие не сохранено. Проверьте подключение к OrbitSSH и подписку.",
+  'settings.appLock.workspace.cloudStateUncertain': "Облачная защита и локальные настройки блокировки могут больше не совпадать. Разблокируйте снова, перенастройте и проверьте облачную защиту, прежде чем полагаться на неё.",
   'cloudSync.orbit.backupIntro': "Зашифруйте и сохраните хранилище в аккаунте OrbitSSH.",
   'cloudSync.orbit.backupNow': "Создать копию",
   'cloudSync.orbit.legacyConnections': "Ранее подключённые сервисы",

@@ -24,6 +24,7 @@ export const esOrbitMessages: Messages = {
   'settings.appLock.workspace.hideUnlimited': "Hasta que lo desactive un administrador",
   'settings.appLock.workspace.cloudPurgeDescription': "Al conectarse, las copias en la nube de esta cuenta para el nuevo cliente se borrarán de forma permanente.",
   'settings.appLock.workspace.cloudUnavailable': "No se guardó la acción. Verifica la conexión y el plan de OrbitSSH.",
+  'settings.appLock.workspace.cloudStateUncertain': "Es posible que la protección en la nube y los ajustes de bloqueo local ya no coincidan. Desbloquea de nuevo, vuelve a configurar y verifica la protección en la nube antes de depender de ella.",
   'cloudSync.orbit.backupIntro': "Cifra y guarda la bóveda con tu cuenta de OrbitSSH.",
   'cloudSync.orbit.backupNow': "Crear copia ahora",
   'cloudSync.orbit.legacyConnections': "Servicios anteriores conectados",

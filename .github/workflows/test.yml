@@ -50,6 +50,9 @@ jobs:
           npm run test:plugin-runtime
           npm run test:plugin-examples
 
+      - name: Verify OrbitSSH suite
+        run: npm run verify:orbit
+
       - name: Test
         run: npm test
 
