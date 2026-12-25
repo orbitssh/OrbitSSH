@@ -736,6 +736,14 @@ html.netcatty-window-unfocused .animate-bounce {
   -webkit-user-select: none;
 }
 
+/* Electron hit-tests native drag regions separately from the DOM top layer.
+   A fullscreen remote canvas must own clicks even over the hidden title bar.
+   TopTabs also sets the drag region inline. */
+:root:has([data-section="remote-desktop-pane"]:fullscreen) .app-drag {
+  -webkit-app-region: no-drag !important;
+  app-region: no-drag !important;
+}
+
 .app-no-drag {
   -webkit-app-region: no-drag;
   app-region: no-drag;

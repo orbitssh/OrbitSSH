@@ -161,6 +161,17 @@ test("host tree tab gutter never goes negative", () => {
   assert.equal(computeHostTreeTabGutter(120, 280), 0);
 });
 
+test("fullscreen remote desktops override the hidden title bar's native drag regions", () => {
+  const css = readFileSync(new URL("../index.css", import.meta.url), "utf8");
+  const pane = readFileSync(new URL("./remoteDesktop/RemoteDesktopPane.tsx", import.meta.url), "utf8");
+  assert.match(pane, /data-section="remote-desktop-pane"/);
+  const rule = css.match(/:root:has\(\[data-section="remote-desktop-pane"\]:fullscreen\)\s+\.app-drag\s*\{([^}]+)\}/);
+  assert.ok(rule, "disable drag regions only while the remote pane owns HTML fullscreen");
+  // TopTabs uses inline WebkitAppRegion, so an ordinary CSS declaration loses.
+  assert.match(rule[1], /-webkit-app-region:\s*no-drag\s*!important/);
+  assert.match(rule[1], /\sapp-region:\s*no-drag\s*!important/);
+});
+
 test("top tab native exclusions stay bounded to the stationary scroll viewport", () => {
   const indexCss = readFileSync(new URL("../index.css", import.meta.url), "utf8");
   const topTabsSource = readFileSync(new URL("./TopTabs.tsx", import.meta.url), "utf8");
