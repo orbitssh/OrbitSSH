@@ -1073,3 +1073,28 @@ test("optional local removal invalidates the real credential but keeps the alter
   assert.equal(replacement.systemUnlockEnabled, false);
   assert.equal(runtimeBridge.getState().locked, true);
 });
+
+test("clearing cloud protection verifies the password and preserves local slots if revocation fails", async () => {
+  let requests = 0;
+  const { controller, runtimeBridge, settingsStore } = await createControllerHarness({
+    alternateWorkspace: {
+      async activate() {},
+      async prepareCloudAction(input) {
+        if (input?.action === "none" && ++requests === 1) throw new Error("offline");
+      },
+    },
+  });
+  const currentPassword = "primary-test-only";
+  await controller.requestPasswordChange({ nextPassword: currentPassword });
+  runtimeBridge.unlock();
+  await controller.configureAlternateWorkspace({ currentPassword, password: "alternate-test-only" });
+  const before = settingsStore.getSnapshot().slots;
+  const clear = { currentPassword, password: null, cloud: { action: "none", token: "fixture" } };
+  assert.equal((await controller.configureAlternateWorkspace({ ...clear, currentPassword: "wrong" })).ok, false);
+  assert.equal(requests, 0);
+  assert.deepEqual(await controller.configureAlternateWorkspace(clear), { ok: false, error: "cloud" });
+  assert.deepEqual(settingsStore.getSnapshot().slots, before);
+  assert.deepEqual(await controller.configureAlternateWorkspace(clear), { ok: true });
+  assert.equal(requests, 2);
+  assert.notDeepEqual(settingsStore.getSnapshot().slots, before);
+});

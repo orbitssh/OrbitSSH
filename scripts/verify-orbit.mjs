@@ -2,6 +2,7 @@
 import { spawnSync } from 'node:child_process';
 
 const cjsTests = [
+  'scripts/verify-mac-updates.test.cjs',
   'scripts/orbitssh-brand.test.cjs',
   'scripts/generate-release-note.test.cjs',
   'electron/bridges/googleAuthBridge.test.cjs',

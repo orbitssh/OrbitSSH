@@ -5,7 +5,7 @@ const HIDE_HOURS = new Set([0, 24, 72, 168, 720]);
 const DEFAULT_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 const DEFAULT_ONLINE_POLL_MS = 5_000;
 
-function createOrbitBackupProtection(fetch, origin = ORBIT_CLOUD_ORIGIN) {
+function createOrbitBackupProtection(fetch, origin = ORBIT_CLOUD_ORIGIN, getDeviceId) {
   function request(path, token, body) {
     return fetch(new URL(path, origin).href, {
       method: "POST",
@@ -22,13 +22,20 @@ function createOrbitBackupProtection(fetch, origin = ORBIT_CLOUD_ORIGIN) {
 
   return {
     async prepare(action) {
-      if (!action || action.action === "none") return undefined;
+      if (!action) return undefined;
       const { action: mode, hideHours, token } = action;
       if (typeof token !== "string" || !token || token.length > 8192
-        || (mode !== "hide" && mode !== "purge") || (mode === "hide" && !HIDE_HOURS.has(hideHours))) {
+        || !["none", "hide", "purge"].includes(mode) || (mode === "hide" && !HIDE_HOURS.has(hideHours))) {
         throw new Error("BACKUP_PROTECTION_UNAVAILABLE");
       }
-      const reply = await request("/api/sync/desktop/v1/protection", token, {
+      const deviceId = getDeviceId(mode !== "none");
+      if (!deviceId && mode === "none") return undefined;
+      if (typeof deviceId !== "string" || !/^[a-f0-9]{48}$/.test(deviceId)) {
+        throw new Error("BACKUP_PROTECTION_UNAVAILABLE");
+      }
+      // A v1 server could silently overwrite another installation's ticket.
+      const reply = await request("/api/sync/desktop/v2/protection", token, {
+        deviceId,
         action: mode, hideHours: mode === "hide" ? hideHours : 0,
       });
       if (!reply.ok) {
@@ -36,19 +43,22 @@ function createOrbitBackupProtection(fetch, origin = ORBIT_CLOUD_ORIGIN) {
         throw new Error("BACKUP_PROTECTION_UNAVAILABLE");
       }
       const data = await reply.json();
+      if (mode === "none") {
+        if (data?.ticket !== "") throw new Error("BACKUP_PROTECTION_UNAVAILABLE");
+        return undefined;
+      }
       if (typeof data?.ticket !== "string" || !TICKET.test(data.ticket)) {
         throw new Error("BACKUP_PROTECTION_UNAVAILABLE");
       }
       return data.ticket;
     },
     async activate(ticket) {
-      if (typeof ticket !== "string" || !TICKET.test(ticket)) return true;
+      if (typeof ticket !== "string" || !TICKET.test(ticket)) return false;
       const reply = await request("/api/sync/desktop/v1/protection/activate", ticket);
       await reply.body?.cancel();
-      // 2xx confirms execution; 401 means the one-use ticket was already consumed
-      // (for example on a prior attempt whose response dropped before reaching us).
-      // Keep retrying on 404/429/5xx/network failures so transient glitches cannot drop it.
-      return reply.ok || reply.status === 401;
+      // Only an execution or a matching receipt returns 204. Unknown tickets
+      // and proxy responses must never release the backup barrier.
+      return reply.status === 204;
     },
   };
 }
@@ -119,44 +129,44 @@ function createWorkspaceProtectionCoordinator({
       rerunRequested = true;
       return inFlight;
     }
-    inFlight = (async () => {
-      try {
-        while (!disposed) {
-          rerunRequested = false;
-          clearTimers();
-          const entries = store.list();
-          if (entries.length === 0) {
-            hasKnownPending = false;
-            attemptIndex = 0;
-            return true;
-          }
-          hasKnownPending = true;
-          for (const entry of entries) {
-            if (disposed) return false;
-            const completed = await service.activate(entry.ticket).catch(() => false);
-            if (completed === true) {
-              store.remove(entry.id);
-            }
-          }
-          const remaining = store.list();
-          if (remaining.length === 0) {
-            hasKnownPending = false;
-            attemptIndex = 0;
-            if (!rerunRequested) return true;
-            continue;
-          }
-          hasKnownPending = true;
-          if (!rerunRequested) {
-            scheduleNextRetry();
-            return false;
+    const work = (async () => {
+      while (!disposed) {
+        rerunRequested = false;
+        clearTimers();
+        const entries = store.list();
+        if (entries.length === 0) {
+          hasKnownPending = false;
+          attemptIndex = 0;
+          return true;
+        }
+        hasKnownPending = true;
+        for (const entry of entries) {
+          if (disposed) return false;
+          const completed = await service.activate(entry.ticket).catch(() => false);
+          if (completed === true) {
+            store.remove(entry.id);
           }
         }
-        return store.list().length === 0;
-      } finally {
-        inFlight = null;
+        const remaining = store.list();
+        if (remaining.length === 0) {
+          hasKnownPending = false;
+          attemptIndex = 0;
+          if (!rerunRequested) return true;
+          continue;
+        }
+        hasKnownPending = true;
+        if (!rerunRequested) {
+          scheduleNextRetry();
+          return false;
+        }
       }
+      return store.list().length === 0;
     })();
-    return inFlight;
+    // An empty queue completes synchronously, before inFlight is assigned.
+    inFlight = work;
+    const clear = () => { if (inFlight === work) inFlight = null; };
+    work.then(clear, clear);
+    return work;
   }
 
   function nudge() {

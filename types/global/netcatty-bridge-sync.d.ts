@@ -146,7 +146,7 @@ declare global {
       currentPassword: string;
       password: string | null;
       removeLocal: boolean;
-      cloud?: { action: 'hide' | 'purge'; hideHours: number; token: string };
+      cloud?: { action: 'hide' | 'purge' | 'none'; hideHours: number; token: string };
     }): Promise<{ ok: true } | { ok: false; error: string }>;
     requestAppLockPasswordChange?(input: {
       currentPassword?: string;

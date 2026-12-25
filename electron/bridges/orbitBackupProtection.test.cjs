@@ -9,7 +9,7 @@ const {
 } = require("./orbitBackupProtection.cjs");
 const { createOrbitBackupTransport } = require("./orbitBackupTransport.cjs");
 const {
-  createWorkspacePaths,
+  getProtectionDeviceId, createWorkspacePaths,
   writeWorkspaceHandoff,
   consumeWorkspaceHandoff,
   listPendingWorkspaceProtections,
@@ -127,12 +127,12 @@ test("offline duress trigger survives force-quit and restart, then compensates o
   assert.equal(coord2.hasPending(), false);
 });
 
-test("transient 503/404/429 responses keep retrying and 401 cleans up already-consumed duplicate requests", async (t) => {
+test("unknown tickets and unexpected HTTP responses keep the barrier until an execution receipt", async (t) => {
   const paths = createTempWorkspace(t);
   const { arg } = writeWorkspaceHandoff(paths, { cloudTicket: TICKET_B });
   consumeWorkspaceHandoff(paths, [arg]);
 
-  const statuses = [503, 404, 429, 401];
+  const statuses = [503, 404, 429, 401, 200, 204];
   let index = 0;
   const service = createOrbitBackupProtection(async () => {
     const status = statuses[index++] ?? 401;
@@ -163,7 +163,11 @@ test("transient 503/404/429 responses keep retrying and 401 cleans up already-co
   assert.equal(listPendingWorkspaceProtections(paths).length, 1);
   assert.deepEqual(timers.delays(), [300]);
 
-  // 401 -> server already consumed ticket on an earlier attempt -> cleaned up
+  for (const status of [401, 200]) {
+    assert.equal(await coordinator.flush(), false, String(status));
+    assert.equal(listPendingWorkspaceProtections(paths).length, 1);
+  }
+  // Only a 204 can acknowledge an earlier execution.
   assert.equal(await coordinator.flush(), true);
   assert.deepEqual(listPendingWorkspaceProtections(paths), []);
   assert.equal(timers.count(), 0);
@@ -376,4 +380,48 @@ test("interrupted switch and >5min expired handoff still enter the compensation 
   assert.equal(await coordinator.flush(), true);
   assert.deepEqual(activated.sort(), [TICKET_A, TICKET_B].sort());
   assert.deepEqual(listPendingWorkspaceProtections(paths), []);
+});
+
+test("device stays stable across sessions and disarms only after a v2 acknowledgement", async (t) => {
+  const { primary } = createTempWorkspace(t);
+  const id = (create) => getProtectionDeviceId(primary, create);
+  const sent = [];
+  const service = createOrbitBackupProtection(async (url, options) => {
+    assert.equal(new URL(url).pathname, "/api/sync/desktop/v2/protection");
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    return Response.json({ ticket: body.action === "none" ? "" : TICKET_A });
+  }, undefined, id);
+  const none = { action: "none", token: "test" };
+  await service.prepare(none);
+  assert.equal(sent.length, 0);
+  await service.prepare({ action: "hide", token: "test", hideHours: 24 });
+  assert.match(id(false), /^[a-f0-9]{48}$/);
+  await service.prepare({ action: "purge", token: "another" });
+  await service.prepare(none);
+  assert.deepEqual(sent.map(x => x.deviceId), [id(), id(), id()]);
+  assert.deepEqual(sent.map(x => x.action), ["hide", "purge", "none"]);
+  assert.notEqual(getProtectionDeviceId(createTempWorkspace(t).primary), id());
+  const old = createOrbitBackupProtection(async () => new Response(null, { status: 404 }), undefined, id);
+  await assert.rejects(old.prepare(none), /PROTECTION_UNAVAILABLE/);
+  assert.equal(await old.activate("bad"), false);
+  fs.writeFileSync(path.join(primary, ".orbit-device-id"), "broken");
+  assert.throws(() => id(), /Invalid installation/);
+});
+
+test("an empty startup flush does not swallow a later ticket and lost replies retry", async (t) => {
+  const paths = createTempWorkspace(t);
+  let calls = 0;
+  const service = createOrbitBackupProtection(async () => {
+    if (++calls === 1) throw new Error("response dropped");
+    return new Response(null, { status: 204 });
+  });
+  const coordinator = createWorkspaceProtectionCoordinator({ service, store: createDiskStore(paths), ...createFakeTimers() });
+  t.after(() => coordinator.dispose());
+  assert.equal(await coordinator.flush(), true);
+  const { arg } = writeWorkspaceHandoff(paths, { cloudTicket: TICKET_A });
+  consumeWorkspaceHandoff(paths, [arg]);
+  assert.equal(await coordinator.flush(), false);
+  assert.equal(await coordinator.flush(), true);
+  assert.equal(calls, 2);
 });

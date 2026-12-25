@@ -94,7 +94,7 @@ const { execFile } = require("node:child_process");
 const { configureAppProfile } = require("./appProfile.cjs");
 const { applyPortableDataDirectory } = require("./portableData.cjs");
 const {
-  LOCK_FILE, withoutHandoffArgs, createWorkspacePaths, consumeWorkspaceHandoff,
+  LOCK_FILE, withoutHandoffArgs, getProtectionDeviceId, createWorkspacePaths, consumeWorkspaceHandoff,
   removeRetiredWorkspaces, writeWorkspaceHandoff,
   listPendingWorkspaceProtections, removePendingWorkspaceProtection,
 } = require("./main/workspaceHandoff.cjs");
@@ -127,7 +127,11 @@ const {
   createOrbitBackupProtection,
   createWorkspaceProtectionCoordinator,
 } = require("./bridges/orbitBackupProtection.cjs");
-const workspaceProtection = createOrbitBackupProtection((url, options) => electronModule.net.fetch(url, options));
+const workspaceProtection = createOrbitBackupProtection(
+  (url, options) => electronModule.net.fetch(url, options),
+  undefined,
+  (create) => getProtectionDeviceId(managedWorkspace.primary, create),
+);
 const { isDev, effectiveDevServerUrl } = configureAppProfile(app, process.env.VITE_DEV_SERVER_URL, (primary) => {
   portableData = applyPortableDataDirectory({ app });
   const paths = portableData ? null : createWorkspacePaths(primary);

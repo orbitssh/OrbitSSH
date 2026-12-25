@@ -57,6 +57,9 @@ module.exports = {
     },
     files: [
         'dist/**/*',
+        'LICENSE',
+        'NOTICE.md',
+        'PRIVACY.md',
         'electron/**/*',
         // The Windows Hello helper is shipped once through win.extraResources.
         // Exclude both its C++ source and local per-arch build output from app.asar.

@@ -42,6 +42,27 @@ function fsyncDirectory(directory) {
   }
 }
 
+// Local installation ID only. Do not derive it from a hardware serial or sync it.
+function getProtectionDeviceId(primary, create = true) {
+  checkDirectory(primary);
+  const file = path.join(primary, ".orbit-device-id");
+  let stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) {
+    if (!create) return undefined;
+    try {
+      writePrivateFileSync(file, randomBytes(24).toString("hex"));
+      fsyncDirectory(primary);
+    } catch (err) {
+      if (err.code !== "EEXIST") throw err;
+    }
+    stat = fs.lstatSync(file);
+  }
+  if (!stat.isFile() || stat.size !== 48) throw new Error("Invalid installation ID");
+  const id = fs.readFileSync(file, "utf8");
+  if (!HANDOFF_ID.test(id)) throw new Error("Invalid installation ID");
+  return id;
+}
+
 function writePrivateFileSync(filePath, content) {
   let fd;
   try {
@@ -284,6 +305,7 @@ function removeRetiredWorkspaces(paths) {
 }
 
 module.exports = {
+  getProtectionDeviceId,
   LOCK_FILE,
   withoutHandoffArgs,
   createWorkspacePaths,

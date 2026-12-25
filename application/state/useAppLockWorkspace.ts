@@ -74,8 +74,8 @@ export function useAppLockWorkspace(enabled: boolean) {
         currentPassword: current,
         password: mode === 'set' ? password : null,
         removeLocal,
-        ...(mode === 'set' && cloud !== 'none' && cloudToken
-          ? { cloud: { action: cloud, hideHours, token: cloudToken } }
+        ...(cloudToken
+          ? { cloud: { action: mode === 'set' ? cloud : 'none', hideHours, token: cloudToken } }
           : {}),
       });
       if (!result.ok) {

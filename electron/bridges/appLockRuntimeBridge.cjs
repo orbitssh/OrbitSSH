@@ -634,6 +634,18 @@ function createAppLockController({
         return null;
       }
       if (input.password == null) {
+        if (input.cloud?.action === "none") {
+          try {
+            await alternateWorkspace.prepareCloudAction?.(input.cloud);
+          } catch {
+            outcome = { ok: false, error: "cloud" };
+            return null;
+          }
+          if (!canConfigureAlternateWorkspace()) {
+            outcome = { ok: false, error: "unavailable" };
+            return null;
+          }
+        }
         return { ...current, slots: blankSlots() };
       }
       if (typeof input.password !== "string" || input.password.length < 8 || input.password.length > 4096) {
