@@ -1,0 +1,663 @@
+diff --git a/crates/ironrdp-egfx/src/client.rs b/crates/ironrdp-egfx/src/client.rs
+--- a/crates/ironrdp-egfx/src/client.rs
++++ b/crates/ironrdp-egfx/src/client.rs
+@@ -80,7 +80,7 @@
+     SMALL_CACHE_BYTES, SMALL_CACHE_SLOTS,
+ };
+ use crate::compositor::{Compositor, OutputUpdate};
+-use crate::decode::{DecodedFrame, DecoderFactory, H264Decoder};
++use crate::decode::{DecodedFrame, DecoderFactory, H264Decoder, Yuv420Frame};
+ use crate::pdu::{
+     Avc420BitmapStream, Avc444BitmapStream, CacheImportOfferPdu, CacheImportReplyPdu, CacheToSurfacePdu,
+     CapabilitiesAdvertisePdu, CapabilitiesV8Flags, CapabilitiesV10Flags, CapabilitiesV81Flags, CapabilitiesV103Flags,
+@@ -458,6 +458,7 @@
+     handler: Box<dyn GraphicsPipelineHandler>,
+     h264_decoder: Option<Box<dyn H264Decoder>>,
+     async_avc: bool,
++    async_444: bool,
+     deferred: std::collections::VecDeque<GfxPdu>,
+     active_streams: BTreeSet<u16>,
+     closed_streams: Vec<u16>,
+@@ -506,6 +507,12 @@
+     offered_cache_keys: Option<Vec<u64>>,
+ }
+ 
++/// A single AVC command may contain two consecutive views from the same H.264 stream.
++pub enum WebPicture {
++    Rgba(DecodedFrame),
++    Views(Yuv420Frame, Option<Yuv420Frame>),
++}
++
+ impl GraphicsPipelineClient {
+     /// Create a new `GraphicsPipelineClient`
+     ///
+@@ -519,6 +526,7 @@
+             handler,
+             h264_decoder,
+             async_avc: false,
++            async_444: false,
+             deferred: Default::default(),
+             active_streams: BTreeSet::new(),
+             closed_streams: Vec::new(),
+@@ -763,11 +771,17 @@
+         self
+     }
+ 
++    /// WebCodecs with readable native YUV planes can process both AVC444 layouts.
++    pub fn with_async_avc444(mut self) -> Self {
++        self.async_444 = true;
++        self.with_async_avc420()
++    }
++
+     fn process_until_avc(&mut self) -> PduResult<Vec<DvcMessage>> {
+         let mut responses = Vec::new();
+         while let Some(pdu) = self.deferred.front() {
+             if self.state != ClientState::Resetting
+-                && matches!(pdu, GfxPdu::WireToSurface1(w) if w.codec_id == Codec1Type::Avc420)
++                && matches!(pdu, GfxPdu::WireToSurface1(w) if w.codec_id == Codec1Type::Avc420 || (self.async_444 && matches!(w.codec_id, Codec1Type::Avc444 | Codec1Type::Avc444v2)))
+             {
+                 break;
+             }
+@@ -780,6 +794,34 @@
+ 
+     pub fn take_closed_avc_streams(&mut self) -> Vec<u16> {
+         std::mem::take(&mut self.closed_streams)
++    }
++
++    pub fn pending_avc444(&self) -> PduResult<Option<(u16, Avc444BitmapStream<'_>)>> {
++        let Some(GfxPdu::WireToSurface1(w)) = self.deferred.front() else {
++            return Ok(None);
++        };
++        if w.codec_id == Codec1Type::Avc420 {
++            return Ok(None);
++        }
++        if !self.async_444 || !self.codec_caps.avc444 || !self.compositor.has_surface(w.surface_id) {
++            return Err(pdu_other_err!("invalid AVC444 update"));
++        }
++        let stream = Avc444BitmapStream::decode(&mut ReadCursor::new(&w.bitmap_data)).map_err(|e| decode_err!(e))?;
++        Ok(Some((w.surface_id, stream)))
++    }
++
++    pub fn finish_web_picture(&mut self, frame: WebPicture) -> PduResult<Vec<DvcMessage>> {
++        match frame {
++            WebPicture::Rgba(frame) => self.finish_avc420(frame),
++            WebPicture::Views(first, second) => {
++                let Some(GfxPdu::WireToSurface1(w)) = self.deferred.pop_front() else {
++                    return Err(pdu_other_err!("no pending AVC444 frame"));
++                };
++                self.active_streams.insert(w.surface_id);
++                self.decode_avc444(w.codec_id, w.surface_id, &w.bitmap_data, Some((first, second)))?;
++                self.process_until_avc()
++            }
++        }
+     }
+ 
+     pub fn pending_avc420(&self) -> PduResult<Option<(u16, &[u8])>> {
+@@ -790,7 +832,8 @@
+         let Some(surface) = self.surfaces.get(&wire.surface_id) else {
+             return Err(pdu_other_err!("unknown AVC surface"));
+         };
+-        if !self.codec_caps.avc420
++        if wire.codec_id != Codec1Type::Avc420
++            || !self.codec_caps.avc420
+             || rect.left >= rect.right
+             || rect.top >= rect.bottom
+             || rect.right > surface.width
+@@ -1274,7 +1317,7 @@
+                     self.handler.on_unhandled_pdu(&GfxPdu::WireToSurface1(pdu));
+                     return Ok(());
+                 }
+-                self.decode_avc444(pdu.codec_id, pdu.surface_id, &pdu.bitmap_data)
++                self.decode_avc444(pdu.codec_id, pdu.surface_id, &pdu.bitmap_data, None)
+             }
+             Codec1Type::Uncompressed => {
+                 self.handle_uncompressed(pdu);
+@@ -1561,7 +1604,13 @@
+     /// are painted.
+     ///
+     /// [MS-RDPEGFX]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/da5c75f9-cd99-450c-98c4-014a496942b0
+-    fn decode_avc444(&mut self, codec_id: Codec1Type, surface_id: u16, bitmap_data: &[u8]) -> PduResult<()> {
++    fn decode_avc444(
++        &mut self,
++        codec_id: Codec1Type,
++        surface_id: u16,
++        bitmap_data: &[u8],
++        supplied: Option<(Yuv420Frame, Option<Yuv420Frame>)>,
++    ) -> PduResult<()> {
+         let mut cursor = ReadCursor::new(bitmap_data);
+         let stream = Avc444BitmapStream::decode(&mut cursor).map_err(|e| decode_err!(e))?;
+         let layout = if codec_id == Codec1Type::Avc444 {
+@@ -1581,22 +1630,34 @@
+             Encoding::CHROMA => (None, Some(&stream.stream1)),
+             _ => (Some(&stream.stream1), stream.stream2.as_ref()),
+         };
+-        // The caller forwards AVC444 to the handler unless a YUV decoder is present.
+-        let decoder = self
+-            .surface_h264_decoder(surface_id)?
+-            .ok_or_else(|| pdu_other_err!("no H.264 decoder for AVC444"))?;
+-        // UNTESTED: that the decoder returns each view for its own sub-stream. Both sub-streams
+-        // are one H.264 stream (MS-RDPEGFX 2.2.4.5), and a decoder that delays pictures would
+-        // pair a main view with the previous auxiliary view; the tests use a decoder that cannot
+-        // delay. Check a Windows server's AVC444 output with the decoder in use when changing this.
+-        let main_view = main
+-            .map(|main| decoder.decode_yuv420(main.data))
+-            .transpose()
+-            .map_err(|e| pdu_other_err!("H.264 decode", source: e))?;
+-        let auxiliary_view = auxiliary
+-            .map(|auxiliary| decoder.decode_yuv420(auxiliary.data))
+-            .transpose()
+-            .map_err(|e| pdu_other_err!("H.264 decode", source: e))?;
++        let (main_view, auxiliary_view) = if let Some((first, second)) = supplied {
++            if second.is_some() != stream.stream2.is_some() {
++                return Err(pdu_other_err!("AVC444 view count mismatch"));
++            }
++            if stream.encoding == Encoding::CHROMA {
++                (None, Some(first))
++            } else {
++                (Some(first), second)
++            }
++        } else {
++            let decoder = self
++                .surface_h264_decoder(surface_id)?
++                .ok_or_else(|| pdu_other_err!("no H.264 decoder for AVC444"))?;
++            // UNTESTED: that the decoder returns each view for its own sub-stream. Both sub-streams
++            // are one H.264 stream (MS-RDPEGFX 2.2.4.5), and a decoder that delays pictures would
++            // pair a main view with the previous auxiliary view; the tests use a decoder that cannot
++            // delay. Check a Windows server's AVC444 output with the decoder in use when changing this.
++            let main_view = main
++                .map(|main| decoder.decode_yuv420(main.data))
++                .transpose()
++                .map_err(|e| pdu_other_err!("H.264 decode", source: e))?;
++            let auxiliary_view = auxiliary
++                .map(|auxiliary| decoder.decode_yuv420(auxiliary.data))
++                .transpose()
++                .map_err(|e| pdu_other_err!("H.264 decode", source: e))?;
++
++            (main_view, auxiliary_view)
++        };
+ 
+         // Both views describe one picture. Views of two different sizes are two pictures, and
+         // combining them paints the wrong chroma over the main view.
+@@ -2175,10 +2236,11 @@
+         // Keep only the sets this client can honor: AVC420 needs a decoder, and AVC444
+         // needs one returning the YUV planes the two views are combined from.
+         let avc420 = self.async_avc || self.h264_decoder.is_some();
+-        let avc444 = self
+-            .h264_decoder
+-            .as_ref()
+-            .is_some_and(|decoder| decoder.supports_yuv420());
++        let avc444 = self.async_444
++            || self
++                .h264_decoder
++                .as_ref()
++                .is_some_and(|decoder| decoder.supports_yuv420());
+         let mut caps: Vec<CapabilitySet> = self
+             .handler
+             .capabilities()
+@@ -3823,11 +3885,14 @@
+     }
+ 
+     #[test]
+-    fn async_avc420_negotiation_requires_opt_in_and_never_offers_444() {
+-        for enabled in [true, false] {
++    fn web_graphics_offers_only_decodable_capabilities() {
++        for (enabled, planes) in [(false, false), (true, false), (true, true)] {
+             let mut client = GraphicsPipelineClient::new(Box::new(TestHandler), None);
+             if enabled {
+                 client = client.with_async_avc420();
++            }
++            if planes {
++                client = client.with_async_avc444();
+             }
+             let messages = client.start(1).unwrap();
+             let bytes = ironrdp_core::encode_vec(messages[0].as_ref()).unwrap();
+@@ -3840,7 +3905,10 @@
+                 caps.iter().any(|c| CodecCapabilities::from_capability_set(c).avc420),
+                 enabled
+             );
+-            assert!(!caps.iter().any(|c| CodecCapabilities::from_capability_set(c).avc444));
++            assert_eq!(
++                caps.iter().any(|c| CodecCapabilities::from_capability_set(c).avc444),
++                planes
++            );
+         }
+     }
+ 
+diff --git a/crates/ironrdp-session/src/active_stage.rs b/crates/ironrdp-session/src/active_stage.rs
+--- a/crates/ironrdp-session/src/active_stage.rs
++++ b/crates/ironrdp-session/src/active_stage.rs
+@@ -957,10 +957,10 @@
+     }
+ 
+     /// Resume the same compositor and ACK path after an asynchronous decode.
+-    pub fn finish_avc420(
++    pub fn finish_web_picture(
+         &mut self,
+         image: &mut DecodedImage,
+-        frame: ironrdp_egfx::decode::DecodedFrame,
++        frame: ironrdp_egfx::client::WebPicture,
+         outputs: &mut Vec<ActiveStageOutput>,
+     ) -> SessionResult<()> {
+         let (id, messages) = {
+@@ -969,7 +969,7 @@
+                 .ok_or_else(|| SessionError::general("graphics channel closed"))?;
+             (
+                 gfx.channel_id(),
+-                gfx.processor_mut().finish_avc420(frame).map_err(SessionError::pdu)?,
++                gfx.processor_mut().finish_web_picture(frame).map_err(SessionError::pdu)?,
+             )
+         };
+         if !messages.is_empty() {
+diff --git a/crates/ironrdp-web/src/session.rs b/crates/ironrdp-web/src/session.rs
+--- a/crates/ironrdp-web/src/session.rs
++++ b/crates/ironrdp-web/src/session.rs
+@@ -131,6 +131,7 @@
+     enable_standard_rdp_security: bool,
+     security_info_callback: Option<js_sys::Function>,
+     enable_server_pointer: bool,
++    web_avc444: bool,
+     legacy_graphics: bool,
+     outbound_message_size_limit: Option<usize>,
+     performance_flags: Option<PerformanceFlags>,
+@@ -200,6 +201,7 @@
+             enable_standard_rdp_security: false,
+             security_info_callback: None,
+             enable_server_pointer: true,
++            web_avc444: false,
+             legacy_graphics: false,
+             outbound_message_size_limit: None,
+             performance_flags: None,
+@@ -465,7 +467,13 @@
+                     warn!("Invalid monitor layout; ignored");
+                 }
+             };
++            |avc444_decoder: JsValue| {
++                let mut inner = self.0.borrow_mut();
++                inner.avc_decoder = avc444_decoder.dyn_into::<js_sys::Function>().ok();
++                inner.web_avc444 = inner.avc_decoder.is_some();
++            };
+             |avc420_decoder: JsValue| {
++                self.0.borrow_mut().web_avc444 = false;
+                 self.0.borrow_mut().avc_decoder = avc420_decoder.dyn_into::<js_sys::Function>().ok();
+             };
+             |monitor_layout_callback: JsValue| {
+@@ -748,6 +756,10 @@
+ 
+         let monitor_layout = self.0.borrow().monitor_layout.clone();
+         let avc_decoder = self.0.borrow().avc_decoder.clone();
++        let web_avc444 = self.0.borrow().web_avc444 && !legacy_graphics;
++        if web_avc444 {
++            config.rdp_version = ironrdp::pdu::gcc::RdpVersion::V10_7;
++        }
+         let monitor_layout_callback = self.0.borrow().monitor_layout_callback.clone();
+         if let Some(layout) = monitor_layout {
+             config.desktop_size = layout.desktop_size;
+@@ -869,6 +881,7 @@
+             kdc_proxy_url,
+             load_balance_info: opaque_load_balance_info,
+             async_avc: avc_decoder.is_some(),
++            web_avc444,
+             server_redirection_callback: server_redirection_callback.clone(),
+             redirected_session_id,
+             redirection_password_cookie,
+@@ -919,6 +932,7 @@
+         ));
+ 
+         Ok(Session {
++            graphics_status: Cell::new("classic"),
+             paint_count: Cell::new(0),
+             desktop_size: connection_result.desktop_size,
+             input_database: RefCell::new(ironrdp::input::Database::new()),
+@@ -1089,6 +1103,7 @@
+ }
+ 
+ pub(crate) struct Session {
++    graphics_status: Cell<&'static str>,
+     paint_count: Cell<u32>,
+     desktop_size: connector::DesktopSize,
+     input_database: RefCell<ironrdp::input::Database>,
+@@ -1838,8 +1853,8 @@
+             };
+ 
+             if let (Some(_), Some(decoder)) = (decode_start, &self.avc_decoder) {
+-                finish_web_avc(&mut active_stage, &mut image, &mut outputs, decoder)
+-                    .await.context("AVC420 decode failed")?;
++                finish_web_avc(&mut active_stage, &mut image, &mut outputs, decoder, &self.graphics_status)
++                    .await.context("Web AVC decode failed")?;
+             }
+ 
+             // UNTESTED: HTML canvas dimensions stay synchronized with `image` after an EGFX
+@@ -2191,6 +2206,10 @@
+         // to keep the iron-remote-desktop trait surface protocol-agnostic.
+         iron_remote_desktop::extension_match! {
+             match ext;
++            |graphics_status: JsValue| {
++                let _ = graphics_status;
++                return Ok(JsValue::from(self.graphics_status.get()));
++            };
+             |paint_count: JsValue| {
+                 let _ = paint_count;
+                 return Ok(JsValue::from(self.paint_count.get()));
+@@ -2315,10 +2334,13 @@
+     image: &mut DecodedImage,
+     outputs: &mut Vec<ActiveStageOutput>,
+     decoder: &js_sys::Function,
++    status: &Cell<&'static str>,
+ ) -> anyhow::Result<()> {
++    use ironrdp_egfx::client::WebPicture;
+     loop {
+-        let pending = {
++        let (pending, planar) = {
+             let Some(mut dvc) = stage.get_dvc_mut::<GraphicsPipelineClient>() else {
++                status.set("classic");
+                 return Ok(());
+             };
+             let gfx = dvc.processor_mut();
+@@ -2327,37 +2349,104 @@
+                     .call2(&JsValue::NULL, &id.into(), &JsValue::NULL)
+                     .map_err(|_| anyhow::anyhow!("reset decoder"))?;
+             }
+-            let Some((id, bytes)) = gfx.pending_avc420()? else {
++            let caps = gfx.codec_capabilities();
++            if !gfx.is_active() {
++                status.set("pending");
++            } else if !caps.avc420 {
++                status.set("nonAvc");
++            } else if !matches!(status.get(), "420" | "444") {
++                status.set(if caps.avc444 { "ready444" } else { "ready420" });
++            }
++            if let Some((id, stream)) = gfx.pending_avc444()? {
++                let second = stream
++                    .stream2
++                    .as_ref()
++                    .map_or(JsValue::NULL, |s| js_sys::Uint8Array::from(s.data).into());
++                let result = decoder
++                    .call4(
++                        &JsValue::NULL,
++                        &id.into(),
++                        &js_sys::Uint8Array::from(stream.stream1.data),
++                        &JsValue::TRUE,
++                        &second,
++                    )
++                    .map_err(|_| anyhow::anyhow!("submit AVC444 views"))?;
++                (result, true)
++            } else if let Some((id, bytes)) = gfx.pending_avc420()? {
++                let result = decoder
++                    .call2(&JsValue::NULL, &id.into(), &js_sys::Uint8Array::from(bytes))
++                    .map_err(|_| anyhow::anyhow!("submit AVC420 frame"))?;
++                (result, false)
++            } else {
+                 return Ok(());
+-            };
+-            decoder
+-                .call2(&JsValue::NULL, &id.into(), &js_sys::Uint8Array::from(bytes))
+-                .map_err(|_| anyhow::anyhow!("submit frame"))?
++            }
+         };
+         let result = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&pending))
+             .await
+             .map_err(|_| anyhow::anyhow!("WebCodecs rejected frame"))?;
+-        let obj = result
+-            .dyn_into::<js_sys::Object>()
+-            .map_err(|_| anyhow::anyhow!("missing frame"))?;
+-        let width = get_u32(&obj, "width").map_err(|_| anyhow::anyhow!("bad width"))?;
+-        let height = get_u32(&obj, "height").map_err(|_| anyhow::anyhow!("bad height"))?;
+-        let pixels = js_sys::Reflect::get(&obj, &JsValue::from_str("data"))
+-            .ok()
+-            .and_then(|data| data.dyn_into::<js_sys::Uint8Array>().ok())
+-            .context("missing RGBA")?;
+-        anyhow::ensure!(
+-            width > 0
+-                && height > 0
+-                && width <= 8192
+-                && height <= 8192
+-                && width * height <= 16_777_216
+-                && pixels.length() == width * height * 4,
+-            "invalid RGBA dimensions"
+-        );
+-        let frame = ironrdp_egfx::decode::DecodedFrame::new(pixels.to_vec(), width, height);
+-        stage.finish_avc420(image, frame, outputs)?;
+-    }
++        let frame = if planar {
++            let second =
++                js_sys::Reflect::get(&result, &"second".into()).map_err(|_| anyhow::anyhow!("missing views"))?;
++            let auxiliary = if second.is_null() || second.is_undefined() {
++                None
++            } else {
++                Some(web_planes(second)?)
++            };
++            WebPicture::Views(web_planes(result)?, auxiliary)
++        } else {
++            let (width, height, pixels, _) = web_pixels(result)?;
++            anyhow::ensure!(pixels.length() == width * height * 4, "invalid RGBA dimensions");
++            WebPicture::Rgba(ironrdp_egfx::decode::DecodedFrame::new(pixels.to_vec(), width, height))
++        };
++        stage.finish_web_picture(image, frame, outputs)?;
++        status.set(if planar { "444" } else { "420" });
++    }
++}
++
++fn web_pixels(result: JsValue) -> anyhow::Result<(u32, u32, js_sys::Uint8Array, bool)> {
++    let obj = result
++        .dyn_into::<js_sys::Object>()
++        .map_err(|_| anyhow::anyhow!("missing frame"))?;
++    let width = get_u32(&obj, "width").map_err(|_| anyhow::anyhow!("bad width"))?;
++    let height = get_u32(&obj, "height").map_err(|_| anyhow::anyhow!("bad height"))?;
++    let pixels = js_sys::Reflect::get(&obj, &"data".into())
++        .ok()
++        .and_then(|data| data.dyn_into::<js_sys::Uint8Array>().ok())
++        .context("missing pixels")?;
++    anyhow::ensure!(
++        width > 0 && height > 0 && width <= 8192 && height <= 8192 && width * height <= 16_777_216,
++        "invalid video dimensions"
++    );
++    Ok((width, height, pixels, get_bool(&obj, "nv12").unwrap_or(false)))
++}
++
++// Native Apple decoder output is bi-planar NV12. Preserve chroma samples;
++// converting to RGB first would corrupt the AVC444 auxiliary view.
++fn web_planes(result: JsValue) -> anyhow::Result<ironrdp_egfx::decode::Yuv420Frame> {
++    let (width, height, pixels, nv12) = web_pixels(result)?;
++    let luma = width * height;
++    let stride = width.div_ceil(2);
++    let chroma = stride * height.div_ceil(2);
++    anyhow::ensure!(pixels.length() == luma + 2 * chroma, "invalid plane sizes");
++    let y = pixels.subarray(0, luma).to_vec();
++    let (u, v) = if nv12 {
++        let uv = pixels.subarray(luma, pixels.length()).to_vec();
++        uv.chunks_exact(2).map(|p| (p[0], p[1])).unzip()
++    } else {
++        (
++            pixels.subarray(luma, luma + chroma).to_vec(),
++            pixels.subarray(luma + chroma, pixels.length()).to_vec(),
++        )
++    };
++    Ok(ironrdp_egfx::decode::Yuv420Frame::new(
++        width.try_into()?,
++        height.try_into()?,
++        y,
++        width.try_into()?,
++        u,
++        v,
++        stride.try_into()?,
++    )?)
+ }
+ 
+ fn into_object(val: JsValue) -> Result<js_sys::Object, IronError> {
+@@ -3123,6 +3212,7 @@
+ 
+ struct ConnectParams {
+     async_avc: bool,
++    web_avc444: bool,
+     ws: WebSocket,
+     config: connector::Config,
+     proxy_auth_token: String,
+@@ -3276,6 +3366,7 @@
+ async fn connect(
+     ConnectParams {
+         async_avc,
++        web_avc444,
+         ws,
+         config,
+         proxy_auth_token,
+@@ -3345,7 +3436,9 @@
+     let mut dynamic_channels = DrdynvcClient::new();
+     if !legacy_graphics {
+         let gfx = GraphicsPipelineClient::new(Box::new(NoopGraphicsPipelineHandler), None);
+-        dynamic_channels = dynamic_channels.with_dynamic_channel(if async_avc {
++        dynamic_channels = dynamic_channels.with_dynamic_channel(if web_avc444 {
++            gfx.with_async_avc444()
++        } else if async_avc {
+             gfx.with_async_avc420()
+         } else {
+             gfx
+diff --git a/crates/ironrdp-web/src/monitor_layout_tests.rs b/crates/ironrdp-web/src/monitor_layout_tests.rs
+--- a/crates/ironrdp-web/src/monitor_layout_tests.rs
++++ b/crates/ironrdp-web/src/monitor_layout_tests.rs
+@@ -155,6 +155,7 @@
+         },
+     );
+     let session = Session {
++        graphics_status: Cell::new("classic"),
+         paint_count: Cell::new(0),
+         avc_decoder: None,
+         server_redirection_callback: None,
+diff --git a/crates/ironrdp-web/src/avc_tests.rs b/crates/ironrdp-web/src/avc_tests.rs
+--- a/crates/ironrdp-web/src/avc_tests.rs
++++ b/crates/ironrdp-web/src/avc_tests.rs
+@@ -6,8 +6,10 @@
+ use ironrdp_egfx::pdu::{self as gfx, GfxPdu};
+ use ironrdp_svc::{StaticChannelSet, SvcProcessor as _};
+ 
+-async fn replay(decoder: js_sys::Function, bytes: &[u8]) -> Vec<u8> {
++async fn replay(decoder: js_sys::Function, bytes: &[u8], second: Option<&[u8]>, codec: gfx::Codec1Type) -> Vec<u8> {
+     let client = GraphicsPipelineClient::new(Box::new(NoopGraphicsPipelineHandler), None).with_async_avc420();
++    let planar = codec != gfx::Codec1Type::Avc420;
++    let client = if planar { client.with_async_avc444() } else { client };
+     let mut channels = DrdynvcClient::new().with_dynamic_channel(client);
+     let create = DrdynvcServerPdu::Create(CreateRequestPdu::new(1, ironrdp_egfx::CHANNEL_NAME.to_owned()));
+     channels.process(&encode_vec(&create).unwrap()).unwrap();
+@@ -25,10 +27,17 @@
+         pointer_software_rendering: false,
+     }
+     .build();
++    let caps = if planar {
++        gfx::CapabilitySet::V10_7 {
++            flags: gfx::CapabilitiesV107Flags::SMALL_CACHE,
++        }
++    } else {
++        gfx::CapabilitySet::V8_1 {
++            flags: gfx::CapabilitiesV81Flags::AVC420_ENABLED | gfx::CapabilitiesV81Flags::SMALL_CACHE,
++        }
++    };
+     let packets = [
+-        GfxPdu::CapabilitiesConfirm(gfx::CapabilitiesConfirmPdu::from_typed(&gfx::CapabilitySet::V8_1 {
+-            flags: gfx::CapabilitiesV81Flags::AVC420_ENABLED | gfx::CapabilitiesV81Flags::SMALL_CACHE,
+-        })),
++        GfxPdu::CapabilitiesConfirm(gfx::CapabilitiesConfirmPdu::from_typed(&caps)),
+         GfxPdu::ResetGraphics(gfx::ResetGraphicsPdu {
+             width: 128,
+             height: 128,
+@@ -56,7 +65,7 @@
+         }),
+         GfxPdu::WireToSurface1(gfx::WireToSurface1Pdu {
+             surface_id: 7,
+-            codec_id: gfx::Codec1Type::Avc420,
++            codec_id: codec,
+             pixel_format: gfx::PixelFormat::XRgb,
+             destination_rectangle: ExclusiveRectangle {
+                 left: 16,
+@@ -64,7 +73,36 @@
+                 right: 80,
+                 bottom: 80,
+             },
+-            bitmap_data: gfx::encode_avc420_bitmap_stream(&[gfx::Avc420Region::new(16, 16, 80, 80, 22, 100)], bytes),
++            bitmap_data: if planar {
++                fn view(data: &[u8]) -> gfx::Avc420BitmapStream<'_> {
++                    gfx::Avc420BitmapStream {
++                        rectangles: vec![ExclusiveRectangle {
++                            left: 16,
++                            top: 16,
++                            right: 80,
++                            bottom: 80,
++                        }],
++                        quant_qual_vals: vec![gfx::QuantQuality {
++                            quantization_parameter: 22,
++                            progressive: false,
++                            quality: 100,
++                        }],
++                        data,
++                    }
++                }
++                encode_vec(&gfx::Avc444BitmapStream {
++                    encoding: if second.is_some() {
++                        gfx::Encoding::LUMA_AND_CHROMA
++                    } else {
++                        gfx::Encoding::LUMA
++                    },
++                    stream1: view(bytes),
++                    stream2: second.map(view),
++                })
++                .unwrap()
++            } else {
++                gfx::encode_avc420_bitmap_stream(&[gfx::Avc420Region::new(16, 16, 80, 80, 22, 100)], bytes)
++            },
+         }),
+         GfxPdu::EndFrame(gfx::EndFramePdu { frame_id: 99 }),
+     ];
+@@ -76,11 +114,18 @@
+             .process(1, &ironrdp::graphics::zgfx::wrap_uncompressed(&batch))
+             .unwrap();
+         assert!(replies.is_empty(), "ACK sent before decode");
+-        assert_eq!(gfx.pending_avc420().unwrap(), Some((7, bytes)));
++        if planar {
++            let (id, stream) = gfx.pending_avc444().unwrap().unwrap();
++            assert_eq!(id, 7);
++            assert_eq!(stream.stream1.data, bytes);
++        } else {
++            assert_eq!(gfx.pending_avc420().unwrap(), Some((7, bytes)));
++        }
+     }
+     let mut image = DecodedImage::new(PixelFormat::RgbA32, 128, 128);
+     let mut outputs = vec![];
+-    finish_web_avc(&mut stage, &mut image, &mut outputs, &decoder)
++    let status = Cell::new("classic");
++    finish_web_avc(&mut stage, &mut image, &mut outputs, &decoder, &status)
+         .await
+         .unwrap();
+     assert!(
+@@ -101,6 +146,7 @@
+             .total_frames_decoded(),
+         1
+     );
++    assert_eq!(status.get(), if planar { "444" } else { "420" });
+     image.data().to_vec()
+ }
+ 
+@@ -113,8 +159,25 @@
+         return Promise.resolve({width:128,height:128,data:new Uint8Array(128*128*4).fill(222)});
+     "#,
+     );
+-    let pixels = replay(decoder, &[23]).await;
++    let pixels = replay(decoder, &[23], None, gfx::Codec1Type::Avc420).await;
+     assert_eq!(pixels[(32 * 128 + 32) * 4], 222);
+     assert_eq!(pixels[0], 0);
+     assert_eq!(pixels[(80 * 128 + 80) * 4], 0);
+ }
++
++#[wasm_bindgen_test::wasm_bindgen_test]
++async fn avc444_two_views_are_composited_before_the_frame_ack() {
++    for codec in [gfx::Codec1Type::Avc444, gfx::Codec1Type::Avc444v2] {
++        let decoder = js_sys::Function::new_with_args(
++            "id,bytes,planes,second",
++            r#"
++            if (id !== 7 || !planes || bytes[0] !== 42 || second[0] !== 23) throw Error('wrong view');
++            const view = nv12 => ({width:128,height:128,nv12,data:new Uint8Array(128*128*3/2).fill(128)});
++            return Promise.resolve({...view(true),second:view(false)});
++        "#,
++        );
++        let pixels = replay(decoder, &[42], Some(&[23]), codec).await;
++        assert!(pixels[(32 * 128 + 32) * 4] > 80);
++        assert_eq!(pixels[0], 0);
++    }
++}

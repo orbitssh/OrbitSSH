@@ -106,6 +106,7 @@ export interface RemoteDesktopToolbarProps {
   hostLabel: string;
   status: 'connecting' | 'connected' | 'disconnected';
   statusDetail?: string;
+  graphicsDetail?: string;
   tunneled?: boolean;
   encrypted?: boolean;
   legacySecurityBadge?: string | null;
@@ -639,6 +640,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
   hostLabel,
   status,
   statusDetail,
+  graphicsDetail,
   tunneled,
   encrypted,
   legacySecurityBadge,
@@ -1020,6 +1022,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
               {statusDetail || status} · {resolutionLabel}
               <RemoteDesktopHostFpsLabel sessionId={sessionId} fpsProp={fps} />
             </div>
+            {graphicsDetail && <div className="text-[11px] text-primary-foreground/90">{graphicsDetail}</div>}
             {tunneled && (
               <div className="flex items-center gap-1 text-primary-foreground/90">
                 <SshTunnelIcon size={11} />

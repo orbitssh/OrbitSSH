@@ -1,0 +1,319 @@
+diff --git a/crates/ironrdp-egfx/src/client.rs b/crates/ironrdp-egfx/src/client.rs
+--- a/crates/ironrdp-egfx/src/client.rs
++++ b/crates/ironrdp-egfx/src/client.rs
+@@ -509,8 +509,15 @@
+ 
+ /// A single AVC command may contain two consecutive views from the same H.264 stream.
+ pub enum WebPicture {
+-    Rgba(DecodedFrame),
++    Rgba(DecodedFrame, Option<Avc420Crop>),
+     Views(Yuv420Frame, Option<Yuv420Frame>),
++}
++
++/// Original decoded dimensions and the origin of a compact RGBA readback.
++pub struct Avc420Crop {
++    pub original: (u32, u32),
++    pub left: u16,
++    pub top: u16,
+ }
+ 
+ impl GraphicsPipelineClient {
+@@ -812,7 +819,7 @@
+ 
+     pub fn finish_web_picture(&mut self, frame: WebPicture) -> PduResult<Vec<DvcMessage>> {
+         match frame {
+-            WebPicture::Rgba(frame) => self.finish_avc420(frame),
++            WebPicture::Rgba(frame, crop) => self.finish_web_avc420(frame, crop),
+             WebPicture::Views(first, second) => {
+                 let Some(GfxPdu::WireToSurface1(w)) = self.deferred.pop_front() else {
+                     return Err(pdu_other_err!("no pending AVC444 frame"));
+@@ -825,6 +832,10 @@
+     }
+ 
+     pub fn pending_avc420(&self) -> PduResult<Option<(u16, &[u8])>> {
++        Ok(self.pending_avc420_stream()?.map(|(id, stream)| (id, stream.data)))
++    }
++
++    pub fn pending_avc420_stream(&self) -> PduResult<Option<(u16, Avc420BitmapStream<'_>)>> {
+         let Some(GfxPdu::WireToSurface1(wire)) = self.deferred.front() else {
+             return Ok(None);
+         };
+@@ -842,16 +853,20 @@
+             return Err(pdu_other_err!("invalid AVC420 update"));
+         }
+         let stream = Avc420BitmapStream::decode(&mut ReadCursor::new(&wire.bitmap_data)).map_err(|e| decode_err!(e))?;
+-        Ok(Some((wire.surface_id, stream.data)))
++        Ok(Some((wire.surface_id, stream)))
+     }
+ 
+     pub fn finish_avc420(&mut self, frame: DecodedFrame) -> PduResult<Vec<DvcMessage>> {
++        self.finish_web_avc420(frame, None)
++    }
++
++    fn finish_web_avc420(&mut self, frame: DecodedFrame, crop: Option<Avc420Crop>) -> PduResult<Vec<DvcMessage>> {
+         let Some(GfxPdu::WireToSurface1(wire)) = self.deferred.pop_front() else {
+             return Err(pdu_other_err!("no deferred AVC420 frame"));
+         };
+         let stream = Avc420BitmapStream::decode(&mut ReadCursor::new(&wire.bitmap_data)).map_err(|e| decode_err!(e))?;
+         self.active_streams.insert(wire.surface_id);
+-        self.apply_avc420(wire.surface_id, &wire.destination_rectangle, stream, frame)?;
++        self.apply_avc420(wire.surface_id, &wire.destination_rectangle, stream, frame, crop)?;
+         self.process_until_avc()
+     }
+ 
+@@ -1468,7 +1483,7 @@
+         }
+         .map_err(|e| pdu_other_err!("H.264 decode", source: e))?;
+ 
+-        self.apply_avc420(surface_id, dest_rect, stream, frame)
++        self.apply_avc420(surface_id, dest_rect, stream, frame, None)
+     }
+ 
+     fn apply_avc420(
+@@ -1477,6 +1492,7 @@
+         dest_rect: &ExclusiveRectangle,
+         stream: Avc420BitmapStream<'_>,
+         frame: DecodedFrame,
++        crop: Option<Avc420Crop>,
+     ) -> PduResult<()> {
+         if frame.data().len() % 4 != 0
+             || u64::from(frame.width()) * u64::from(frame.height())
+@@ -1489,10 +1505,19 @@
+         let dest_width = dest_rect.right - dest_rect.left;
+         let dest_height = dest_rect.bottom - dest_rect.top;
+ 
++        let (frame_width, frame_height) = crop.as_ref().map_or((frame.width(), frame.height()), |c| c.original);
++        let (x, y) = crop.as_ref().map_or((0, 0), |c| (c.left, c.top));
++        if crop.is_some()
++            && (stream.rectangles.is_empty()
++                || frame.width() > frame_width.saturating_sub(u32::from(x))
++                || frame.height() > frame_height.saturating_sub(u32::from(y)))
++        {
++            return Err(pdu_other_err!("invalid AVC420 crop"));
++        }
+         // Decoded frame must be at least as large as the destination rectangle.
+         // Larger is expected (macroblock alignment) and handled by cropping.
+         // Smaller means the server sent mismatched dimensions.
+-        if frame.width() < u32::from(dest_width) || frame.height() < u32::from(dest_height) {
++        if frame_width < u32::from(dest_width) || frame_height < u32::from(dest_height) {
+             return Err(pdu_other_err!(
+                 "decoded frame smaller than destination rectangle",
+                 source: crate::decode::DecoderError::msg(format!(
+@@ -1546,7 +1571,11 @@
+             // No region metadata: fall back to the single bounding-box update,
+             // copying from the frame origin. This matches the pre-#2042 behavior
+             // for streams that legitimately omit regionRects.
+-            let cropped_data = crop_decoded_frame(frame.data(), frame.width(), frame.height(), dest_width, dest_height);
++            let cropped_data = if frame.width() == u32::from(dest_width) && frame.height() == u32::from(dest_height) {
++                frame.into_data()
++            } else {
++                crop_decoded_frame(frame.data(), frame.width(), frame.height(), dest_width, dest_height)
++            };
+             emit_avc420(dest_rect.clone(), cropped_data);
+             return Ok(());
+         }
+@@ -1555,8 +1584,8 @@
+             // Clip the region to the surface and the decoded frame so a
+             // malformed or over-large rect cannot read out of bounds or paint
+             // outside the surface.
+-            let frame_w = u16::try_from(frame.width()).unwrap_or(u16::MAX);
+-            let frame_h = u16::try_from(frame.height()).unwrap_or(u16::MAX);
++            let frame_w = u16::try_from(frame_width).unwrap_or(u16::MAX);
++            let frame_h = u16::try_from(frame_height).unwrap_or(u16::MAX);
+             let clip_right = region.right.min(surface_bounds.0).min(frame_w);
+             let clip_bottom = region.bottom.min(surface_bounds.1).min(frame_h);
+             if region.left >= clip_right || region.top >= clip_bottom {
+@@ -1588,9 +1617,31 @@
+                 bottom: clip_bottom,
+             };
+ 
+-            // Copy pixels (x, y) -> (x, y): the source in the decoded frame is the
+-            // region's own top-left, not the frame origin.
+-            let data = copy_frame_region(frame.data(), frame.width(), &clipped);
++            // A compact readback is relative to the union of the dirty rectangles.
++            // Still composite each rectangle separately to preserve the pixels in gaps.
++            if clipped.left < x
++                || clipped.top < y
++                || u32::from(clipped.right - x) > frame.width()
++                || u32::from(clipped.bottom - y) > frame.height()
++            {
++                return Err(pdu_other_err!("AVC420 region outside readback"));
++            }
++            let source = ExclusiveRectangle {
++                left: clipped.left - x,
++                top: clipped.top - y,
++                right: clipped.right - x,
++                bottom: clipped.bottom - y,
++            };
++            if stream.rectangles.len() == 1
++                && source.left == 0
++                && source.top == 0
++                && u32::from(source.right) == frame.width()
++                && u32::from(source.bottom) == frame.height()
++            {
++                emit_avc420(clipped, frame.into_data());
++                return Ok(());
++            }
++            let data = copy_frame_region(frame.data(), frame.width(), &source);
+             emit_avc420(clipped, data);
+         }
+         Ok(())
+@@ -3913,6 +3964,54 @@
+     }
+ 
+     #[test]
++    fn compact_avc420_readback_respects_gaps_and_rejects_short_buffers() {
++        let updates = Arc::new(Mutex::new(Vec::new()));
++        let mut client = GraphicsPipelineClient::new(
++            Box::new(CapturingHandler {
++                updates: Arc::clone(&updates),
++                unhandled: Arc::new(Mutex::new(0)),
++            }),
++            None,
++        );
++        let rect = |x, y| ExclusiveRectangle {
++            left: x,
++            top: y,
++            right: x + 1,
++            bottom: y + 1,
++        };
++        let dest = ExclusiveRectangle {
++            left: 0,
++            top: 0,
++            right: 64,
++            bottom: 64,
++        };
++        let wire = encode_avc420_wire(&[rect(15, 7), rect(18, 9)]);
++        let crop = || {
++            Some(Avc420Crop {
++                original: (64, 64),
++                left: 15,
++                top: 7,
++            })
++        };
++        let stream = || Avc420BitmapStream::decode(&mut ReadCursor::new(&wire)).unwrap();
++        let data = (0..48).collect::<Vec<u8>>();
++        client
++            .apply_avc420(1, &dest, stream(), DecodedFrame::new(data, 4, 3), crop())
++            .unwrap();
++        {
++            let captured = updates.lock().unwrap();
++            assert_eq!(captured.len(), 2);
++            assert_eq!(captured[0].3, [0, 1, 2, 3]);
++            assert_eq!(captured[1].3, [44, 45, 46, 47]);
++        }
++        assert!(
++            client
++                .apply_avc420(1, &dest, stream(), DecodedFrame::new(vec![0; 36], 3, 3), crop())
++                .is_err()
++        );
++    }
++
++    #[test]
+     fn async_avc420_preserves_batch_order_and_releases_deleted_surfaces() {
+         let mut client = progressive_client().with_async_avc420();
+         client.codec_caps.avc420 = true;
+diff --git a/crates/ironrdp-web/src/session.rs b/crates/ironrdp-web/src/session.rs
+--- a/crates/ironrdp-web/src/session.rs
++++ b/crates/ironrdp-web/src/session.rs
+@@ -2336,9 +2336,9 @@
+     decoder: &js_sys::Function,
+     status: &Cell<&'static str>,
+ ) -> anyhow::Result<()> {
+-    use ironrdp_egfx::client::WebPicture;
++    use ironrdp_egfx::client::{Avc420Crop, WebPicture};
+     loop {
+-        let (pending, planar) = {
++        let (pending, planar, bounds) = {
+             let Some(mut dvc) = stage.get_dvc_mut::<GraphicsPipelineClient>() else {
+                 status.set("classic");
+                 return Ok(());
+@@ -2371,12 +2371,26 @@
+                         &second,
+                     )
+                     .map_err(|_| anyhow::anyhow!("submit AVC444 views"))?;
+-                (result, true)
+-            } else if let Some((id, bytes)) = gfx.pending_avc420()? {
++                (result, true, None)
++            } else if let Some((id, stream)) = gfx.pending_avc420_stream()? {
++                let bounds = stream
++                    .rectangles
++                    .iter()
++                    .filter(|r| r.left < r.right && r.top < r.bottom)
++                    .map(|r| [r.left, r.top, r.right, r.bottom])
++                    .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]);
++                let hint = bounds.map_or(JsValue::NULL, |b| js_sys::Uint16Array::from(&b[..]).into());
+                 let result = decoder
+-                    .call2(&JsValue::NULL, &id.into(), &js_sys::Uint8Array::from(bytes))
++                    .call5(
++                        &JsValue::NULL,
++                        &id.into(),
++                        &js_sys::Uint8Array::from(stream.data),
++                        &JsValue::FALSE,
++                        &JsValue::NULL,
++                        &hint,
++                    )
+                     .map_err(|_| anyhow::anyhow!("submit AVC420 frame"))?;
+-                (result, false)
++                (result, false, bounds)
+             } else {
+                 return Ok(());
+             }
+@@ -2394,9 +2408,30 @@
+             };
+             WebPicture::Views(web_planes(result)?, auxiliary)
+         } else {
++            let cropped = result
++                .dyn_ref::<js_sys::Object>()
++                .is_some_and(|obj| get_bool(obj, "cropped").unwrap_or(false));
+             let (width, height, pixels, _) = web_pixels(result)?;
+-            anyhow::ensure!(pixels.length() == width * height * 4, "invalid RGBA dimensions");
+-            WebPicture::Rgba(ironrdp_egfx::decode::DecodedFrame::new(pixels.to_vec(), width, height))
++            let (w, h, crop) = if cropped {
++                let [left, top, right, bottom] = bounds.context("unexpected AVC420 crop")?;
++                anyhow::ensure!(
++                    u32::from(right) <= width && u32::from(bottom) <= height,
++                    "crop outside frame"
++                );
++                (
++                    u32::from(right - left),
++                    u32::from(bottom - top),
++                    Some(Avc420Crop {
++                        original: (width, height),
++                        left,
++                        top,
++                    }),
++                )
++            } else {
++                (width, height, None)
++            };
++            anyhow::ensure!(pixels.length() == w * h * 4, "invalid RGBA dimensions");
++            WebPicture::Rgba(ironrdp_egfx::decode::DecodedFrame::new(pixels.to_vec(), w, h), crop)
+         };
+         stage.finish_web_picture(image, frame, outputs)?;
+         status.set(if planar { "444" } else { "420" });
+diff --git a/crates/ironrdp-web/src/avc_tests.rs b/crates/ironrdp-web/src/avc_tests.rs
+--- a/crates/ironrdp-web/src/avc_tests.rs
++++ b/crates/ironrdp-web/src/avc_tests.rs
+@@ -181,3 +181,21 @@
+         assert_eq!(pixels[0], 0);
+     }
+ }
++
++#[wasm_bindgen_test::wasm_bindgen_test]
++async fn avc420_compact_readback_keeps_the_original_destination() {
++    let decoder = js_sys::Function::new_with_args(
++        "id,bytes,planar,second,bounds",
++        r#"
++        if (planar || String(bounds) !== '16,16,80,80') throw Error('incorrect bounds');
++        const data = new Uint8Array(64*64*4).fill(123);
++        data[data.length-4] = 220;
++        return {width:128,height:128,cropped:true,data};
++    "#,
++    );
++    let pixels = replay(decoder, &[23], None, gfx::Codec1Type::Avc420).await;
++    assert_eq!(pixels[(16 * 128 + 15) * 4], 0);
++    assert_eq!(pixels[(16 * 128 + 16) * 4], 123);
++    assert_eq!(pixels[(79 * 128 + 79) * 4], 220);
++    assert_eq!(pixels[(79 * 128 + 80) * 4], 0);
++}

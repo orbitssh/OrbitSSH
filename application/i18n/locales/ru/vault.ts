@@ -1286,6 +1286,14 @@ export const ruVaultMessages: Messages = {
   'hostDetails.connectionTest.probe.fingerprintTrusted': 'Отпечаток сертификата добавлен в доверенные',
 
   // Remote Desktop Toolbar — SFTP, CLIPRDR, Recording, Ask AI
+  "remoteDesktop.graphics.classic": "Стандартный RDP · Нет графического канала",
+  "remoteDesktop.graphics.pending": "Ожидание графических возможностей сервера",
+  "remoteDesktop.graphics.nonAvc": "Сервер выбрал графику без AVC",
+  "remoteDesktop.graphics.ready420": "Согласован AVC420 · Ожидание видео",
+  "remoteDesktop.graphics.ready444": "Согласован AVC444 · Ожидание видео",
+  "remoteDesktop.graphics.noDecoder": "Декодер H.264 недоступен",
+  "remoteDesktop.graphics.fallback": "Ошибка декодирования H.264 · Стандартная графика",
+  "remoteDesktop.graphics.retry420": "Ошибка AVC444 · Режим совместимости AVC420",
   'remoteDesktop.toolbar.keysLocal': 'Клавиши: локально',
   'remoteDesktop.toolbar.keysRemote': 'Клавиши: удалённо',
   'remoteDesktop.toolbar.keysLocalTip': 'Локальные сочетания вкладок и окон активны. Нажмите, чтобы перехватывать сочетания для удалённого рабочего стола.',

@@ -39,6 +39,8 @@ import {
 } from '../../infrastructure/remoteDesktop/remoteDesktopSnapshotRegistry';
 import { cn } from '../../lib/utils';
 import { toast } from '../ui/toast';
+import { isGraphicsStatus, probeRdpAvc, RdpAvcDecoder, type RdpGraphicsStatus } from './rdpAvc';
+import { sampleRdpPaintRate } from './rdpPaintRate';
 import { RdpAudioPlayer, type RdpAudioMessage } from './rdpAudioPlayer';
 import { createRdpCursorStyleHandler } from './rdpCursor';
 import {
@@ -185,6 +187,9 @@ export interface RdpCanvasViewProps {
   domain: string;
   rdpConfig: NormalizedRdpConfig;
   autoFallbackStage: RdpAutoFallbackStage;
+  avcMode?: 'auto' | '420' | 'off';
+  onGraphicsStatus?: (status: RdpGraphicsStatus) => void;
+  onAvcFallback?: () => void;
   isVisible: boolean;
   displayMode: RemoteDesktopDisplayMode;
   highDpi?: boolean;
@@ -240,6 +245,9 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       domain,
       rdpConfig,
       autoFallbackStage,
+      avcMode = 'auto',
+      onGraphicsStatus,
+      onAvcFallback,
       isVisible,
       displayMode,
       highDpi = true,
@@ -1118,9 +1126,13 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       });
     }, [keyboardGrabActive]);
 
+    const avcEnabled = useRef(false);
+
     // Connect IronRDP WASM session
     useEffect(() => {
       let disposed = false;
+      let avc: RdpAvcDecoder | undefined;
+      const pressedButtons = pressedCanvasButtonsRef.current;
       const cursorStyleHandler = createRdpCursorStyleHandler(setCursorCss);
       const pendingDownloads = pendingDownloadsRef.current;
       const uploadedHighWater = uploadedHighWaterByIndexRef.current;
@@ -1158,6 +1170,11 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         // Even dimensions help EGFX / H.264 / ClearCodec alignment
         const alignedW = initW - (initW % 2);
         const alignedH = initH - (initH % 2);
+        const acceleration = avcMode === 'off' ? null : await probeRdpAvc(alignedW, alignedH);
+        if (disposed) return;
+        avcEnabled.current = !!acceleration;
+        if (acceleration) avc = new RdpAvcDecoder(acceleration);
+        else onGraphicsStatus?.(avcMode === 'off' ? 'fallback' : 'noDecoder');
         canvas.width = alignedW;
         canvas.height = alignedH;
         setRemoteSize({ width: alignedW, height: alignedH });
@@ -1220,6 +1237,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
             cursorStyleHandler.handleCursorStyle(cursorKind, cursorData, hotspotX, hotspotY);
           });
 
+        if (avc) builder.extension(new mod.Extension(avcMode === 'auto' ? 'avc444_decoder' : 'avc420_decoder', avc.decode));
         if (cleanDomain) {
           builder.serverDomain(cleanDomain);
         }
@@ -1762,6 +1780,10 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
             : runErr instanceof Error
               ? runErr.message
               : String(runErr);
+          if (avc && onAvcFallback && (avc.failed || msg.includes('Web AVC decode failed'))) {
+            onAvcFallback();
+            return;
+          }
           const isAuthError =
             kind === mod.IronErrorKind.WrongPassword
             || kind === mod.IronErrorKind.LogonFailure
@@ -1775,7 +1797,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
           if (sessionRef.current === session) {
             sessionRef.current = null;
             lastSentScaleFactorRef.current = null;
-            pressedCanvasButtonsRef.current.clear();
+            pressedButtons.clear();
             lockKeySync.onSessionClosed();
           }
           try { session.free(); } catch { /* ignore */ }
@@ -1792,17 +1814,18 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
           callbacksRef.current.onError({
             message: tr(t, 'remoteDesktop.rdp.startupFailed', 'Unable to initialize the RDP client. Reconnect to try again.'),
           });
-        });
+        }).finally(() => avc?.dispose());
       }, 0);
 
       return () => {
         disposed = true;
+        avc?.dispose();
         cursorStyleHandler.dispose();
         window.clearTimeout(startTimer);
         const session = sessionRef.current;
         sessionRef.current = null;
         lastSentScaleFactorRef.current = null;
-        pressedCanvasButtonsRef.current.clear();
+        pressedButtons.clear();
         lockKeySync.onSessionClosed();
         if (session) {
           try { session.releaseAllInputs(); } catch { /* ignore */ }
@@ -1827,6 +1850,45 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [wsUrl, autoFallbackStage]);
+
+    // Count successful canvas blits, not protocol fragments or local animation ticks.
+    useEffect(() => {
+      const session = sessionRef.current;
+      const mod = modRef.current;
+      if (!isVisible || !session || !mod || !callbacksRef.current.onFpsChange) return;
+      const sample = sampleRdpPaintRate();
+      let lastGraphics: RdpGraphicsStatus | undefined;
+      const tick = () => {
+        if (sessionRef.current !== session) return false;
+        try {
+          const paints = session.invokeExtension(new mod.Extension('paint_count', null));
+          if (typeof paints !== 'number') return false;
+          if (avcEnabled.current && onGraphicsStatus) {
+            const next = session.invokeExtension(new mod.Extension('graphics_status', null));
+            if (isGraphicsStatus(next) && lastGraphics !== next) {
+              lastGraphics = next;
+              onGraphicsStatus(next);
+            }
+          }
+          const fps = sample(paints, performance.now());
+          if (fps !== null) callbacksRef.current.onFpsChange?.(fps);
+          return true;
+        } catch {
+          // A disconnected session or an older module has no counter.
+          return false;
+        }
+      };
+      if (!tick()) return;
+      const timer = window.setInterval(() => {
+        if (tick()) return;
+        window.clearInterval(timer);
+        callbacksRef.current.onFpsChange?.(0);
+      }, 1000);
+      return () => {
+        window.clearInterval(timer);
+        callbacksRef.current.onFpsChange?.(0);
+      };
+    }, [isVisible, sessionConnectedSeq, wsUrl, onGraphicsStatus]);
 
     // Debounced dynamic resize via IronRDP Display Control channel
     useEffect(() => {

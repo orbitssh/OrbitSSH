@@ -1,0 +1,311 @@
+diff --git a/crates/ironrdp-web/src/image.rs b/crates/ironrdp-web/src/image.rs
+--- a/crates/ironrdp-web/src/image.rs
++++ b/crates/ironrdp-web/src/image.rs
+@@ -4,83 +4,77 @@
+ use ironrdp::session::image::DecodedImage;
+ use ironrdp_core::WriteBuf;
+ 
+-/// Copies the dirty `region` into `buffer` from its current cursor (clear it between regions).
+-/// The returned rect may be wider than `region`: the whole-rows path widens to full image width.
++/// Pack just the dirty pixels. A partial video window on a wide desktop must
++/// not turn into full-width rows. Force alpha in the same pass as the copy:
++/// canvas putImageData stores it verbatim, including zero-initialized pixels.
+ pub(crate) fn extract_partial_image(
+     image: &DecodedImage,
+     region: InclusiveRectangle,
+     buffer: &mut WriteBuf,
+ ) -> InclusiveRectangle {
+-    // PERF: needs actual benchmark to find a better heuristic
+-    if region.height() > 64 || region.width() > 512 {
+-        extract_whole_rows(image, region, buffer)
++    // Session::run always constructs RgbA32 framebuffer images.
++    debug_assert_eq!(image.bytes_per_pixel(), 4);
++    let width = usize::from(region.width()) * 4;
++    let len = width * usize::from(region.height());
++    let start = usize::from(region.top) * image.stride() + usize::from(region.left) * 4;
++    let dst = buffer.unfilled_to(len);
++    let src = &image.data()[start..];
++    if image.stride() == width {
++        copy_opaque(&src[..len], dst);
+     } else {
+-        extract_smallest_rectangle(image, region, buffer)
++        for (row, out) in dst.chunks_exact_mut(width).enumerate() {
++            let offset = row * image.stride();
++            copy_opaque(&src[offset..offset + width], out);
++        }
++    }
++    buffer.advance(len);
++    region
++}
++
++fn copy_opaque(src: &[u8], dst: &mut [u8]) {
++    // Work in four-pixel blocks so LLVM can use v128 load / OR / store on wasm.
++    let (blocks, tail) = src.as_chunks::<16>();
++    let (out, rest) = dst.as_chunks_mut::<16>();
++    for (input, output) in blocks.iter().zip(out) {
++        let pixels = u128::from_le_bytes(*input);
++        *output = (pixels | 0xff00_0000_ff00_0000_ff00_0000_ff00_0000).to_le_bytes();
++    }
++    for (input, output) in tail.chunks_exact(4).zip(rest.chunks_exact_mut(4)) {
++        output.copy_from_slice(&[input[0], input[1], input[2], 255]);
+     }
+ }
+ 
+-// Faster for low-height and smaller images
+-fn extract_smallest_rectangle(
+-    image: &DecodedImage,
+-    region: InclusiveRectangle,
+-    buffer: &mut WriteBuf,
+-) -> InclusiveRectangle {
+-    let pixel_size = usize::from(image.pixel_format().bytes_per_pixel());
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use ironrdp::graphics::image_processing::PixelFormat;
+ 
+-    let image_width = usize::from(image.width());
+-    let image_stride = image_width * pixel_size;
+-
+-    let region_top = usize::from(region.top);
+-    let region_left = usize::from(region.left);
+-    let region_width = usize::from(region.width());
+-    let region_height = usize::from(region.height());
+-    let region_stride = region_width * pixel_size;
+-
+-    let dst_buf_size = region_width * region_height * pixel_size;
+-    let dst = buffer.unfilled_to(dst_buf_size);
+-
+-    let src = image.data();
+-
+-    for row in 0..region_height {
+-        let src_begin = image_stride * (region_top + row) + region_left * pixel_size;
+-        let src_end = src_begin + region_stride;
+-        let src_slice = &src[src_begin..src_end];
+-
+-        let target_begin = region_stride * row;
+-        let target_end = target_begin + region_stride;
+-        let target_slice = &mut dst[target_begin..target_end];
+-
+-        target_slice.copy_from_slice(src_slice);
++    #[test]
++    fn rgb_and_opaque_alpha_even_for_non_simd_tail() {
++        let mut out = [0; 12];
++        copy_opaque(&[1, 2, 3, 0, 4, 5, 6, 123, 7, 8, 9, 255], &mut out);
++        assert_eq!(out, [1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255]);
+     }
+ 
+-    buffer.advance(dst_buf_size);
+-
+-    region
+-}
+-
+-// Faster for high-height and bigger images
+-fn extract_whole_rows(image: &DecodedImage, region: InclusiveRectangle, buffer: &mut WriteBuf) -> InclusiveRectangle {
+-    let pixel_size = usize::from(image.pixel_format().bytes_per_pixel());
+-
+-    let image_width = usize::from(image.width());
+-    let image_stride = image_width * pixel_size;
+-
+-    let region_top = usize::from(region.top);
+-    let region_bottom = usize::from(region.bottom);
+-
+-    let src = image.data();
+-
+-    let src_begin = region_top * image_stride;
+-    let src_end = (region_bottom + 1) * image_stride;
+-    let len = src_end - src_begin;
+-
+-    buffer.unfilled_to(len).copy_from_slice(&src[src_begin..src_end]);
+-    buffer.advance(len);
+-
+-    InclusiveRectangle {
+-        left: 0,
+-        top: region.top,
+-        right: image.width() - 1,
+-        bottom: region.bottom,
++    #[test]
++    fn video_rectangle_stays_narrow_and_full_width_still_works() {
++        let image = DecodedImage::new(PixelFormat::RgbA32, 1920, 1080);
++        let mut buffer = WriteBuf::new();
++        for (left, top, right, bottom) in [(400, 180, 1679, 899), (0, 0, 1919, 1079), (1919, 1079, 1919, 1079)] {
++            buffer.clear();
++            let rect = InclusiveRectangle {
++                left,
++                top,
++                right,
++                bottom,
++            };
++            let returned = extract_partial_image(&image, rect.clone(), &mut buffer);
++            assert_eq!(returned, rect);
++            assert_eq!(
++                buffer.filled().len(),
++                usize::from(rect.width()) * usize::from(rect.height()) * 4
++            );
++            assert!(buffer.filled().chunks_exact(4).all(|p| p == [0, 0, 0, 255]));
++        }
+     }
+ }
+diff --git a/crates/ironrdp-web/src/canvas.rs b/crates/ironrdp-web/src/canvas.rs
+--- a/crates/ironrdp-web/src/canvas.rs
++++ b/crates/ironrdp-web/src/canvas.rs
+@@ -36,17 +36,12 @@
+         self.canvas.set_height(height.get());
+     }
+ 
+-    /// Blits a dirty region with `put_image_data`. Forces alpha opaque first: the framebuffer isn't
+-    /// guaranteed opaque (zero-init columns, QOI-RGBA) and `put_image_data` stores alpha verbatim.
+-    pub(crate) fn draw(&self, buffer: &mut [u8], region: InclusiveRectangle) -> anyhow::Result<()> {
+-        for pixel in buffer.chunks_exact_mut(4) {
+-            pixel[3] = 0xFF;
+-        }
+-
++    /// The extraction pass has already made RGBA pixels opaque.
++    pub(crate) fn draw(&self, buffer: &[u8], region: InclusiveRectangle) -> anyhow::Result<()> {
+         #[cfg(target_arch = "wasm32")]
+         {
+             let image = ImageData::new_with_u8_clamped_array_and_sh(
+-                Clamped(&*buffer),
++                Clamped(buffer),
+                 u32::from(region.width()),
+                 u32::from(region.height()),
+             )
+diff --git a/crates/ironrdp-web/src/session.rs b/crates/ironrdp-web/src/session.rs
+--- a/crates/ironrdp-web/src/session.rs
++++ b/crates/ironrdp-web/src/session.rs
+@@ -912,6 +912,7 @@
+         ));
+ 
+         Ok(Session {
++            paint_count: Cell::new(0),
+             desktop_size: connection_result.desktop_size,
+             input_database: RefCell::new(ironrdp::input::Database::new()),
+             writer_tx,
+@@ -1080,6 +1081,7 @@
+ }
+ 
+ pub(crate) struct Session {
++    paint_count: Cell<u32>,
+     desktop_size: connector::DesktopSize,
+     input_database: RefCell<ironrdp::input::Database>,
+     writer_tx: mpsc::UnboundedSender<Vec<u8>>,
+@@ -1197,7 +1199,22 @@
+ 
+ /// Maximum number of RDP frames processed before cooperatively yielding back
+ /// to the browser event loop so DOM keyboard/mouse events are never starved.
+-const MAX_FRAMES_PER_YIELD: u32 = 16;
++const MAX_FRAMES_PER_YIELD: u32 = 128;
++
++// A PDU is not a video frame. Small transport fragments must not each trigger a
++// full desktop upload. Bound decode work by elapsed time as well as PDU count.
++fn yield_due(pdus: u32, elapsed_ms: f64) -> bool {
++    pdus >= MAX_FRAMES_PER_YIELD || (pdus > 0 && elapsed_ms >= 5.0)
++}
++
++#[cfg(test)]
++#[test]
++fn bursts_use_a_time_budget_instead_of_treating_fragments_as_paints() {
++    assert!(!yield_due(16, 0.25));
++    assert!(yield_due(1, 5.0));
++    assert!(yield_due(MAX_FRAMES_PER_YIELD, 0.0));
++    assert!(!yield_due(0, 100.0));
++}
+ 
+ /// One-shot timer that gives a coalesced dirty region a paint deadline without
+ /// waking an idle session every 16ms.
+@@ -1448,26 +1465,33 @@
+         let (mut paint_ticker, paint_trigger) = PaintTicker::new(DRAW_INTERVAL_MS);
+         let mut pending_dirty: Option<InclusiveRectangle> = None;
+         let mut frames_since_yield: u32 = 0;
++        let clock = web_sys::window().and_then(|w| w.performance());
++        let now = || clock.as_ref().map_or(0.0, web_sys::Performance::now);
++        let mut decode_ms = 0.0;
+ 
+         macro_rules! flush_pending_draw {
+             () => {
+                 if let Some(region) = pending_dirty.take() {
+                     let region = extract_partial_image(&image, region, &mut draw_buffer);
+-                    gui.draw(draw_buffer.filled_mut(), region)
++                    gui.draw(draw_buffer.filled(), region)
+                         .context("draw updated region")?;
++                    self.paint_count.set(self.paint_count.get().wrapping_add(1));
+                     draw_buffer.clear();
+                 }
+             };
+         }
+ 
+         let disconnect_reason = 'outer: loop {
++            let mut decode_start = None;
+             let outputs = if let Some((action, payload, received_at)) = pending_frames.pop_front() {
++                decode_start = Some(now());
+                 frames_since_yield = frames_since_yield.saturating_add(1);
+                 trace!(?action, frame_length = payload.len(), "Processing deferred frame");
+                 active_stage.process(&mut image, action, &payload, received_at)?
+             } else {
+                 select! {
+                 frame = framed.read_pdu().fuse() => {
++                    decode_start = Some(now());
+                     frames_since_yield = frames_since_yield.saturating_add(1);
+ 
+                     let (action, payload) = frame.context("read frame")?;
+@@ -2052,10 +2076,15 @@
+             // Cooperatively yield to the browser event loop at least every
+             // MAX_FRAMES_PER_YIELD frames so DOM input handlers, WebSocket
+             // delivery and paint timers stay responsive under heavy updates.
+-            if frames_since_yield >= MAX_FRAMES_PER_YIELD {
++            // Only the paint ticker flushes. Do not upload partial frames on
++            // every yield, and do not lose the last dirty region when idle.
++            if let Some(start) = decode_start {
++                decode_ms += now() - start;
++            }
++            if yield_due(frames_since_yield, decode_ms) {
+                 frames_since_yield = 0;
+-                flush_pending_draw!();
+                 TimeoutFuture::new(0).await;
++                decode_ms = 0.0;
+             }
+         };
+ 
+@@ -2148,6 +2177,10 @@
+         // to keep the iron-remote-desktop trait surface protocol-agnostic.
+         iron_remote_desktop::extension_match! {
+             match ext;
++            |paint_count: JsValue| {
++                let _ = paint_count;
++                return Ok(JsValue::from(self.paint_count.get()));
++            };
+             |request_file_contents: JsValue| {
+                 let obj = into_object(request_file_contents)?;
+                 let stream_id = get_u32(&obj, "stream_id")?;
+diff --git a/crates/ironrdp-web/src/monitor_layout_tests.rs b/crates/ironrdp-web/src/monitor_layout_tests.rs
+--- a/crates/ironrdp-web/src/monitor_layout_tests.rs
++++ b/crates/ironrdp-web/src/monitor_layout_tests.rs
+@@ -155,6 +155,8 @@
+         },
+     );
+     let session = Session {
++        paint_count: Cell::new(0),
++        server_redirection_callback: None,
+         desktop_size,
+         input_database: RefCell::new(ironrdp::input::Database::new()),
+         writer_tx,
+@@ -226,3 +228,20 @@
+         ]
+     );
+ }
++
++#[wasm_bindgen_test]
++async fn bursts_coalesce_and_the_last_update_paints_without_more_packets() {
++    let (mut ticker, trigger) = PaintTicker::new(1);
++    for burst in [MAX_FRAMES_PER_YIELD, 1] {
++        assert!(ticker.next().now_or_never().is_none());
++        for _ in 0..burst {
++            trigger.trigger();
++        }
++        match select(Box::pin(ticker.next()), Box::pin(TimeoutFuture::new(1_000))).await {
++            Either::Left((Some(()), _)) => {}
++            _ => panic!("paint timer did not fire after the burst"),
++        }
++        assert!(!trigger.0.get());
++        assert!(ticker.next().now_or_never().is_none());
++    }
++}

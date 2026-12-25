@@ -17,6 +17,10 @@ Self-contained WebAssembly build of [Devolutions/IronRDP](https://github.com/Dev
   10. `0010-accept-logon-info-v2-fixed-size.patch` — Accepts both the MS-RDPBCGR 2.2.10.1.1.2 `Size` value (`0x0240` / 576 bytes) and Windows's `0x0012` (18 bytes) when decoding `LogonInfoVersion2` (fixes JumpServer RDP post-login `invalid logon info size`).
   11. `0011-follow-server-redirection.patch` — Accepts FreeRDP / GNOME Remote Desktop `PROTOCOL_VERSION` (`0x0010`) on `ShareControlPduType::ServerRedirect` (`0x001A`) and exposes `server_redirection_callback`, `redirected_session_id`, and `redirection_password_cookie` on `SessionBuilder` so Netcatty can follow server-initiated session redirections and GNOME Remote Desktop handovers.
   12. `0012-preserve-early-graphics.patch` — Preserves Fast-Path updates during initial connection finalization and replays them in wire order with deferred channel frames after Font Map.
+  13. `0013-video-paint-budget.patch` — Packs only changed RGBA pixels, combines the copy and opacity pass, separates cooperative yields from painting, and exposes the canvas paint count.
+  14. `0014-webcodecs-avc420.patch` — Advertises AVC420 only with the `avc420_decoder` callback. Ordered WebCodecs output reuses the EGFX compositor and frame acknowledgments.
+  15. `0015-rdp10-avc444.patch` — Enables RDP 10 graphics negotiation for clients with an AVC444 decoder. Processes both H.264 views in order, accepts native NV12/I420 pixels and reports graphics-channel status separately from decoded frames.
+  16. `0016-video-throughput.patch` — Shares AVC420 damage bounds with WebCodecs and accepts compact readbacks while preserving individual regions, frame order and acknowledgments.
 
 ## Rebuilding
 

@@ -40,7 +40,11 @@
       "0009-preserve-non-io-channel-pdus-during-activation.patch",
       "0010-accept-logon-info-v2-fixed-size.patch",
       "0011-follow-server-redirection.patch",
-      "0012-preserve-early-graphics.patch"
+      "0012-preserve-early-graphics.patch",
+      "0013-video-paint-budget.patch",
+      "0014-webcodecs-avc420.patch",
+      "0015-rdp10-avc444.patch",
+      "0016-video-throughput.patch"
     ]
   }
 }

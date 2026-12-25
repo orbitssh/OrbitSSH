@@ -13,7 +13,7 @@
 #   IRONRDP_BUILD_DIR  Scratch checkout & cargo target cache dir
 #                      (default: "${TMPDIR:-/tmp}/netcatty-ironrdp-wasm-build")
 #   SKIP_TESTS=1       Skip `cargo test -p ironrdp-web --lib --locked`
-#   SKIP_WASM_OPT=1    Skip post-build `wasm-opt -Os` optimization
+#   SKIP_WASM_OPT=1    Skip post-build `wasm-opt -O3` optimization
 
 set -euo pipefail
 
@@ -123,7 +123,8 @@ run_host_tests() {
     # layout validation, load_balance_info, audio/printer/drive channel
     # attachment, RDCleanPath, file-transfer marshalling). Clipboard JS bridge
     # tests require wasm32 (`wasm-pack test --node --lib`).
-    cargo test -p ironrdp-web --lib --locked -- drive::tests session::tests
+    cargo test -p ironrdp-egfx --lib --locked -- async_avc420 compact_avc420 web_graphics_offers
+    cargo test -p ironrdp-web --lib --locked -- drive::tests session::tests image::tests session::bursts_use
   )
 }
 
@@ -137,7 +138,7 @@ build_wasm() {
   # older bundled wasm-opt binaries never choke on modern LLVM WASM output.
   (
     cd "${SRC_DIR}/crates/ironrdp-web"
-    RUSTFLAGS='-Ctarget-feature=+simd128,+bulk-memory --cfg getrandom_backend="wasm_js" -Copt-level=s -Ccodegen-units=1' \
+    RUSTFLAGS='-Ctarget-feature=+simd128,+bulk-memory --cfg getrandom_backend="wasm_js" -Copt-level=3 -Ccodegen-units=1 '"--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo" \
       wasm-pack build \
       --target web \
       --release \
@@ -158,8 +159,8 @@ build_wasm() {
     local wasm_file="${STAGE_DIR}/ironrdp_web_bg.wasm"
     local before_bytes after_bytes
     before_bytes="$(wc -c < "${wasm_file}" | tr -d ' ')"
-    echo "Optimizing ironrdp_web_bg.wasm with wasm-opt -Os..."
-    wasm-opt -Os \
+    echo "Optimizing ironrdp_web_bg.wasm with wasm-opt -O3..."
+    wasm-opt -O3 \
       --enable-simd \
       --enable-bulk-memory \
       --enable-nontrapping-float-to-int \
@@ -230,7 +231,11 @@ package_output() {
       "0009-preserve-non-io-channel-pdus-during-activation.patch",
       "0010-accept-logon-info-v2-fixed-size.patch",
       "0011-follow-server-redirection.patch",
-      "0012-preserve-early-graphics.patch"
+      "0012-preserve-early-graphics.patch",
+      "0013-video-paint-budget.patch",
+      "0014-webcodecs-avc420.patch",
+      "0015-rdp10-avc444.patch",
+      "0016-video-throughput.patch"
     ]
   }
 }
@@ -256,6 +261,10 @@ Self-contained WebAssembly build of [Devolutions/IronRDP](https://github.com/Dev
   10. \`0010-accept-logon-info-v2-fixed-size.patch\` — Accepts both the MS-RDPBCGR 2.2.10.1.1.2 \`Size\` value (\`0x0240\` / 576 bytes) and Windows's \`0x0012\` (18 bytes) when decoding \`LogonInfoVersion2\` (fixes JumpServer RDP post-login \`invalid logon info size\`).
   11. \`0011-follow-server-redirection.patch\` — Accepts FreeRDP / GNOME Remote Desktop \`PROTOCOL_VERSION\` (\`0x0010\`) on \`ShareControlPduType::ServerRedirect\` (\`0x001A\`) and exposes \`server_redirection_callback\`, \`redirected_session_id\`, and \`redirection_password_cookie\` on \`SessionBuilder\` so Netcatty can follow server-initiated session redirections and GNOME Remote Desktop handovers.
   12. \`0012-preserve-early-graphics.patch\` — Preserves Fast-Path updates during initial connection finalization and replays them in wire order with deferred channel frames after Font Map.
+  13. \`0013-video-paint-budget.patch\` — Packs only changed RGBA pixels, combines the copy and opacity pass, separates cooperative yields from painting, and exposes the canvas paint count.
+  14. \`0014-webcodecs-avc420.patch\` — Advertises AVC420 only with the \`avc420_decoder\` callback. Ordered WebCodecs output reuses the EGFX compositor and frame acknowledgments.
+  15. \`0015-rdp10-avc444.patch\` — Enables RDP 10 graphics negotiation for clients with an AVC444 decoder. Processes both H.264 views in order, accepts native NV12/I420 pixels and reports graphics-channel status separately from decoded frames.
+  16. \`0016-video-throughput.patch\` — Shares AVC420 damage bounds with WebCodecs and accepts compact readbacks while preserving individual regions, frame order and acknowledgments.
 
 ## Rebuilding
 

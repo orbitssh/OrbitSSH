@@ -1253,6 +1253,14 @@ export const esVaultMessages: Messages = {
   'hostDetails.connectionTest.probe.fingerprintTrusted': 'Huella del certificado confiada',
 
   // Remote Desktop Toolbar — SFTP, CLIPRDR, Recording, Ask AI
+  "remoteDesktop.graphics.classic": "RDP estándar · Sin canal gráfico",
+  "remoteDesktop.graphics.pending": "Esperando capacidades gráficas",
+  "remoteDesktop.graphics.nonAvc": "El servidor seleccionó gráficos sin AVC",
+  "remoteDesktop.graphics.ready420": "AVC420 negociado · Esperando vídeo",
+  "remoteDesktop.graphics.ready444": "AVC444 negociado · Esperando vídeo",
+  "remoteDesktop.graphics.noDecoder": "Decodificador H.264 no disponible",
+  "remoteDesktop.graphics.fallback": "Error de decodificación H.264 · Gráficos estándar",
+  "remoteDesktop.graphics.retry420": "Error de AVC444 · Modo de compatibilidad AVC420",
   'remoteDesktop.toolbar.keysLocal': 'Teclas: Local',
   'remoteDesktop.toolbar.keysRemote': 'Teclas: Remoto',
   'remoteDesktop.toolbar.keysLocalTip': 'Los atajos locales de pestaña/ventana siguen activos. Haz clic para capturar atajos para el escritorio remoto.',
