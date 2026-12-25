@@ -35,9 +35,10 @@ test("connection test discards its temporary auth fields on close or target chan
       isAwaitingUserInput: false, isCancelling: false, probeResult: null, probeCertHost: null, activeProtocol: "ssh" },
     cancelTest: () => {}, submitAuth: () => {}, retry: () => {},
   } as unknown as HostConnectionTestDialogProps["test"];
+  let closes = 0;
   const render = async (open: boolean, currentHost: Host) => {
     await act(async () => {
-      root.render(<I18nProvider locale="en"><HostConnectionTestDialog open={open} onClose={() => {}} host={currentHost} keys={[]} test={fakeTest} /></I18nProvider>);
+      root.render(<I18nProvider locale="en"><HostConnectionTestDialog open={open} onClose={() => { closes++; }} host={currentHost} keys={[]} test={fakeTest} /></I18nProvider>);
     });
   };
   const input = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -54,6 +55,13 @@ test("connection test discards its temporary auth fields on close or target chan
   };
   try {
     await render(true, host);
+    const dialog = document.querySelector('[role="dialog"][data-state="open"][data-host-connection-test-modal="true"]');
+    assert.ok(dialog);
+    assert.equal(dialog.getAttribute("aria-modal"), "true");
+    const close = dialog.querySelector<HTMLButtonElement>('[data-dialog-close="true"]');
+    assert.ok(close);
+    await act(async () => { close.click(); });
+    assert.equal(closes, 1, "native close shortcut target must close the dialog rather than the background session");
     await enterPasswordAndReveal();
     await render(false, host);
     assert.equal(input("auth-password"), null);

@@ -11,11 +11,7 @@ import {
   type HostConnectionTestAuthOverride,
   type RemoteDesktopProbeResult,
 } from "../../domain/hostConnectionTest";
-import {
-  isRemoteDesktopProtocol,
-  resolveRemoteDesktopConnectionSpec,
-} from "../../domain/remoteDesktop";
-import { resolveEffectiveTerminalHost } from "../../domain/terminalHostResolution";
+import { isRemoteDesktopProtocol } from "../../domain/remoteDesktop";
 import { getKnownRemoteDesktopFingerprints, resolveRemoteDesktopCertHost } from "../../components/remoteDesktop/knownRemoteDesktopCerts";
 import { getTerminalSettingsSnapshot } from "./terminalSettingsStore";
 import { useTerminalBackend } from "./useTerminalBackend";
@@ -81,6 +77,8 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
     onAddKnownHost,
   } = input;
   const backend = useTerminalBackend();
+  const backendRef = useRef(backend);
+  backendRef.current = backend;
 
   const [status, setStatus] = useState<HostConnectionTestStatus>("idle");
   const [error, setError] = useState<string | null>(null);
@@ -126,15 +124,23 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
   const clearSession = useCallback(() => {
     const sessionId = sessionIdRef.current;
     const kind = activeKindRef.current;
+    const pendingHostKey = pendingHostKeyRequestIdRef.current;
     sessionIdRef.current = null;
-    if (sessionId && !disposedRef.current) {
+    pendingHostKeyRequestIdRef.current = null;
+    // Invalidate the attempt before asking the backend to cancel so any late
+    // completion cannot update the UI. A prompt must also be rejected.
+    const activeBackend = backendRef.current;
+    if (pendingHostKey) {
+      void activeBackend.respondHostKeyVerification(pendingHostKey, false, false).catch(() => {});
+    }
+    if (sessionId) {
       if (kind === "remote-desktop") {
-        void backend.cancelRemoteDesktopTestConnection(sessionId).catch(() => {});
+        void activeBackend.cancelRemoteDesktopTestConnection(sessionId).catch(() => {});
       } else {
-        void backend.cancelTestConnection(sessionId).catch(() => {});
+        void activeBackend.cancelTestConnection(sessionId).catch(() => {});
       }
     }
-  }, [backend]);
+  }, []);
 
   // Unmount cleanup. The per-attempt subscriptions below dispose themselves via
   // their own effect returns; nothing here touches them.
@@ -142,8 +148,9 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
     disposedRef.current = false;
     return () => {
       disposedRef.current = true;
+      clearSession();
     };
-  }, []);
+  }, [clearSession]);
 
   // Subscribe to chain progress for the active attempt.
   useEffect(() => {
@@ -222,25 +229,6 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
         protocolOverride ?? (isRemoteDesktopProtocol(host.protocol) ? host.protocol : "ssh");
       setActiveProtocol(targetProtocol);
 
-      let knownRemoteDesktopFingerprints: string[] | undefined;
-      let certHost: string | null = null;
-      if (targetProtocol === "rdp" || targetProtocol === "vnc") {
-        const effective = resolveEffectiveTerminalHost({
-          host,
-          groupConfigs,
-          proxyProfiles,
-        });
-        const spec = resolveRemoteDesktopConnectionSpec(effective, targetProtocol, identities);
-        certHost = resolveRemoteDesktopCertHost(spec, effective.port, effective.id);
-        if (certHost) {
-          knownRemoteDesktopFingerprints = getKnownRemoteDesktopFingerprints(
-            targetProtocol,
-            certHost,
-            spec.port,
-          );
-        }
-      }
-
       const sessionId = crypto.randomUUID();
       const bootEpoch = (bootEpochRef.current += 1);
       sessionIdRef.current = sessionId;
@@ -265,7 +253,6 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
         bootEpoch,
         authOverride,
         protocolOverride,
-        knownRemoteDesktopFingerprints,
       });
 
       if (plan.ok === false) {
@@ -275,13 +262,19 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
       }
 
       if (plan.kind === "remote-desktop") {
+        const certHost = resolveRemoteDesktopCertHost(plan.options);
+        const knownCertFingerprints = getKnownRemoteDesktopFingerprints(
+          plan.options.protocol, certHost, plan.options.port,
+        );
         activeKindRef.current = "remote-desktop";
         deadlineMsRef.current = resolveRemoteDesktopConnectionTestDeadlineMs(plan.options);
         setStatus("connecting");
         setIsAwaitingUserInput(false);
 
         try {
-          const result = await backend.testRemoteDesktopConnection(plan.options);
+          const result = await backend.testRemoteDesktopConnection({
+            ...plan.options, knownCertFingerprints,
+          });
           if (disposedRef.current || sessionIdRef.current !== sessionId) return;
           setProbeCertHost(certHost);
           setProbeResult(result);
@@ -365,16 +358,14 @@ export function useHostConnectionTest(input: HostConnectionTestInput) {
     // Reject any pending host-key prompt so the dial fails fast, then clear
     // this attempt's session. An in-flight TCP/auth dial without a prompt
     // settles on its own (it is not registered as a terminal session).
-    if (pendingHostKeyRequestIdRef.current) {
-      void backend.respondHostKeyVerification(pendingHostKeyRequestIdRef.current, false, false);
-      pendingHostKeyRequestIdRef.current = null;
-      setHostKeyVerification(null);
-    }
     clearSession();
+    setHostKeyVerification(null);
     setStatus("idle");
     setNeedsAuth(false);
     setError(null);
-  }, [backend, clearSession]);
+    setProbeResult(null);
+    setProbeCertHost(null);
+  }, [clearSession]);
 
   // Connection timeout countdown + gentle progress while connecting.
   useEffect(() => {

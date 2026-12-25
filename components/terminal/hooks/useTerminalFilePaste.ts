@@ -1,6 +1,8 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
 import type React from "react";
 import { useEffect } from "react";
+import { useI18n } from "../../../application/i18n/I18nProvider";
+import { toast } from "../../ui/toast";
 
 import { requestMultilinePasteConfirm } from "../../../application/state/multilinePasteConfirmStore";
 import { netcattyBridge } from "../../../infrastructure/services/netcattyBridge";
@@ -12,6 +14,7 @@ import { handleTerminalClipboardPaste } from "../terminalClipboardPaste";
 
 interface UseTerminalFilePasteOptions {
   isLocalConnection: boolean;
+  shellType?: TerminalSession["shellType"];
   status: TerminalSession["status"];
   termRef: React.MutableRefObject<XTerm | null>;
   sessionRef: React.MutableRefObject<string | null>;
@@ -35,6 +38,7 @@ interface UseTerminalFilePasteOptions {
 
 export function useTerminalFilePaste({
   isLocalConnection,
+  shellType,
   status,
   termRef,
   sessionRef,
@@ -50,6 +54,7 @@ export function useTerminalFilePaste({
   getRemoteCwd,
   onClipboardImageUploadResult,
 }: UseTerminalFilePasteOptions) {
+  const { t } = useI18n();
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -102,6 +107,8 @@ export function useTerminalFilePaste({
             getCurrentSessionId: () => sessionRef.current,
             getRemoteCwd,
             isLocalConnection,
+            shellType,
+            onClipboardFilePasteRejected: () => toast.error(t("terminal.clipboardFilePaste.rejected")),
             isSensitiveInput,
             // Forward the #3488 bypass probe so a paste confirmed at a
             // sensitive prompt still fans out to broadcast peers, matching
@@ -136,6 +143,8 @@ export function useTerminalFilePaste({
     multilinePasteConfirmRef,
     getRemoteCwd,
     isLocalConnection,
+    shellType,
+    t,
     isSensitiveInput,
     onClipboardImageUploadResult,
     onPasteData,

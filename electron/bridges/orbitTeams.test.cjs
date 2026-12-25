@@ -113,6 +113,11 @@ test("host key replacement and removal prune only unreferenced editor-managed ke
   vault.legacy = { nested: [{ id: fourthKeyId }] };
   removeHost(vault, vault.hosts[0].id);
   assert.equal(vault.keys.some(key => key.id === fourthKeyId), true);
+  writeHost(vault, { ...input, privateKey: pem("mapped-fixture") }, cred);
+  const mappedKeyId = vault.hosts[0].keyId;
+  vault.legacyKeyMap = { [mappedKeyId]: { enabled: true } };
+  removeHost(vault, vault.hosts[0].id);
+  assert.equal(vault.keys.some(key => key.id === mappedKeyId), true);
   writeHost(vault, input, cred);
   vault.hosts[0].keyId = "legacy";
   removeHost(vault, vault.hosts[0].id);

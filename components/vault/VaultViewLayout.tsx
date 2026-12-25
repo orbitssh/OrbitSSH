@@ -5,7 +5,8 @@ import { deleteVaultKey } from "../../application/defaultKeyPassphrases";
 import { VaultGroupDeletionConfirmationChangedError } from "../../application/state/useVaultGroupDeletion";
 import { usePluginImporterCommit } from "../../application/state/usePluginImporterCommit";
 import { usePluginViewBadges } from "../../application/state/usePluginViewBadges";
-import { preserveConcurrentHostLineTimestampUpdate } from "../../domain/host";
+import { saveHostEditorDraft, type HostEditorSaveResult } from "../../domain/hostEditorMerge";
+import type { Host } from "../../types";
 import {
   collectVaultGroupPathsForSelectAll,
   collectVisibleVaultGroupPaths,
@@ -304,6 +305,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     Edit2,
     editingGroupPath,
     editingHost,
+    existingHostEditorId,
     editingLocalShellHost,
     editingHostGroupDefaults,
     FileCode,
@@ -502,7 +504,6 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     treeViewGroupTree,
     treeViewHosts,
     Upload,
-    upsertHostById,
     Usb,
     viewMode,
     visibleDisplayedHosts,
@@ -522,6 +523,50 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
   } = ctx;
   const { importProgress, onCommitPluginImporterData, resetImportProgress } =
     ctx;
+  const hostSavePending = useRef(false);
+  const editorIdentity = isHostPanelOpen ? editingHost?.id ?? `new-${newHostProtocol}` : null;
+  const editorGeneration = useRef({ identity: editorIdentity, generation: 0 });
+  if (editorGeneration.current.identity !== editorIdentity) {
+    editorGeneration.current = { identity: editorIdentity, generation: editorGeneration.current.generation + 1 };
+  }
+  const saveHostDraft = async (draft: Host): Promise<boolean> => {
+    if (hostSavePending.current) return false;
+    hostSavePending.current = true;
+    const generation = editorGeneration.current.generation;
+    try {
+      const openedHost = editingHost?.id === existingHostEditorId ? editingHost as Host : null;
+      const capture: { outcome?: HostEditorSaveResult } = {};
+      const persistence = await onUpdateHosts((current: Host[]) => {
+        const outcome = saveHostEditorDraft(current, openedHost, draft);
+        capture.outcome = outcome;
+        return outcome.hosts;
+      });
+      const outcome = capture.outcome;
+      if (outcome?.status === "deleted") {
+        toast.error(t("vault.hosts.editDeleted"));
+        return false;
+      }
+      if (outcome?.status !== "saved") {
+        toast.error(t("vault.hosts.editConflict"));
+        return false;
+      }
+      if (persistence === false || persistence === "failed" || persistence === "superseded") {
+        toast.error(t("vault.hosts.editSaveUnconfirmed"));
+        return false;
+      }
+      if (generation === editorGeneration.current.generation) {
+        setIsHostPanelOpen(false);
+        setEditingHost(null);
+        setNewHostGroupPath(null);
+      }
+      return true;
+    } catch {
+      toast.error(t("vault.hosts.editSaveUnconfirmed"));
+      return false;
+    } finally {
+      hostSavePending.current = false;
+    }
+  };
   const latestIdentitiesRef = useRef(identities);
   latestIdentitiesRef.current = identities;
   const handleCreateIdentity = useCallback(
@@ -1760,20 +1805,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                   knownHosts={knownHosts}
                   onAddKnownHost={onAddKnownHost}
                   terminalSettings={terminalSettings}
-                  onSave={(host) => {
-                    const latestHost = hosts.find(
-                      (entry: { id: string }) => entry.id === host.id,
-                    );
-                    const nextHost = preserveConcurrentHostLineTimestampUpdate({
-                      draft: host,
-                      openedHost: editingHost,
-                      latestHost,
-                    });
-                    onUpdateHosts((prevHosts) => upsertHostById(prevHosts, nextHost));
-                    setIsHostPanelOpen(false);
-                    setEditingHost(null);
-                    setNewHostGroupPath(null);
-                  }}
+                  onSave={saveHostDraft}
                   onCancel={() => {
                     setIsHostPanelOpen(false);
                     setEditingHost(null);
@@ -1796,16 +1828,12 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
             editingHost?.protocol === "serial" && (
               <Suspense fallback={null}>
                 <SerialHostDetailsPanel
+                  key={editingHost.id}
                   initialData={editingHost}
                   allTags={allTags}
                   groups={allGroupPaths}
                   groupDefaults={editingHostGroupDefaults}
-                  onSave={(host) => {
-                    onUpdateHosts(upsertHostById(hosts, host));
-                    setIsHostPanelOpen(false);
-                    setEditingHost(null);
-                    setNewHostGroupPath(null);
-                  }}
+                  onSave={(host: Host) => { void saveHostDraft(host); }}
                   onCancel={() => {
                     setIsHostPanelOpen(false);
                     setEditingHost(null);

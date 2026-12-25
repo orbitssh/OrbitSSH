@@ -130,6 +130,7 @@ function readSftpStreamIntoBuffer(stream, signal = null) {
 }
 
 function createFileOpsApi(ctx) {
+  const activeTextWrites = new Map();
   with (ctx) {
     const {
       getScpBackendForClient,
@@ -507,9 +508,28 @@ function createFileOpsApi(ctx) {
         throw new Error("Safe remote save is not available in SCP mode. Reconnect with SFTP; the original file was not modified.");
       }
 
-      const sftp = await requireSftpChannel(client);
-      const encoding = resolveEncodingForRequest(payload.sftpId, payload.encoding);
-      return writeAtomicSftpText(sftp, payload.path, (remotePath) => encodePath(remotePath, encoding), Buffer.from(normalized, "utf-8"));
+      const controller = new AbortController();
+      const writes = activeTextWrites.get(payload.sftpId) ?? new Set();
+      writes.add(controller);
+      activeTextWrites.set(payload.sftpId, writes);
+      const signal = payload.abortSignal
+        ? AbortSignal.any([payload.abortSignal, controller.signal])
+        : controller.signal;
+      const deadlineAt = Number.isFinite(payload.deadlineAt) ? payload.deadlineAt
+        : Number.isFinite(payload.timeoutMs) && payload.timeoutMs > 0 ? Date.now() + payload.timeoutMs : undefined;
+      try {
+        signal.throwIfAborted();
+        const sftp = await requireSftpChannel(client, { signal, timeoutMs: payload.timeoutMs });
+        const encoding = resolveEncodingForRequest(payload.sftpId, payload.encoding);
+        return await writeAtomicSftpText(sftp, payload.path, (remotePath) => encodePath(remotePath, encoding), Buffer.from(normalized, "utf-8"), {
+          signal, deadlineAt, expectedHash: payload.expectedHash,
+          onPublicationStart: payload.onPublicationStart,
+          onCommitted: payload.onCommitted,
+        });
+      } finally {
+        writes.delete(controller);
+        if (!writes.size) activeTextWrites.delete(payload.sftpId);
+      }
     }
     
     /**
@@ -581,6 +601,9 @@ function createFileOpsApi(ctx) {
      */
     async function closeSftp(event, payload) {
       const sftpId = payload?.sftpId;
+      for (const controller of activeTextWrites.get(sftpId) ?? []) {
+        controller.abort(new Error("SFTP text save cancelled before publication"));
+      }
       const client = sftpClients.get(sftpId);
       if (!client) {
         try {

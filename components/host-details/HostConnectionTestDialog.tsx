@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
+import React, { useEffect, useRef, useState } from "react";
+import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { CheckCircle2, ShieldAlert, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { useI18n } from "../../application/i18n/I18nProvider";
 import type { Host, SSHKey } from "../../types";
@@ -191,11 +191,19 @@ export const HostConnectionTestDialog: React.FC<HostConnectionTestDialogProps> =
   open,
   ...props
 }) => {
+  const { host, test } = props;
+  const hostTarget = JSON.stringify([host.id, host.hostname, host.port]);
+  const previousHostTarget = useRef(hostTarget);
+  const { cancelTest, state } = test;
+  useEffect(() => {
+    const targetChanged = previousHostTarget.current !== hostTarget;
+    previousHostTarget.current = hostTarget;
+    if ((!open || targetChanged) && state.status === "connecting") cancelTest();
+  }, [open, hostTarget, state.status, cancelTest]);
   // Only the open test owns ephemeral credentials. Unmounting also covers
   // parent-driven closure; a different target must never see an old draft.
   if (!open) return null;
-  const { host, test } = props;
-  const target = JSON.stringify([host.id, host.hostname, host.port, test.state.activeProtocol]);
+  const target = JSON.stringify([hostTarget, state.activeProtocol]);
   return <OpenHostConnectionTestDialog key={target} {...props} />;
 };
 
@@ -207,6 +215,13 @@ const OpenHostConnectionTestDialog: React.FC<Omit<HostConnectionTestDialogProps,
 }) => {
   const { t } = useI18n();
   const { state } = test;
+  // This controlled dialog has no Radix Trigger; remember the editor control
+  // that launched it so keyboard focus returns there after dismissal.
+  const returnFocusRef = useRef<HTMLElement | null>(
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
   const [showLogs, setShowLogs] = useState(false);
 
   // Auth re-entry form state (shown when state.needsAuth is true).
@@ -270,91 +285,109 @@ const OpenHostConnectionTestDialog: React.FC<Omit<HostConnectionTestDialogProps,
         ? "connected"
         : "disconnected";
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-50"
-      style={
-        {
-          // The terminal dialog's card/backdrop colors resolve through
-          // --terminal-ui-bg/--terminal-ui-fg (full colors set inside a
-          // terminal pane). Outside a terminal those variables are unset and
-          // the fallback `var(--background)` is only a raw HSL triplet, which
-          // is invalid inside color-mix() and silently drops the card border,
-          // background, and backdrop dim. Pin them to the app theme here so
-          // the reused dialog keeps its border/shadow/dim.
-          "--terminal-ui-bg": "hsl(var(--background))",
-          "--terminal-ui-fg": "hsl(var(--foreground))",
-        } as React.CSSProperties
-      }
-    >
-      <TerminalConnectionDialog
-        host={host}
-        status={dialogStatus}
-        error={state.error}
-        progressValue={state.progressValue}
-        chainProgress={state.chainProgress}
-        needsAuth={state.needsAuth}
-        showLogs={showLogs}
-        _setShowLogs={setShowLogs}
-        keys={keys}
-        protocolOverride={state.activeProtocol}
-        summaryContent={
-          state.probeResult && state.probeResult.ok && state.probeCertHost ? (
-            <RemoteDesktopProbeSummaryCard
-              probe={state.probeResult}
-              key={state.probeCertHost + ":" + state.probeResult.cert?.fingerprintSha256}
-              certHost={state.probeCertHost}
-              onTrusted={test.markProbeCertTrusted}
-            />
-          ) : undefined
-        }
-        authProps={{
-          authMethod,
-          setAuthMethod,
-          authUsername,
-          setAuthUsername,
-          authPassword,
-          setAuthPassword,
-          authKeyId,
-          setAuthKeyId,
-          authPassphrase,
-          setAuthPassphrase,
-          showAuthPassphrase,
-          setShowAuthPassphrase,
-          showAuthPassword,
-          setShowAuthPassword,
-          authRetryMessage: state.needsAuth
-            ? t("hostConnectionTest.credentialsUnavailable")
-            : null,
-          onSubmit: submitAuth,
-          onSubmitWithoutSave: submitAuth,
-          onCancel: handleClose,
-          isValid: authIsValid,
-        }}
-        hostKeyVerification={
-          state.hostKeyVerification
-            ? {
-                hostKeyInfo: state.hostKeyVerification.hostKeyInfo,
-                onClose: test.handleHostKeyClose,
-                onContinue: test.handleHostKeyContinue,
-                onAddAndContinue: test.handleHostKeyAddAndContinue,
-              }
-            : undefined
-        }
-        progressProps={{
-          timeLeft: state.timeLeft,
-          isAwaitingUserInput: state.isAwaitingUserInput,
-          isCancelling: state.isCancelling,
-          progressLogs: state.progressLogs,
-          onCancelConnect: handleClose,
-          onCloseSession: handleClose,
-          onRetry: () => void test.retry(),
-          reconnectLabel: t("hostConnectionTest.retry"),
-          closeLabel: t("common.close"),
-        }}
-      />
-    </div>,
-    document.body,
+  return (
+    <DialogPrimitive.Root open onOpenChange={(open) => { if (!open) handleClose(); }}>
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Content
+          aria-modal="true"
+          aria-describedby={undefined}
+          data-host-connection-test-modal="true"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            // A retargeted dialog may already have opened; don't steal focus.
+            if (!document.querySelector('[data-host-connection-test-modal="true"][data-state="open"]')) {
+              const target = returnFocusRef.current;
+              if (target?.isConnected) target.focus({ preventScroll: true });
+            }
+          }}
+          className="fixed inset-0 z-50"
+          style={
+            {
+              // The terminal dialog's card/backdrop colors resolve through
+              // --terminal-ui-bg/--terminal-ui-fg (full colors set inside a
+              // terminal pane). Outside a terminal those variables are unset and
+              // the fallback `var(--background)` is only a raw HSL triplet, which
+              // is invalid inside color-mix() and silently drops the card border,
+              // background, and backdrop dim. Pin them to the app theme here so
+              // the reused dialog keeps its border/shadow/dim.
+              "--terminal-ui-bg": "hsl(var(--background))",
+              "--terminal-ui-fg": "hsl(var(--foreground))",
+            } as React.CSSProperties
+          }
+        >
+          <DialogPrimitive.Title className="sr-only">{t("hostConnectionTest.title")}</DialogPrimitive.Title>
+          <TerminalConnectionDialog
+            host={host}
+            status={dialogStatus}
+            error={state.error}
+            progressValue={state.progressValue}
+            chainProgress={state.chainProgress}
+            needsAuth={state.needsAuth}
+            showLogs={showLogs}
+            _setShowLogs={setShowLogs}
+            keys={keys}
+            protocolOverride={state.activeProtocol}
+            summaryContent={
+              state.probeResult && state.probeResult.ok && state.probeCertHost ? (
+                <RemoteDesktopProbeSummaryCard
+                  probe={state.probeResult}
+                  key={state.probeCertHost + ":" + state.probeResult.cert?.fingerprintSha256}
+                  certHost={state.probeCertHost}
+                  onTrusted={test.markProbeCertTrusted}
+                />
+              ) : undefined
+            }
+            authProps={{
+              authMethod,
+              setAuthMethod,
+              authUsername,
+              setAuthUsername,
+              authPassword,
+              setAuthPassword,
+              authKeyId,
+              setAuthKeyId,
+              authPassphrase,
+              setAuthPassphrase,
+              showAuthPassphrase,
+              setShowAuthPassphrase,
+              showAuthPassword,
+              setShowAuthPassword,
+              authRetryMessage: state.needsAuth
+                ? t("hostConnectionTest.credentialsUnavailable")
+                : null,
+              onSubmit: submitAuth,
+              onSubmitWithoutSave: submitAuth,
+              onCancel: handleClose,
+              isValid: authIsValid,
+            }}
+            hostKeyVerification={
+              state.hostKeyVerification
+                ? {
+                    hostKeyInfo: state.hostKeyVerification.hostKeyInfo,
+                    onClose: test.handleHostKeyClose,
+                    onContinue: test.handleHostKeyContinue,
+                    onAddAndContinue: test.handleHostKeyAddAndContinue,
+                  }
+                : undefined
+            }
+            progressProps={{
+              timeLeft: state.timeLeft,
+              isAwaitingUserInput: state.isAwaitingUserInput,
+              isCancelling: state.isCancelling,
+              progressLogs: state.progressLogs,
+              onCancelConnect: handleClose,
+              onCloseSession: handleClose,
+              onRetry: () => void test.retry(),
+              reconnectLabel: t("hostConnectionTest.retry"),
+              closeLabel: t("common.close"),
+            }}
+          />
+          <DialogPrimitive.Close data-dialog-close="true" tabIndex={-1} aria-hidden="true" className="sr-only">
+            {t("common.close")}
+          </DialogPrimitive.Close>
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    </DialogPrimitive.Root>
   );
 };
 

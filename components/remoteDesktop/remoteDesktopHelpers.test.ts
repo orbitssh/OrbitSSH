@@ -16,6 +16,7 @@ import {
   formatTransferBytes,
 } from './remoteDesktopHelpers';
 import { resolveRemoteDesktopConnectionSpec } from '../../domain/remoteDesktop';
+import { buildHostConnectionTestPlan } from '../../domain/hostConnectionTest';
 import { resolveRemoteDesktopCertHost, trustKnownRemoteDesktopCert } from './knownRemoteDesktopCerts';
 
 test('formatTransferBytes formats zero, bytes, KB, MB, and GB cleanly', () => {
@@ -276,8 +277,6 @@ test('live tunnel payload trusts only the resolved SSH route and inner desktop t
       username: 'alice', protocol: 'ssh',
       rdpConfig: { tunnelViaHostSsh: true, tunnelTargetHost: '10.0.0.10', port: 3389 },
     } as unknown as Host;
-    const spec = resolveRemoteDesktopConnectionSpec(host, 'rdp', []);
-    const certHost = resolveRemoteDesktopCertHost(spec, host.port, host.id);
     trustKnownRemoteDesktopCert('rdp', 'gateway.example', 3389, { fingerprintSha256: 'aa:bb' });
     trustKnownRemoteDesktopCert('rdp', '10.0.0.10', 3389, { fingerprintSha256: 'aa:bb' });
     const toPayload = (selected: Host, selectedSpec = resolveRemoteDesktopConnectionSpec(selected, 'rdp', [])) =>
@@ -285,7 +284,9 @@ test('live tunnel payload trusts only the resolved SSH route and inner desktop t
         sessionId: 'test', host: selected, spec: selectedSpec,
         credentials: { username: 'alice', password: 'dummy', domain: '' }, keys: [], identities: [],
       });
-    assert.deepEqual(toPayload(host).knownCertFingerprints, []);
+    const payload = toPayload(host);
+    assert.deepEqual(payload.knownCertFingerprints, []);
+    const certHost = resolveRemoteDesktopCertHost(payload);
     trustKnownRemoteDesktopCert('rdp', certHost, 3389, { fingerprintSha256: 'cc:dd' });
     assert.equal(toPayload(host).expectedCertFingerprint, 'CC:DD');
     const other = { ...host, rdpConfig: { ...host.rdpConfig, tunnelTargetHost: '10.0.0.11' } } as Host;
@@ -294,4 +295,32 @@ test('live tunnel payload trusts only the resolved SSH route and inner desktop t
     if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   }
+});
+
+test('probe and live payloads resolve the same routed certificate pin for ordinary jumps', () => {
+  const jump = {
+    id: 'jump-a', label: 'Jump A', hostname: 'gateway.example', port: 2222,
+    username: 'ops', protocol: 'ssh', tags: [],
+  } as Host;
+  const host = {
+    id: 'desktop-a', label: 'Desktop A', hostname: '10.0.0.10', port: 3389,
+    username: 'alice', protocol: 'rdp', tags: [], hostChain: { hostIds: [jump.id] },
+  } as Host;
+  const plan = buildHostConnectionTestPlan({
+    host, hosts: [host, jump], keys: [], identities: [], sessionId: 'probe', bootEpoch: 1,
+  });
+  assert.ok(plan.ok && plan.kind === 'remote-desktop');
+  const live = buildRemoteDesktopStartPayload({
+    sessionId: 'live', host, spec: resolveRemoteDesktopConnectionSpec(host, 'rdp'),
+    credentials: { username: 'alice', password: 'dummy', domain: '' },
+    chainHosts: [jump], keys: [], identities: [],
+  });
+  assert.equal(resolveRemoteDesktopCertHost(plan.options), resolveRemoteDesktopCertHost(live));
+  const differentJump = { ...jump, hostname: 'other.gateway' };
+  const changed = buildRemoteDesktopStartPayload({
+    sessionId: 'live', host, spec: resolveRemoteDesktopConnectionSpec(host, 'rdp'),
+    credentials: { username: 'alice', password: 'dummy', domain: '' },
+    chainHosts: [differentJump], keys: [], identities: [],
+  });
+  assert.notEqual(resolveRemoteDesktopCertHost(changed), resolveRemoteDesktopCertHost(live));
 });

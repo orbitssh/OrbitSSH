@@ -85,10 +85,13 @@ export function getLocalTerminalDropPaths(files: FileList, shellType?: TerminalS
 
 /**
  * Extract unique paths from clipboard file entries for local terminal path insertion.
- * Uses each entry's path directly (directories included). Paths with spaces are quoted.
+ * Uses shell-aware quoting for local paths, including directories. Reject the
+ * entire selection when any path could be interpreted as an interactive
+ * keystroke/control sequence or cannot be represented literally in that shell.
  */
 export function extractRootPathsFromClipboardFiles(
   files: Array<{ path: string; name: string; isDirectory: boolean; size?: number }>,
+  shellType?: TerminalSession["shellType"],
 ): string[] {
   const paths: string[] = [];
   const seenPaths = new Set<string>();
@@ -97,7 +100,14 @@ export function extractRootPathsFromClipboardFiles(
     const fullPath = file.path;
     if (!fullPath || seenPaths.has(fullPath)) continue;
 
-    paths.push(fullPath.includes(" ") ? `"${fullPath}"` : fullPath);
+    const shellKind = resolveSftpTerminalShellKind(shellType, { path: fullPath });
+    const quoted = quoteSftpPathForShell(fullPath, shellKind ?? "cmd");
+    // Unknown Windows shell: double-quoted cmd syntax must also remain
+    // literal in PowerShell (which expands dollar/backtick and smart quotes).
+    if (!quoted || (!shellKind && /[$`“”„‟]/u.test(fullPath))) {
+      throw new Error("Cannot safely insert the clipboard path into the terminal");
+    }
+    paths.push(quoted);
     seenPaths.add(fullPath);
   }
 

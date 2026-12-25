@@ -502,7 +502,7 @@ export const zhCNAiMessages: Messages = {
   'ai.externalMcp.http.clientHost.placeholder': '172.22.0.1',
   'ai.externalMcp.http.clientHostRequired': '请填写客户端要连接的 IP。0.0.0.0 不是可连接的地址。',
   'ai.externalMcp.http.invalidClientHost': '客户端地址必须是可连接的 IP，不能是 0.0.0.0 或 ::。',
-  'ai.externalMcp.http.warning': '监听 127.0.0.1 以外的地址会让能访问这台电脑的其他设备使用对外 MCP。请保管 bearer token，不要把这个端口暴露到公网。',
+  'ai.externalMcp.http.warning': '监听 127.0.0.1 以外的地址会向可访问此地址的其他设备开放对外 MCP。HTTP 不加密，bearer token、命令和结果都可能被截获。优先使用 localhost 或 WSL 专用虚拟网卡，不要将此端口暴露到公网。',
   'ai.externalMcp.http.url': 'URL',
   'ai.externalMcp.http.token': 'Bearer token',
   'ai.externalMcp.http.regenerate': '重新生成',

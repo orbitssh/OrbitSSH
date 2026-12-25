@@ -126,7 +126,7 @@ interface HostDetailsPanelProps {
   defaultGroup?: string | null; // Default group for new hosts (from current navigation)
   terminalThemeId: string;
   terminalFontSize: number;
-  onSave: (host: Host) => void;
+  onSave: (host: Host) => void | boolean | Promise<void | boolean>;
   onCancel: () => void;
   onCreateGroup?: (groupPath: string) => void; // Callback to create a new group
   onCreateTag?: (tag: string) => void; // Callback to create a new tag
@@ -1190,6 +1190,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
     if ((cleaned.protocol && cleaned.protocol !== "ssh") || cleaned.moshEnabled || cleaned.etEnabled) {
       delete cleaned.x11Forwarding;
     }
+    let applySnippetChanges: (() => void) | undefined;
     if (onSnippetsChange || onHostsChange) {
       const hostId = cleaned.id;
       if (snippets.length === 0 && !baselineHydratedRef.current) {
@@ -1219,53 +1220,58 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
             ? { loginScriptId: undefined }
             : {}),
         };
-        if (synced.changed && onSnippetsChange) {
-          onSnippetsChange(synced.snippets);
-        }
-        if (onHostsChange && synced.hosts.length > 0) {
-          const peerChanged = synced.hosts.some((host) => {
-            if (host.id === cleaned.id) return false;
-            const original = allHosts.find((entry) => entry.id === host.id);
-            return original !== undefined && original !== host;
-          });
-          if (peerChanged) {
-            // Append only the script IDs this save newly queued onto each peer.
-            // Leave the edited host alone so onSave can three-way merge it.
-            onHostsChange((prevHosts) => {
-              const peerAdds = new Map<string, string[]>();
-              for (const syncedHost of synced.hosts) {
-                if (syncedHost.id === cleaned.id) continue;
-                const snapshot = allHosts.find((entry) => entry.id === syncedHost.id);
-                if (!snapshot || snapshot === syncedHost) continue;
-                const snapshotIds = snapshot.connectScriptIds ?? [];
-                const addedIds = (syncedHost.connectScriptIds ?? []).filter(
-                  (id) => !snapshotIds.includes(id),
-                );
-                if (addedIds.length > 0) peerAdds.set(syncedHost.id, addedIds);
-              }
-              return prevHosts.map((host) => {
-                if (host.id === cleaned.id) return host;
-                const addedIds = peerAdds.get(host.id);
-                if (!addedIds || addedIds.length === 0) return host;
-                const currentIds = host.connectScriptIds ?? [];
-                const mergedIds = [...currentIds];
-                for (const id of addedIds) {
-                  if (!mergedIds.includes(id)) mergedIds.push(id);
-                }
-                if (
-                  mergedIds.length === currentIds.length
-                  && mergedIds.every((id, index) => id === currentIds[index])
-                ) {
-                  return host;
-                }
-                return { ...host, connectScriptIds: mergedIds };
-              });
-            });
+        // Do not mutate script bindings when the edited host fails its
+        // concurrent-save check. The host editor resolves false on rejection.
+        applySnippetChanges = () => {
+          if (synced.changed && onSnippetsChange) {
+            onSnippetsChange(synced.snippets);
           }
-        }
+          if (onHostsChange && synced.hosts.length > 0) {
+            const peerChanged = synced.hosts.some((host) => {
+              if (host.id === cleaned.id) return false;
+              const original = allHosts.find((entry) => entry.id === host.id);
+              return original !== undefined && original !== host;
+            });
+            if (peerChanged) {
+              // Append only the script IDs this save newly queued onto each peer.
+              // Leave the edited host alone so onSave can three-way merge it.
+              onHostsChange((prevHosts) => {
+                const peerAdds = new Map<string, string[]>();
+                for (const syncedHost of synced.hosts) {
+                  if (syncedHost.id === cleaned.id) continue;
+                  const snapshot = allHosts.find((entry) => entry.id === syncedHost.id);
+                  if (!snapshot || snapshot === syncedHost) continue;
+                  const snapshotIds = snapshot.connectScriptIds ?? [];
+                  const addedIds = (syncedHost.connectScriptIds ?? []).filter(
+                    (id) => !snapshotIds.includes(id),
+                  );
+                  if (addedIds.length > 0) peerAdds.set(syncedHost.id, addedIds);
+                }
+                return prevHosts.map((host) => {
+                  if (host.id === cleaned.id) return host;
+                  const addedIds = peerAdds.get(host.id);
+                  if (!addedIds || addedIds.length === 0) return host;
+                  const currentIds = host.connectScriptIds ?? [];
+                  const mergedIds = [...currentIds];
+                  for (const id of addedIds) {
+                    if (!mergedIds.includes(id)) mergedIds.push(id);
+                  }
+                  if (
+                    mergedIds.length === currentIds.length
+                    && mergedIds.every((id, index) => id === currentIds[index])
+                  ) {
+                    return host;
+                  }
+                  return { ...host, connectScriptIds: mergedIds };
+                });
+              });
+            }
+          }
+        };
       }
     }
-    onSave(stripBuiltInConnectionFieldsForPluginHost(cleaned));
+    const saved = await onSave(stripBuiltInConnectionFieldsForPluginHost(cleaned));
+    if (saved !== false) applySnippetChanges?.();
     } finally {
       savingHostRef.current = false;
     }

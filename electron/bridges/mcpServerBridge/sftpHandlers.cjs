@@ -120,12 +120,19 @@ function createSftpHandlerApi(ctx) {
         if (cancellationError) throw cancellationError;
 
         const { abortSignal: _abortSignal, ...workerParams } = params || {};
+        const isAtomicWrite = workerChannel === "netcatty:sftp:write";
         const workerPayload = options.buildWorkerPayload
           ? options.buildWorkerPayload(workerParams, sftpId)
-          : { ...workerParams, sftpId, timeoutMs };
+          : { ...workerParams, sftpId, timeoutMs, ...(isAtomicWrite && timeoutMs ? { deadlineAt: Date.now() + timeoutMs } : {}) };
         options.beforeExecute?.();
-        const value = await requestWorkerSftp(workerChannel, workerPayload, { timeoutMs, operationName });
-        if (cancellationError) throw cancellationError;
+        // The worker observes the absolute pre-publication deadline itself.
+        // Allow a short acknowledgement grace: a rename sent before the
+        // deadline might commit after it. Never label that a rolled-back write.
+        const value = await requestWorkerSftp(workerChannel, workerPayload, {
+          timeoutMs: isAtomicWrite && timeoutMs ? timeoutMs + 1000 : timeoutMs,
+          operationName: isAtomicWrite ? "SFTP write acknowledgement unavailable; refresh the remote file before retrying" : operationName,
+        });
+        if (cancellationError && !(isAtomicWrite && value === true)) throw cancellationError;
         return value;
       } finally {
         unregisterSftpOp();
@@ -157,6 +164,9 @@ function createSftpHandlerApi(ctx) {
       let closePromise = null;
       let cancellationError = null;
       let timeoutError = null;
+      let publicationStarted = false;
+      let publicationConfirmed = false;
+      const closesAtomicWrite = options.workerChannel === "netcatty:sftp:write";
       const closeSftpHandle = () => {
         if (!sftpId) {
           return Promise.resolve();
@@ -189,6 +199,9 @@ function createSftpHandlerApi(ctx) {
           cancellationError = new Error("Cancelled");
         }
         requestAbort(cancellationError);
+        // A sent rename may already have committed. Give its acknowledgement
+        // a chance to settle; the force-close timer still bounds cleanup.
+        if (publicationStarted) return Promise.resolve();
         closeRequested = true;
         return closeSftpHandle().catch(() => {
           // Ignore close failures while cancelling the SFTP operation.
@@ -225,11 +238,16 @@ function createSftpHandlerApi(ctx) {
           sftpId,
           abortSignal: abortController.signal,
           timeoutMs,
+          ...(closesAtomicWrite ? {
+            onPublicationStart: () => { publicationStarted = true; },
+            onCommitted: () => { publicationConfirmed = true; },
+          } : {}),
         };
         const value = await Promise.resolve().then(() => {
           options.beforeExecute?.();
           return action(payload);
         });
+        if (publicationConfirmed) return value;
         if (timeoutError) {
           throw timeoutError;
         }
@@ -238,6 +256,9 @@ function createSftpHandlerApi(ctx) {
         }
         return value;
       } catch (err) {
+        // Preserve an explicit unknown-publication result instead of
+        // misreporting a sent rename as an ordinary cancellation.
+        if (publicationStarted) throw err;
         if (timeoutError) {
           throw timeoutError;
         }

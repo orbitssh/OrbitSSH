@@ -109,7 +109,13 @@ const toExportItem = (snippet: Snippet): SnippetExportItem => ({
     ? { targetsAllHosts: true }
     : snippet.targetGroups !== undefined
       ? { targetGroups: [...snippet.targetGroups] }
-      : {}),
+      : snippet.kind === "script"
+        && (snippet.trigger === "onOutput" || snippet.trigger === "onConnect")
+        && Boolean(snippet.targets?.length)
+        // Host IDs aren't portable. An explicit empty group scope keeps a
+        // host-scoped automation from masquerading as legacy unscoped output.
+        ? { targetGroups: [] }
+        : {}),
   ...(snippet.shortkey ? { shortkey: snippet.shortkey } : {}),
   ...(snippet.noAutoRun ? { noAutoRun: snippet.noAutoRun } : {}),
   ...(snippet.multiLineRunMode ? { multiLineRunMode: snippet.multiLineRunMode } : {}),
@@ -144,6 +150,20 @@ const fallbackLabel = (command: string): string => {
   return firstLine?.trim().slice(0, 80) || "Imported snippet";
 };
 
+const normalizeImportedAutomationTrigger = (
+  kind: unknown,
+  trigger: unknown,
+  targetsAllHosts: boolean,
+  targetGroups: readonly string[] | undefined,
+): SnippetExportItem["trigger"] => {
+  if (kind !== "script") return undefined;
+  if (trigger !== "onConnect" && trigger !== "onOutput") return trigger === "manual" ? "manual" : undefined;
+  // Legacy exports dropped concrete IDs and could not distinguish an
+  // intentionally unscoped output trigger from a host-scoped trigger whose
+  // bindings were discarded. Neither is a safe implicit import permission.
+  return targetsAllHosts || targetGroups?.length ? trigger : "manual";
+};
+
 const sanitizeImportItem = (value: unknown): SnippetExportItem | null => {
   if (!isObjectRecord(value) || typeof value.command !== "string") return null;
   if (!value.command.trim()) return null;
@@ -152,6 +172,13 @@ const sanitizeImportItem = (value: unknown): SnippetExportItem | null => {
     : fallbackLabel(value.command);
   // "Apply to all hosts" is a portable scope; when set it wins over group scope.
   const targetsAllHosts = value.targetsAllHosts === true;
+  const targetGroups = targetsAllHosts
+    ? undefined
+    : Array.isArray(value.targetGroups)
+      ? normalizeGroupTargetPaths(value.targetGroups.filter(
+          (entry): entry is string => typeof entry === "string",
+        ))
+      : undefined;
   return {
     label,
     command: value.command,
@@ -159,13 +186,7 @@ const sanitizeImportItem = (value: unknown): SnippetExportItem | null => {
       ? uniqueStrings(value.tags)
       : [],
     package: typeof value.package === "string" ? value.package.trim() : "",
-    targetGroups: targetsAllHosts
-      ? undefined
-      : Array.isArray(value.targetGroups)
-        ? normalizeGroupTargetPaths(value.targetGroups.filter(
-            (entry): entry is string => typeof entry === "string",
-          ))
-        : undefined,
+    targetGroups,
     targetsAllHosts: targetsAllHosts || undefined,
     shortkey: typeof value.shortkey === "string" && value.shortkey.trim()
       ? value.shortkey.trim()
@@ -181,9 +202,7 @@ const sanitizeImportItem = (value: unknown): SnippetExportItem | null => {
     description: typeof value.description === "string" && value.description.trim()
       ? value.description.trim()
       : undefined,
-    trigger: value.trigger === "onConnect" || value.trigger === "onOutput"
-      ? value.trigger
-      : undefined,
+    trigger: normalizeImportedAutomationTrigger(value.kind, value.trigger, targetsAllHosts, targetGroups),
     triggerPattern: typeof value.triggerPattern === "string" && value.triggerPattern.trim()
       ? value.triggerPattern.trim()
       : undefined,
@@ -287,7 +306,11 @@ const toImportedSnippet = (item: SnippetExportItem, id: string, order?: number):
   ...(item.kind ? { kind: item.kind } : {}),
   ...(item.language ? { language: item.language } : {}),
   ...(item.description ? { description: item.description } : {}),
-  ...(item.trigger ? { trigger: item.trigger } : {}),
+  ...(item.kind === "script" ? {
+    trigger: normalizeImportedAutomationTrigger(
+      item.kind, item.trigger, item.targetsAllHosts === true, item.targetGroups,
+    ),
+  } : {}),
   ...(item.triggerPattern ? { triggerPattern: item.triggerPattern } : {}),
   order,
 });

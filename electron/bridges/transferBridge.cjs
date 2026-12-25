@@ -1822,7 +1822,6 @@ const sessionFastDownloadSlots = new WeakMap();
 const sessionFastDownloadWaiters = new WeakMap();
 // Cache live SFTP clients where remote cp is known to be unavailable, so we
 // skip repeated failed exec attempts without retaining closed session ids.
-const cpUnavailableSet = new WeakSet();
 
 const {
   sftpTransferSessionLeaseStore,
@@ -6954,7 +6953,8 @@ async function startTransferNow(event, payload, onProgress) {
         encoding: resolvedTargetEncoding,
         expectedSize: fileSize,
         stagedPath: transfer.resumable ? deterministicStagePath : undefined,
-        allowInPlaceFallback: !transfer.resumable,
+        allowInPlaceFallback: !transfer.resumable && payload.requireSafeStaging !== true,
+        requireSafeStaging: payload.requireSafeStaging === true,
         preserveStageOnUploadError: transfer.resumable,
         signal: transfer.signal,
         assertCanPromote() {
@@ -7265,82 +7265,12 @@ async function startTransferNow(event, payload, onProgress) {
       }
 
     } else if (sourceType === 'sftp' && targetType === 'sftp') {
-      // Try same-host optimization first: remote cp via SSH exec.
-      // Falls back to download+upload if cp is unavailable (e.g. Windows SSH servers).
-      let sameHostDone = false;
+      // Always use the staged download/upload transaction, even for the same
+      // host. A direct remote cp to the final pathname can truncate an existing
+      // destination before reporting a failure, and cannot safely be retried.
       const resolvedSourceEnc = sourceSftpId ? resolveEncodingForRequest(sourceSftpId, sourceEncoding) : sourceEncoding;
       const resolvedTargetEnc = targetSftpId ? resolveEncodingForRequest(targetSftpId, targetEncoding) : targetEncoding;
-      const srcClient = sftpClients.get(sourceSftpId);
-      if (!transfer.resumable
-        && sameHost
-        && (!resolvedSourceEnc || resolvedSourceEnc === 'utf-8')
-        && (!resolvedTargetEnc || resolvedTargetEnc === 'utf-8')
-        && srcClient
-        && !cpUnavailableSet.has(srcClient)) {
-        const sshClient = srcClient?.client;
-        const singleChannelCopy = srcClient.__netcattySingleChannelSsh || sshClient?.__netcattySingleChannelSsh;
-        if (sshClient && typeof sshClient.exec === 'function' && !singleChannelCopy) {
-          try {
-            // cp -a preserves link nodes; the SFTP fallback follows target bytes.
-            // A failed lstat also falls through to that existing route.
-            const sourceAttrs = await runCancelablePreflight(() => srcClient.lstat(
-              encodePathForSession(sourceSftpId, sourcePath, resolvedSourceEnc),
-            ));
-            if (sourceAttrs.isSymbolicLink) throw new Error("Source is a symbolic link");
-
-            const dir = path.dirname(targetPath).replace(/\\/g, '/');
-            try {
-              await runTransferAbortableOperation(transfer, (signal) => ensureRemoteDirForSession(
-                sourceSftpId,
-                dir,
-                targetEncoding || sourceEncoding,
-                { signal },
-              ));
-            } catch (error) {
-              if (transfer.cancelled || transfer.signal?.aborted) throw new Error("Transfer cancelled");
-            }
-
-            const targetClient = sftpClients.get(targetSftpId);
-            let existingRemoteMode = null;
-            try {
-              const attrs = await runCancelablePreflight(() => targetClient.stat(
-                encodePathForSession(targetSftpId, targetPath, resolvedTargetEnc),
-              ));
-              if (Number.isFinite(attrs?.mode)) existingRemoteMode = attrs.mode & 0o7777;
-            } catch {
-              // Missing destinations or failed stats need no permission restore.
-              if (transfer.cancelled || transfer.signal?.aborted) throw new Error("Transfer cancelled");
-            }
-
-            const escapedSource = sourcePath.replace(/'/g, "'\\''");
-            const escapedTarget = targetPath.replace(/'/g, "'\\''");
-            const command = `cp -a '${escapedSource}' '${escapedTarget}'`;
-
-            const result = await execSshCommandCancellable(sshClient, command, transfer);
-            if (result.code === 0) {
-              sendProgress(fileSize, fileSize);
-              sameHostDone = true;
-              await restoreRemoteUploadModeBestEffort(
-                targetClient,
-                targetSftpId,
-                targetPath,
-                resolvedTargetEnc,
-                existingRemoteMode,
-              );
-            } else if (result.code === 127) {
-              // Exit 127 = command not found — cache to skip future attempts
-              cpUnavailableSet.add(srcClient);
-            }
-            // Other non-zero exits (permission denied, disk full, etc.)
-            // fall through to download+upload without caching
-          } catch (cpErr) {
-            // If cancelled, re-throw; otherwise fall back to download+upload
-            if (transfer.cancelled) throw cpErr;
-          }
-        }
-      }
-
-      if (!sameHostDone) {
+      {
         let tempPath = tempDirBridge.getTransferTempFilePath(transferId, path.basename(sourcePath));
         transfer.stagedLocalPath = tempPath;
 
@@ -7478,7 +7408,8 @@ async function startTransferNow(event, payload, onProgress) {
           encoding: resolvedTargetEncoding,
           expectedSize: fileSize,
           stagedPath: transfer.resumable ? deterministicStagePath : undefined,
-          allowInPlaceFallback: !transfer.resumable,
+          allowInPlaceFallback: !transfer.resumable && !sameHost,
+          requireSafeStaging: sameHost === true,
           preserveStageOnUploadError: transfer.resumable,
           signal: transfer.signal,
           assertCanPromote() {
@@ -8304,129 +8235,18 @@ async function cleanupTransferArtifacts(_event, payload) {
 }
 
 /**
- * Same-host directory copy: uses a single `cp -ra` command on the remote server
- * instead of recursively transferring files one by one.
+ * Keep the legacy optimization endpoint callable by old queued tasks, but
+ * explicitly use the renderer's recursive staged transfer fallback.
  */
 async function sameHostCopyDirectory(event, payload) {
-  const { sftpId, sourcePath, targetPath, encoding, transferId } = payload;
-
-  const transfer = { cancelled: false, leasedSftpIds: [] };
-
-  try {
-    if (transferId && takePendingCancel(transferId)) {
-      const cancelledEvent = { type: "cancelled", transferId, endedAt: Date.now() };
-      event?.sender?.send?.("netcatty:transfer:cancelled", cancelledEvent);
-      broadcastGlobalTransferEvent(cancelledEvent);
-      return { success: false, cancelled: true };
-    }
-
-    if (transferId) {
-      // Match the regular file path: a transfer becomes cancellable/visible
-      // only after every requested session lease has been acquired. A hard
-      // close rejection therefore cannot leave a ghost active transfer.
-      transfer.leasedSftpIds = acquireTransferSessionLeases(transferId, {
-        sourceSftpId: sftpId,
-        targetSftpId: sftpId,
-      });
-      activeTransfers.set(transferId, transfer);
-    }
-
-    const client = sftpClients.get(sftpId);
-    if (!client) return { success: false };
-    // Remote cp needs an exec channel. That would drop a one-channel SFTP
-    // login, so the caller copies the directory one file at a time.
-    if (client.__netcattySingleChannelSsh || client.client?.__netcattySingleChannelSsh) {
-      return { success: false };
-    }
-    if (cpUnavailableSet.has(client)) return { success: false };
-
-    const resolvedEncoding = resolveEncodingForRequest(sftpId, encoding);
-    if (resolvedEncoding && resolvedEncoding !== 'utf-8') {
-      return { success: false };
-    }
-
-    const sshClient = client.client;
-    if (!sshClient || typeof sshClient.exec !== 'function') {
-      return { success: false };
-    }
-
-    // Merges must use recursive SFTP transfers to preserve destination child modes.
-    // Only a clearly missing target is safe for the remote cp optimization.
-    try {
-      await runTransferCancelablePreflight(transfer, () => boundedClientLstat(
-        client,
-        encodePathForSession(sftpId, targetPath, resolvedEncoding),
-      ));
-      return { success: false };
-    } catch (error) {
-      if (transfer.cancelled) throw new Error("Transfer cancelled");
-      if (!isMissingRemoteStageError(error)) return { success: false };
-    }
-
-    if (transfer.cancelled) throw new Error("Transfer cancelled");
-    const lifecyclePayload = {
-      ...payload,
-      sourceType: "sftp",
-      targetType: "sftp",
-      isDirectory: true,
-      resumable: false,
-    };
-    const startedEvent = buildTransferLifecycleEvent("started", lifecyclePayload);
-    event?.sender?.send?.("netcatty:transfer:started", startedEvent);
-    broadcastGlobalTransferEvent(startedEvent);
-
-    // Ensure target directory itself exists (not just its parent),
-    // so cp copies contents into it rather than creating a nested subdirectory.
-    const targetDir = targetPath.replace(/\\/g, '/');
-    try {
-      await runTransferAbortableOperation(
-        transfer,
-        (signal) => ensureRemoteDirForSession(sftpId, targetDir, encoding, { signal }),
-      );
-    } catch (error) {
-      if (transfer.cancelled) throw new Error("Transfer cancelled");
-    }
-
-    // Use "source/." to copy directory *contents* into the newly created target.
-    // Without "/.", `cp -ra source target` would create target/source/ when target exists.
-    const escapedSource = sourcePath.replace(/'/g, "'\\''");
-    const escapedTarget = targetPath.replace(/'/g, "'\\''");
-    const command = `cp -ra '${escapedSource}/.' '${escapedTarget}/'`;
-
-    try {
-      const result = await execSshCommandCancellable(sshClient, command, transfer);
-      if (result.code === 127) {
-        cpUnavailableSet.add(client);
-        return { success: false };
-      }
-      if (result.code !== 0) {
-        return { success: false };
-      }
-    } catch (cpErr) {
-      if (transfer.cancelled) throw cpErr;
-      return { success: false };
-    }
-
-    const completedEvent = { type: "completed", transferId, endedAt: Date.now() };
-    event?.sender?.send?.("netcatty:transfer:complete", completedEvent);
-    broadcastGlobalTransferEvent(completedEvent);
-    return { success: true };
-  } catch (error) {
-    if (transfer.cancelled || /cancel/i.test(error?.message || "")) {
-      const cancelledEvent = { type: "cancelled", transferId, endedAt: Date.now() };
-      event?.sender?.send?.("netcatty:transfer:cancelled", cancelledEvent);
-      broadcastGlobalTransferEvent(cancelledEvent);
-    }
-    throw error;
-  } finally {
-    if (transferId) {
-      if (activeTransfers.get(transferId) === transfer) {
-        activeTransfers.delete(transferId);
-      }
-      releaseTransferSessionLeases(transferId, transfer.leasedSftpIds);
-      transfer.leasedSftpIds = [];
-    }
+  const transferId = payload?.transferId;
+  if (transferId && takePendingCancel(transferId)) {
+    const cancelledEvent = { type: "cancelled", transferId, endedAt: Date.now() };
+    event?.sender?.send?.("netcatty:transfer:cancelled", cancelledEvent);
+    broadcastGlobalTransferEvent(cancelledEvent);
+    return { success: false, cancelled: true };
   }
+  return { success: false };
 }
 
 /**

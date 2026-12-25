@@ -1,4 +1,5 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
+import type { TerminalSession } from "../../types";
 
 import {
   handleRemoteClipboardImageUpload,
@@ -73,6 +74,8 @@ type TerminalClipboardPasteOptions = {
   getCurrentSessionId?: () => string | null | undefined;
   getRemoteCwd?: () => Promise<string | null | undefined>;
   isLocalConnection: boolean;
+  shellType?: TerminalSession["shellType"];
+  onClipboardFilePasteRejected?: () => void;
   isSensitiveInput?: () => boolean;
   /** Live #3488 bypass probe; forwarded to the multiline-confirm gate. */
   broadcastPasswordBypass?: () => boolean;
@@ -215,6 +218,8 @@ export async function handleTerminalClipboardPaste({
   getCurrentSessionId,
   getRemoteCwd,
   isLocalConnection,
+  shellType,
+  onClipboardFilePasteRejected,
   isSensitiveInput,
   broadcastPasswordBypass,
   onClipboardImageUploadResult,
@@ -260,22 +265,31 @@ export async function handleTerminalClipboardPaste({
 
   const readClipboardFiles = bridge?.readClipboardFiles;
   if (isLocalConnection && readClipboardFiles) {
+    const sensitiveBeforeRead = isSensitiveInput?.() === true;
+    let files: Awaited<ReturnType<NonNullable<ClipboardFileBridge["readClipboardFiles"]>>> = [];
     try {
-      const files = await readClipboardFiles();
-      if (files.length > 0 && sessionId) {
-        const paths = extractRootPathsFromClipboardFiles(files);
-        if (paths.length > 0) {
-          const pathsText = paths.join(" ");
-          terminalBackend.writeToSession(sessionId, pathsText, {
-            sensitive: isSensitiveInput?.() === true,
-          });
-          scrollToBottomAfterProgrammaticInput?.(pathsText);
-          term.focus?.();
-          return;
-        }
-      }
+      files = await readClipboardFiles();
     } catch {
-      // Fall through to text paste.
+      // OS clipboard file lookup was unavailable; plain text may still exist.
+    }
+    if (files.length > 0) {
+      let paths: string[];
+      try {
+        paths = extractRootPathsFromClipboardFiles(files, shellType);
+      } catch {
+        // Do not fall back to text: the clipboard's text representation can
+        // contain the same unrepresentable path or unsafe control characters.
+        onClipboardFilePasteRejected?.();
+        return;
+      }
+      if (!paths.length || !sessionId || (getCurrentSessionId && getCurrentSessionId() !== sessionId)) return;
+      const pathsText = paths.join(" ");
+      terminalBackend.writeToSession(sessionId, pathsText, {
+        sensitive: sensitiveBeforeRead || isSensitiveInput?.() === true,
+      });
+      scrollToBottomAfterProgrammaticInput?.(pathsText);
+      term.focus?.();
+      return;
     }
   }
 

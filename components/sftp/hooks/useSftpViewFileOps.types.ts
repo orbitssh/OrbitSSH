@@ -2,6 +2,7 @@ import type React from "react";
 import type { MutableRefObject } from "react";
 import type { Host, RemoteFile, SftpFileEntry, SftpFilenameEncoding } from "../../../types";
 import type { SftpStateApi } from "../../../application/state/useSftpState";
+import type { EditorFileVersion } from "../../../application/state/editorFileVersion";
 import type { FileOpenerType, SystemAppInfo } from "../../../lib/sftpFileUtils";
 import type { TextEditorModalSnapshot } from "../../TextEditorModal";
 import type { SftpArchiveCreationOptions, SftpArchiveCreationResult, SftpArchiveCreationTarget } from "../../../domain/sftpArchiveCreation";
@@ -35,6 +36,16 @@ export interface UseSftpViewFileOpsParams {
   listSftp?: (sftpId: string, path: string, encoding?: SftpFilenameEncoding) => Promise<RemoteFile[]>;
 }
 
+export interface BoundTextEditorTarget {
+  file: SftpFileEntry;
+  side: "left" | "right";
+  fullPath: string;
+  hostId: string;
+  connectionId: string;
+  sftpTabId: string;
+  fileVersion: EditorFileVersion;
+}
+
 export interface UseSftpViewFileOpsResult {
   permissionsState: { file: SftpFileEntry; side: "left" | "right"; fullPath: string } | null;
   setPermissionsState: React.Dispatch<
@@ -42,18 +53,8 @@ export interface UseSftpViewFileOpsResult {
   >;
   showTextEditor: boolean;
   setShowTextEditor: React.Dispatch<React.SetStateAction<boolean>>;
-  textEditorTarget: {
-    file: SftpFileEntry;
-    side: "left" | "right";
-    fullPath: string;
-  } | null;
-  setTextEditorTarget: React.Dispatch<
-    React.SetStateAction<{
-      file: SftpFileEntry;
-      side: "left" | "right";
-      fullPath: string;
-    } | null>
-  >;
+  textEditorTarget: BoundTextEditorTarget | null;
+  setTextEditorTarget: React.Dispatch<React.SetStateAction<BoundTextEditorTarget | null>>;
   textEditorContent: string;
   setTextEditorContent: React.Dispatch<React.SetStateAction<string>>;
   loadingTextContent: boolean;

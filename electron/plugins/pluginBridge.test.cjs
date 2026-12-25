@@ -1868,7 +1868,7 @@ test("plugin view badges IPC lists current badges passively, rejects untrusted s
   viewBadgeService.shutdown();
 });
 
-test("sync credential IPC stages candidates, rejects a second editor and promotes only after validation", async (t) => {
+test("sync credential IPC keeps both generations and isolates validation from data operations", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "orbitssh-staged-ipc-"));
   const {PluginDatabase} = require("./database.cjs");
   const {PluginSecretStore} = require("./secretStore.cjs");
@@ -1882,27 +1882,56 @@ test("sync credential IPC stages candidates, rejects a second editor and promote
   const pluginId = "com.example"; const providerId = "com.example.sync";
   const old = store.set(pluginId, "sync-credential", "old-fixture");
   const ipcMain = createIpcMain();
+  let writes = 0;
   registerPluginBridge(ipcMain, { manager:{async initialize(){}}, secretStore:store, env:{NETCATTY_PLUGIN_DEV:"1"}, isTrustedSender:()=>true,
     extensionProviderService:{listProviders:()=>[{pluginId,provider:{id:providerId}}], async connectSync(params) {
-      assert.equal(store.resolve(pluginId, params.credential), "new-fixture");
+      const value = store.resolve(pluginId, params.credential);
+      if (value === "bad-fixture") throw new Error("validation rejected");
+      assert.equal(store.getPlaintext(pluginId, "sync-credential"), value);
       assert.equal(store.resolve(pluginId, old), "old-fixture");
       return {account:{id:"fixture"}};
-    }} });
-  let flushed = 0;
+    }, async writeSyncObject() { writes++; return {created:true,revision:"r1"}; }} });
   const sender = id => ({sender:{id,once(){},isDestroyed:()=>false}});
   const a = sender(1); const b = sender(2);
   const put = ipcMain.handlers.get(CHANNELS.syncPutSecret);
   const connect = ipcMain.handlers.get(CHANNELS.syncConnect);
   const finish = ipcMain.handlers.get(CHANNELS.syncRestoreSecrets);
-  const candidate = await put(a,{providerId,key:"sync-credential",value:"new-fixture"});
-  await assert.rejects(put(b,{providerId,key:"sync-credential",value:"other-fixture"}), /in progress/);
-  await connect(a,{providerId,requestId:"fixture",credential:candidate});
+  const write = ipcMain.handlers.get(CHANNELS.syncWriteObject);
+  const remove = ipcMain.handlers.get(CHANNELS.syncDeleteSecrets);
+  const op1 = "11111111-1111-4111-8111-111111111111";
+  const op2 = "22222222-2222-4222-8222-222222222222";
+  const op3 = "33333333-3333-4333-8333-333333333333";
+  // Failed validation discards only the matching immutable batch.
+  const bad = await put(a,{providerId,key:"sync-credential",value:"bad-fixture",operationId:op1});
+  await assert.rejects(connect(a,{providerId,requestId:"bad",credential:bad,stagingOperationId:op1}), /validation rejected/);
+  await finish(a,{providerId,keys:["sync-credential"],operationId:op1});
+  assert.equal(store.resolve(pluginId,old),"old-fixture");
+  assert.equal(database.listStagedSyncSecrets(pluginId).length,0);
+  const candidate = await put(a,{providerId,key:"sync-credential",value:"new-fixture",operationId:op2});
+  assert.equal(store.getPlaintext(pluginId,"sync-credential"),"old-fixture");
+  await assert.rejects(put(b,{providerId,key:"sync-credential",value:"other-fixture",operationId:op3}), /in progress/);
+  await assert.rejects(put(a,{providerId,key:"sync-credential",value:"other-fixture",operationId:op3}), /in progress/);
+  await assert.rejects(put(a,{providerId,key:"sync-credential",value:"other-fixture",operationId:op2}), /Duplicate/);
+  await assert.rejects(remove(b,{providerId,credentialRef:old.id,checkOnly:true}), /in progress|pending/);
+  await connect(a,{providerId,requestId:"new",credential:candidate,stagingOperationId:op2});
+  await assert.rejects(finish(a,{providerId,keys:["sync-credential"],discard:true,operationId:op3}), /in progress/);
+  await assert.rejects(write(b,{providerId,requestId:"old-write",key:"vault",data:Buffer.from("fixture"),credentialRef:old.id}), /in progress/);
+  assert.equal(writes,0);
+  await finish(a,{providerId,keys:["sync-credential"],discard:true,operationId:op2});
+  // No flushStorageData call or immediate SQLite overwrite can discard the old generation.
   assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,old.id);
-  await assert.rejects(finish(a,{providerId,keys:["sync-credential"],discard:true}), /flush/);
-  assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,old.id);
-  a.sender.session = {flushStorageData(){flushed++;}};
-  await finish(a,{providerId,keys:["sync-credential"],discard:true});
-  assert.equal(flushed, 1);
-  assert.equal(database.getSecretByKey(pluginId,"sync-credential").secretRef,candidate.id);
+  assert.equal(store.resolve(pluginId,old),"old-fixture");
   assert.equal(store.resolve(pluginId,candidate),"new-fixture");
+  assert.equal(store.getPlaintext(pluginId,"sync-credential"),"new-fixture");
+  await write(a,{providerId,requestId:"new-write",key:"vault",data:Buffer.from("fixture"),credentialRef:candidate.id,stagingOperationId:op2});
+  assert.equal(writes,1);
+  await assert.rejects(write(b,{providerId,requestId:"stale-write",key:"vault",data:Buffer.from("fixture"),credentialRef:old.id}), /Reconnect/);
+  await assert.rejects(put(a,{providerId,key:"sync-credential",value:"third-fixture",operationId:op3}), /Restart/);
+  await assert.rejects(finish(a,{providerId,keys:["sync-credential"],operationId:op2}), /restart/);
+  await assert.rejects(remove(b,{providerId,credentialRef:old.id}), /pending/);
+  await remove(a,{providerId,credentialRef:candidate.id,checkOnly:true});
+  await remove(a,{providerId,credentialRef:candidate.id});
+  assert.equal(database.listStagedSyncSecrets(pluginId).length,0);
+  assert.throws(()=>store.resolve(pluginId,candidate), /not found/);
+  assert.throws(()=>store.resolve(pluginId,old), /not found/);
 });

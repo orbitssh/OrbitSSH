@@ -1053,8 +1053,8 @@ function createPreloadApi(ctx) {
   readSftpBinary: async (sftpId, path, encoding) => {
     return ipcRenderer.invoke("netcatty:sftp:readBinary", { sftpId, path, encoding });
   },
-  writeSftp: async (sftpId, path, content, encoding) => {
-    return ipcRenderer.invoke("netcatty:sftp:write", { sftpId, path, content, encoding });
+  writeSftp: async (sftpId, path, content, encoding, expectedHash) => {
+    return ipcRenderer.invoke("netcatty:sftp:write", { sftpId, path, content, encoding, expectedHash });
   },
   writeSftpBinary: async (sftpId, path, content, encoding) => {
     return ipcRenderer.invoke("netcatty:sftp:writeBinary", { sftpId, path, content, encoding });
@@ -1120,8 +1120,8 @@ function createPreloadApi(ctx) {
       maxBytes: options?.maxBytes,
     });
   },
-  writeLocalFile: async (path, content) => {
-    return ipcRenderer.invoke("netcatty:local:write", { path, content });
+  writeLocalFile: async (path, content, expectedHash) => {
+    return ipcRenderer.invoke("netcatty:local:write", { path, content, expectedHash });
   },
   deleteLocalFile: async (path, expectedType) => {
     return ipcRenderer.invoke("netcatty:local:delete", { path, expectedType });

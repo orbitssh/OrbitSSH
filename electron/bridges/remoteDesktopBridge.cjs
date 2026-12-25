@@ -772,6 +772,7 @@ async function attachVncSessionToWebSocket({
 
   let currentClient = null;
   let currentUpstream = null;
+  let cancelHandshake = null;
   let closed = false;
   let statsTimer = null;
   let fenceTimer = null;
@@ -817,7 +818,15 @@ async function attachVncSessionToWebSocket({
 
   const cleanupCurrent = () => {
     stopTelemetry();
-    try { currentClient?.removeAllListeners?.(); } catch { /* ignore */ }
+    // Settle an in-flight handshake before removing its error/close handlers.
+    // Otherwise destroy() can never resolve/reject the awaiting promise.
+    cancelHandshake?.();
+    cancelHandshake = null;
+    try {
+      currentClient?.removeAllListeners?.();
+      // An rfb2 transport may report a late socket error during destroy.
+      currentClient?.on?.("error", () => {});
+    } catch { /* ignore */ }
     try { currentClient?.destroy?.(); } catch { /* ignore */ }
     currentClient = null;
     try { currentUpstream?.cleanup?.(); } catch { /* ignore */ }
@@ -881,9 +890,14 @@ async function attachVncSessionToWebSocket({
       let client;
       const connectResult = await new Promise((resolve, reject) => {
         let settled = false;
+        let handshakeTimer = null;
+        const cancel = () => finishErr(new Error("VNC connection cancelled during handshake"));
         const onHandshakeError = (err) => finishErr(err);
         const onHandshakeClose = () => finishErr(new Error("VNC connection closed during handshake"));
         const cleanupHandshakeListeners = () => {
+          if (handshakeTimer) clearTimeout(handshakeTimer);
+          handshakeTimer = null;
+          if (cancelHandshake === cancel) cancelHandshake = null;
           client?.removeListener?.("error", onHandshakeError);
           client?.removeListener?.("close", onHandshakeClose);
         };
@@ -904,7 +918,16 @@ async function attachVncSessionToWebSocket({
           reject(err);
         };
 
-        client = rfb2.createConnection({
+        cancelHandshake = cancel;
+        if (closed || signal?.aborted) { cancel(); return; }
+        const requestedHandshakeTimeoutMs = Number(config.handshakeTimeoutMs);
+        const handshakeTimeoutMs = Number.isFinite(requestedHandshakeTimeoutMs) && requestedHandshakeTimeoutMs > 0
+          ? requestedHandshakeTimeoutMs
+          : 30_000;
+        handshakeTimer = setTimeout(() => finishErr(new Error("VNC handshake timed out")), handshakeTimeoutMs);
+        handshakeTimer.unref?.();
+        try {
+          client = rfb2.createConnection({
           stream: upstream.stream,
           host,
           port,
@@ -955,8 +978,12 @@ async function attachVncSessionToWebSocket({
 
         client.once("error", onHandshakeError);
         client.once("close", onHandshakeClose);
+        } catch (err) {
+          finishErr(err);
+        }
       });
 
+      if (closed || signal?.aborted) return;
       if (!connectResult.ok && connectResult.untrustedCert) {
         // Phase 1 aborted cleanly before auth. Tear down socket, ask user for TOFU decision,
         // and reconnect cleanly if trusted.
@@ -1351,12 +1378,11 @@ async function attachVncSessionToWebSocket({
 
     throw new Error("Exceeded maximum VNC TLS certificate verification attempts");
   } catch (err) {
-    if (!closed) {
-      sendBinary(encodeVncJsonFrame(VNC_S2C.ERROR, {
-        code: err?.code || "VNC_CONNECT_FAILED",
-        message: err?.message || String(err),
-      }));
-    }
+    if (closed || signal?.aborted) return;
+    sendBinary(encodeVncJsonFrame(VNC_S2C.ERROR, {
+      code: err?.code || "VNC_CONNECT_FAILED",
+      message: err?.message || String(err),
+    }));
     throw err;
   } finally {
     signal?.removeEventListener?.("abort", onAbort);
@@ -1501,7 +1527,14 @@ function createRemoteDesktopService(options = {}) {
     return serverStartPromise;
   }
 
+  function isCurrentSession(session) {
+    return sessions.get(session.sessionId) === session && !session.closed;
+  }
+
   function requestCertVerification(session, certInfo) {
+    if (!isCurrentSession(session)) {
+      return Promise.resolve({ accepted: false, reason: "Session closed" });
+    }
     const fpUpper = String(certInfo.fingerprintSha256 || "").toUpperCase();
     if (session.config.ignoreCertErrors === true) {
       return Promise.resolve({ accepted: true, trustAlways: false });
@@ -1557,24 +1590,27 @@ function createRemoteDesktopService(options = {}) {
     const verifyCertificate = (certInfo) => requestCertVerification(session, certInfo);
 
     const onDone = (err) => {
-      if (err && !session.closed) {
+      // A stale async completion must never tear down a replacement with
+      // the same logical session ID.
+      if (!isCurrentSession(session)) return;
+      if (err) {
         safeSend(session.sender, "netcatty:remote-desktop:status", {
           sessionId: session.sessionId,
           status: "error",
           error: err?.message || String(err),
         });
       }
-      if (!session.closed) {
+      if (isCurrentSession(session)) {
         safeSend(session.sender, "netcatty:remote-desktop:status", {
           sessionId: session.sessionId,
           status: "closed",
         });
+        stopSessionInternal(session.sessionId);
       }
-      stopSessionInternal(session.sessionId);
     };
 
     const emitSessionStats = (stats) => {
-      if (session.closed) return;
+      if (!isCurrentSession(session)) return;
       safeSend(session.sender, "netcatty:remote-desktop:stats", {
         sessionId: session.sessionId,
         ...stats,
@@ -1595,6 +1631,7 @@ function createRemoteDesktopService(options = {}) {
         statsIntervalMs: options.statsIntervalMs,
         rttProbeIntervalMs: options.rttProbeIntervalMs,
         onStatus: (stage, detail) => {
+          if (!isCurrentSession(session)) return;
           safeSend(session.sender, "netcatty:remote-desktop:status", {
             sessionId: session.sessionId,
             status: stage,
@@ -1684,6 +1721,8 @@ function createRemoteDesktopService(options = {}) {
     }
 
     const wsPort = await ensureWsServer();
+    // A concurrently started generation may have appeared during the await.
+    if (sessions.has(sessionId)) stopSessionInternal(sessionId);
     const token = mintOneTimeToken(sessionId);
 
     const session = {
@@ -2093,7 +2132,31 @@ function registerMainOsHandlers(ipcMain, options = {}) {
 
   const activeClipboardWriteStreams = new Map();
   const trackedClipboardSenders = new WeakSet();
-  const ephemeralSystemTunnels = new Set();
+  const ephemeralSystemTunnels = new Map();
+  const stopEphemeralSystemTunnel = async (tunnelId) => {
+    const entry = ephemeralSystemTunnels.get(tunnelId);
+    if (!entry) return { ok: true };
+    if (entry.stopping) return entry.stopping;
+    entry.stopping = (async () => {
+      try {
+        const result = terminalWorkerManager
+          ? await terminalWorkerManager.request("netcatty:portforward:stop", { tunnelId }, {
+              webContentsId: entry.webContentsId,
+            })
+          : await portForwardingBridge?.stopPortForward?.({}, { tunnelId });
+        if (result?.ok === true || result?.success === true || result?.error === "Tunnel not found") {
+          ephemeralSystemTunnels.delete(tunnelId);
+          return { ok: true };
+        }
+        return { ok: false, error: result?.error || "Unable to stop the external-client SSH tunnel" };
+      } catch (err) {
+        return { ok: false, error: err?.message || "Unable to stop the external-client SSH tunnel" };
+      } finally {
+        entry.stopping = null;
+      }
+    })();
+    return entry.stopping;
+  };
   // Keyed by normalized (lowercased) TERMSRV target name because Windows CredMan targets are case-insensitive.
   const createdWindowsCredentials = new Map();
   const credentialTargetQueues = new Map();
@@ -2438,180 +2501,205 @@ function registerMainOsHandlers(ipcMain, options = {}) {
     const needsTunnel = (Array.isArray(payload.jumpHosts) && payload.jumpHosts.length > 0)
       || (payload.tunnelViaHostSsh === true && payload.sshTunnelConfig);
 
-    if (needsTunnel) {
-      const tunnelId = `rd-sys-${crypto.randomUUID()}`;
-      const sshCfg = payload.sshTunnelConfig || {};
-      const jumpHosts = Array.isArray(payload.jumpHosts) ? payload.jumpHosts : [];
-      let pfPayload;
-      if (payload.tunnelViaHostSsh === true && payload.sshTunnelConfig) {
-        pfPayload = {
-          tunnelId,
-          type: "local",
-          bindAddress: "127.0.0.1",
-          localPort: 0,
-          remoteHost: payload.tunnelTargetHost || "127.0.0.1",
-          remotePort: targetPort,
-          hostname: sshCfg.hostname || targetHost,
-          port: sshCfg.port || 22,
-          username: sshCfg.username || "root",
-          authMethod: sshCfg.authMethod,
-          password: sshCfg.password,
-          privateKey: sshCfg.privateKey,
-          passphrase: sshCfg.passphrase,
-          certificate: sshCfg.certificate,
-          keyId: sshCfg.keyId,
-          useSshAgent: sshCfg.useSshAgent,
-          identityAgent: sshCfg.identityAgent,
-          identityFilePaths: sshCfg.identityFilePaths,
-          identitiesOnly: sshCfg.identitiesOnly,
-          addKeysToAgent: sshCfg.addKeysToAgent,
-          useKeychain: sshCfg.useKeychain,
-          proxy: sshCfg.proxy || payload.proxy,
-          jumpHosts: sshCfg.jumpHosts || jumpHosts,
-          knownHosts: payload.knownHosts || sshCfg.knownHosts,
-          verifyHostKeys: payload.verifyHostKeys ?? sshCfg.verifyHostKeys,
-        };
-      } else {
-        // Use the last jump host as the SSH forwarder to the final VNC/RDP target.
-        const lastJump = jumpHosts[jumpHosts.length - 1];
-        const priorJumps = jumpHosts.slice(0, -1);
-        pfPayload = {
-          tunnelId,
-          type: "local",
-          bindAddress: "127.0.0.1",
-          localPort: 0,
-          remoteHost: targetHost,
-          remotePort: targetPort,
-          hostname: lastJump.hostname,
-          port: lastJump.port || 22,
-          username: lastJump.username || "root",
-          authMethod: lastJump.authMethod,
-          password: lastJump.password,
-          privateKey: lastJump.privateKey,
-          passphrase: lastJump.passphrase,
-          certificate: lastJump.certificate,
-          keyId: lastJump.keyId,
-          useSshAgent: lastJump.useSshAgent,
-          identityAgent: lastJump.identityAgent,
-          identityFilePaths: lastJump.identityFilePaths,
-          identitiesOnly: lastJump.identitiesOnly,
-          addKeysToAgent: lastJump.addKeysToAgent,
-          useKeychain: lastJump.useKeychain,
-          proxy: lastJump.proxy || payload.proxy,
-          jumpHosts: priorJumps,
-          knownHosts: payload.knownHosts,
-          verifyHostKeys: payload.verifyHostKeys,
-        };
-      }
-
-      const pfResult = terminalWorkerManager
-        ? await terminalWorkerManager.request("netcatty:portforward:start", pfPayload, {
-            webContentsId: event?.sender?.id,
-          })
-        : await portForwardingBridge?.startPortForward?.(event, pfPayload);
-
-      if (!pfResult?.success || !Number.isFinite(pfResult.localPort)) {
-        return {
-          ok: false,
-          error: pfResult?.error || "Failed to start ephemeral SSH tunnel for system client",
-        };
-      }
-      ephemeralTunnelId = tunnelId;
-      ephemeralSystemTunnels.add(tunnelId);
-      targetHost = "127.0.0.1";
-      targetPort = pfResult.localPort;
+    // The OS's RDP/VNC client does not inherit OrbitSSH's proxy settings.
+    // Until a managed proxy-only loopback bridge exists, never launch a
+    // direct connection when the user selected a proxy.
+    if (!needsTunnel && payload.proxy?.type) {
+      return { ok: false, error: "The external remote desktop client cannot use this proxy. Use OrbitSSH's built-in remote desktop instead." };
+    }
+    if (payload.tunnelViaHostSsh === true && !payload.sshTunnelConfig) {
+      return { ok: false, error: "The configured SSH tunnel is unavailable. Use OrbitSSH's built-in remote desktop instead." };
     }
 
-    if (protocol === "rdp") {
-      if (!tempDirBridge?.getTempFilePath) {
-        return { ok: false, error: "Temporary directory bridge is unavailable" };
+    const startAndLaunch = async () => {
+      if (needsTunnel) {
+        const tunnelId = `rd-sys-${crypto.randomUUID()}`;
+        const sshCfg = payload.sshTunnelConfig || {};
+        const jumpHosts = Array.isArray(payload.jumpHosts) ? payload.jumpHosts : [];
+        let pfPayload;
+        if (payload.tunnelViaHostSsh === true && payload.sshTunnelConfig) {
+          pfPayload = {
+            tunnelId,
+            type: "local",
+            bindAddress: "127.0.0.1",
+            localPort: 0,
+            remoteHost: payload.tunnelTargetHost || "127.0.0.1",
+            remotePort: targetPort,
+            hostname: sshCfg.hostname || targetHost,
+            port: sshCfg.port || 22,
+            username: sshCfg.username || "root",
+            authMethod: sshCfg.authMethod,
+            password: sshCfg.password,
+            privateKey: sshCfg.privateKey,
+            passphrase: sshCfg.passphrase,
+            certificate: sshCfg.certificate,
+            keyId: sshCfg.keyId,
+            useSshAgent: sshCfg.useSshAgent,
+            identityAgent: sshCfg.identityAgent,
+            identityFilePaths: sshCfg.identityFilePaths,
+            identitiesOnly: sshCfg.identitiesOnly,
+            addKeysToAgent: sshCfg.addKeysToAgent,
+            useKeychain: sshCfg.useKeychain,
+            proxy: sshCfg.proxy || payload.proxy,
+            jumpHosts: sshCfg.jumpHosts || jumpHosts,
+            knownHosts: payload.knownHosts || sshCfg.knownHosts,
+            verifyHostKeys: payload.verifyHostKeys ?? sshCfg.verifyHostKeys,
+          };
+        } else {
+          // Use the last jump host as the SSH forwarder to the final VNC/RDP target.
+          const lastJump = jumpHosts[jumpHosts.length - 1];
+          const priorJumps = jumpHosts.slice(0, -1);
+          pfPayload = {
+            tunnelId,
+            type: "local",
+            bindAddress: "127.0.0.1",
+            localPort: 0,
+            remoteHost: targetHost,
+            remotePort: targetPort,
+            hostname: lastJump.hostname,
+            port: lastJump.port || 22,
+            username: lastJump.username || "root",
+            authMethod: lastJump.authMethod,
+            password: lastJump.password,
+            privateKey: lastJump.privateKey,
+            passphrase: lastJump.passphrase,
+            certificate: lastJump.certificate,
+            keyId: lastJump.keyId,
+            useSshAgent: lastJump.useSshAgent,
+            identityAgent: lastJump.identityAgent,
+            identityFilePaths: lastJump.identityFilePaths,
+            identitiesOnly: lastJump.identitiesOnly,
+            addKeysToAgent: lastJump.addKeysToAgent,
+            useKeychain: lastJump.useKeychain,
+            proxy: lastJump.proxy || payload.proxy,
+            jumpHosts: priorJumps,
+            knownHosts: payload.knownHosts,
+            verifyHostKeys: payload.verifyHostKeys,
+          };
+        }
+
+        // Track even a partly-started tunnel so every unsuccessful launch
+        // attempts cleanup, including IPC errors and invalid returned ports.
+        ephemeralTunnelId = tunnelId;
+        ephemeralSystemTunnels.set(tunnelId, { webContentsId: event?.sender?.id, stopping: null });
+        const pfResult = terminalWorkerManager
+          ? await terminalWorkerManager.request("netcatty:portforward:start", pfPayload, {
+              webContentsId: event?.sender?.id,
+            })
+          : await portForwardingBridge?.startPortForward?.(event, pfPayload);
+
+        if (!pfResult?.success || !Number.isInteger(pfResult.localPort) || pfResult.localPort < 1 || pfResult.localPort > 65535) {
+          return {
+            ok: false,
+            error: pfResult?.error || "Failed to start ephemeral SSH tunnel for system client",
+          };
+        }
+        targetHost = "127.0.0.1";
+        targetPort = pfResult.localPort;
       }
-      const baseContent = typeof payload.rdpContent === "string" && payload.rdpContent.trim()
-        ? (ephemeralTunnelId ? rewriteRdpFullAddress(payload.rdpContent, targetHost, targetPort) : payload.rdpContent)
-        : buildDefaultRdpFileContent({
-            host: targetHost,
-            port: targetPort,
-            username: payload.username,
-            domain: payload.domain,
-            loadBalanceInfo: payload.loadBalanceInfo,
-            alternateShell: payload.alternateShell,
-            shellWorkingDir: payload.shellWorkingDir,
-            audioEnabled: payload.audioEnabled,
-            clipboardSync: payload.clipboardSync,
+
+      if (protocol === "rdp") {
+        if (!tempDirBridge?.getTempFilePath) {
+          return { ok: false, error: "Temporary directory bridge is unavailable" };
+        }
+        const baseContent = typeof payload.rdpContent === "string" && payload.rdpContent.trim()
+          ? (ephemeralTunnelId ? rewriteRdpFullAddress(payload.rdpContent, targetHost, targetPort) : payload.rdpContent)
+          : buildDefaultRdpFileContent({
+              host: targetHost,
+              port: targetPort,
+              username: payload.username,
+              domain: payload.domain,
+              loadBalanceInfo: payload.loadBalanceInfo,
+              alternateShell: payload.alternateShell,
+              shellWorkingDir: payload.shellWorkingDir,
+              audioEnabled: payload.audioEnabled,
+              clipboardSync: payload.clipboardSync,
+            });
+        const labelSlug = String(payload.label || targetHost || "remote")
+          .replace(/[^A-Za-z0-9._-]+/g, "_")
+          .slice(0, 64);
+        const rdpPath = tempDirBridge.getTempFilePath(`${labelSlug}.rdp`);
+
+        const password = typeof payload.password === "string" && payload.password.length > 0
+          ? payload.password
+          : "";
+        const credTarget = platform === "win32" && password
+          ? buildTermsRVTarget(targetHost, targetPort)
+          : "";
+
+        let acquiredCredential = { mode: "fallback-prompt" };
+        if (
+          platform === "win32"
+          && password
+          && credTarget
+          && windowsCredentialManager
+          && typeof windowsCredentialManager.read === "function"
+          && typeof windowsCredentialManager.write === "function"
+          && typeof windowsCredentialManager.delete === "function"
+        ) {
+          const rawUsername = typeof payload.username === "string" && payload.username.trim()
+            ? payload.username.trim()
+            : extractRdpStringProperty(baseContent, "username");
+          const rawDomain = typeof payload.domain === "string" && payload.domain.trim()
+            ? payload.domain.trim()
+            : extractRdpStringProperty(baseContent, "domain");
+          const formattedUsername = formatWindowsCredentialUsername(rawUsername, rawDomain);
+          acquiredCredential = await acquireWindowsCredential({
+            target: credTarget,
+            username: formattedUsername,
+            password,
           });
-      const labelSlug = String(payload.label || targetHost || "remote")
-        .replace(/[^A-Za-z0-9._-]+/g, "_")
-        .slice(0, 64);
-      const rdpPath = tempDirBridge.getTempFilePath(`${labelSlug}.rdp`);
+        }
 
-      const password = typeof payload.password === "string" && payload.password.length > 0
-        ? payload.password
-        : "";
-      const credTarget = platform === "win32" && password
-        ? buildTermsRVTarget(targetHost, targetPort)
-        : "";
+        if (acquiredCredential.mode === "app-owned" || acquiredCredential.mode === "user-saved") {
+          const isAppOwned = acquiredCredential.mode === "app-owned";
+          const autoLoginContent = setRdpPromptForCredentials(baseContent, false);
+          try {
+            await fsImpl.promises.writeFile(rdpPath, autoLoginContent, { encoding: "utf8", mode: 0o600 });
+          } catch (writeErr) {
+            if (isAppOwned) {
+              await releaseCreatedCredential(acquiredCredential.targetKey, {
+                leaseToken: acquiredCredential.leaseToken,
+              });
+            }
+            throw writeErr;
+          }
 
-      let acquiredCredential = { mode: "fallback-prompt" };
-      if (
-        platform === "win32"
-        && password
-        && credTarget
-        && windowsCredentialManager
-        && typeof windowsCredentialManager.read === "function"
-        && typeof windowsCredentialManager.write === "function"
-        && typeof windowsCredentialManager.delete === "function"
-      ) {
-        const rawUsername = typeof payload.username === "string" && payload.username.trim()
-          ? payload.username.trim()
-          : extractRdpStringProperty(baseContent, "username");
-        const rawDomain = typeof payload.domain === "string" && payload.domain.trim()
-          ? payload.domain.trim()
-          : extractRdpStringProperty(baseContent, "domain");
-        const formattedUsername = formatWindowsCredentialUsername(rawUsername, rawDomain);
-        acquiredCredential = await acquireWindowsCredential({
-          target: credTarget,
-          username: formattedUsername,
-          password,
-        });
-      }
+          const launched = await launchMstscWithCredentialCleanup({
+            rdpPath,
+            onExitCleanup: isAppOwned || ephemeralTunnelId
+              ? () => {
+                  if (isAppOwned) void releaseCreatedCredential(acquiredCredential.targetKey, {
+                    leaseToken: acquiredCredential.leaseToken,
+                  });
+                  if (ephemeralTunnelId) void stopEphemeralSystemTunnel(ephemeralTunnelId);
+                }
+              : null,
+            processImpl,
+            spawnImpl,
+          });
+          if (launched) {
+            return { ok: true, filePath: rdpPath, tunnelId: ephemeralTunnelId };
+          }
 
-      if (acquiredCredential.mode === "app-owned" || acquiredCredential.mode === "user-saved") {
-        const isAppOwned = acquiredCredential.mode === "app-owned";
-        const autoLoginContent = setRdpPromptForCredentials(baseContent, false);
-        try {
-          await fsImpl.promises.writeFile(rdpPath, autoLoginContent, { encoding: "utf8", mode: 0o600 });
-        } catch (writeErr) {
           if (isAppOwned) {
             await releaseCreatedCredential(acquiredCredential.targetKey, {
               leaseToken: acquiredCredential.leaseToken,
             });
+            const fallbackContent = setRdpPromptForCredentials(baseContent, true);
+            await fsImpl.promises.writeFile(rdpPath, fallbackContent, { encoding: "utf8", mode: 0o600 });
           }
-          throw writeErr;
-        }
-
-        const launched = await launchMstscWithCredentialCleanup({
-          rdpPath,
-          onExitCleanup: isAppOwned
-            ? () => {
-                void releaseCreatedCredential(acquiredCredential.targetKey, {
-                  leaseToken: acquiredCredential.leaseToken,
-                });
-              }
-            : null,
-          processImpl,
-          spawnImpl,
-        });
-        if (launched) {
+          const openErr = await shell.openPath(rdpPath);
+          if (openErr) {
+            return { ok: false, error: openErr, filePath: rdpPath, tunnelId: ephemeralTunnelId };
+          }
           return { ok: true, filePath: rdpPath, tunnelId: ephemeralTunnelId };
         }
 
-        if (isAppOwned) {
-          await releaseCreatedCredential(acquiredCredential.targetKey, {
-            leaseToken: acquiredCredential.leaseToken,
-          });
-          const fallbackContent = setRdpPromptForCredentials(baseContent, true);
-          await fsImpl.promises.writeFile(rdpPath, fallbackContent, { encoding: "utf8", mode: 0o600 });
-        }
+        const fallbackContent = platform === "win32"
+          ? setRdpPromptForCredentials(baseContent, true)
+          : baseContent;
+        await fsImpl.promises.writeFile(rdpPath, fallbackContent, { encoding: "utf8", mode: 0o600 });
         const openErr = await shell.openPath(rdpPath);
         if (openErr) {
           return { ok: false, error: openErr, filePath: rdpPath, tunnelId: ephemeralTunnelId };
@@ -2619,35 +2707,36 @@ function registerMainOsHandlers(ipcMain, options = {}) {
         return { ok: true, filePath: rdpPath, tunnelId: ephemeralTunnelId };
       }
 
-      const fallbackContent = platform === "win32"
-        ? setRdpPromptForCredentials(baseContent, true)
-        : baseContent;
-      await fsImpl.promises.writeFile(rdpPath, fallbackContent, { encoding: "utf8", mode: 0o600 });
-      const openErr = await shell.openPath(rdpPath);
-      if (openErr) {
-        return { ok: false, error: openErr, filePath: rdpPath, tunnelId: ephemeralTunnelId };
-      }
-      return { ok: true, filePath: rdpPath, tunnelId: ephemeralTunnelId };
-    }
+      // VNC system client (macOS Screen Sharing / OS vnc:// handler)
+      const vncUrl = buildSystemVncUrl(targetHost, targetPort, payload.username);
+      await shell.openExternal(vncUrl);
+      return { ok: true, url: vncUrl, tunnelId: ephemeralTunnelId };
+    };
 
-    // VNC system client (macOS Screen Sharing / OS vnc:// handler)
-    const vncUrl = buildSystemVncUrl(targetHost, targetPort, payload.username);
-    await shell.openExternal(vncUrl);
-    return { ok: true, url: vncUrl, tunnelId: ephemeralTunnelId };
+    let result;
+    try {
+      result = await startAndLaunch();
+    } catch (err) {
+      result = { ok: false, error: err?.message || "Failed to launch system remote desktop client" };
+    }
+    if (!result.ok && ephemeralTunnelId) {
+      const stopped = await stopEphemeralSystemTunnel(ephemeralTunnelId);
+      if (!stopped.ok) {
+        return {
+          ...result,
+          tunnelId: ephemeralTunnelId,
+          error: `${result.error || "External client launch failed"}. The SSH tunnel also could not be closed; try closing it again.`,
+        };
+      }
+      result.tunnelId = null;
+    }
+    return result;
   });
 
-  ipcMain.handle("netcatty:remote-desktop:stop-system-tunnel", async (event, payload = {}) => {
+  ipcMain.handle("netcatty:remote-desktop:stop-system-tunnel", async (_event, payload = {}) => {
     const tunnelId = typeof payload === "string" ? payload : payload?.tunnelId;
-    if (!tunnelId || !ephemeralSystemTunnels.has(tunnelId)) {
-      return { ok: false };
-    }
-    ephemeralSystemTunnels.delete(tunnelId);
-    if (terminalWorkerManager) {
-      return terminalWorkerManager.request("netcatty:portforward:stop", { tunnelId }, {
-        webContentsId: event?.sender?.id,
-      });
-    }
-    return portForwardingBridge?.stopPortForward?.(event, { tunnelId }) || { ok: true };
+    if (!tunnelId) return { ok: false, error: "Tunnel ID is required" };
+    return stopEphemeralSystemTunnel(tunnelId);
   });
 
   const rdpdrHandlers = registerRdpdrHandlers(ipcMain, {
@@ -2660,7 +2749,7 @@ function registerMainOsHandlers(ipcMain, options = {}) {
     for (const [streamId, entry] of [...activeClipboardWriteStreams]) {
       await abortClipboardStreamEntry(streamId, entry);
     }
-    ephemeralSystemTunnels.clear();
+    await Promise.allSettled([...ephemeralSystemTunnels.keys()].map(stopEphemeralSystemTunnel));
     while (pendingCredentialCleanups.size > 0 || credentialTargetQueues.size > 0) {
       await Promise.allSettled([
         ...pendingCredentialCleanups,

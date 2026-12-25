@@ -253,6 +253,85 @@ function createRedactionSession(input, { passthroughUnknownTokens = false } = {}
       (match) => match[1] !== undefined ? 1 : match[2] !== undefined ? 2 : 3);
     matches(/\b(?:gh[pousr]_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{20,})\b/gd, () => 0);
 
+    // Common terminal credentials use program-specific short flags rather
+    // than a label such as password= or --password. Tokenize only candidate
+    // command arguments up to unquoted shell syntax; do not globally redact
+    // -p/-u (SSH -p is a port and MySQL bare -p prompts interactively).
+    matches(/\b(?:Proxy-)?Authorization[ \t]*:[ \t]*Basic[ \t]+([A-Za-z0-9+/_-]{4,}={0,2})(?![A-Za-z0-9+/_=-])/gdi, () => 1);
+    function commandArgs(start) {
+      const args = [];
+      let i = start;
+      while (i < value.length) {
+        while (value[i] === " " || value[i] === "\t") i++;
+        if (i >= value.length || /[;&|\r\n]/.test(value[i])) break;
+        const begin = i;
+        let quote;
+        while (i < value.length) {
+          const c = value[i];
+          if (c === "\\" && quote !== "'") { i = Math.min(i + 2, value.length); continue; }
+          if (quote) {
+            if (c === quote) quote = undefined;
+          } else if (c === "'" || c === '"') {
+            quote = c;
+          } else if (/[ \t;&|\r\n]/.test(c)) {
+            break;
+          }
+          i++;
+        }
+        if (i === begin) break;
+        args.push({ start: begin, end: i });
+      }
+      return args;
+    }
+    function argumentBounds(start, end) {
+      const quote = value[start];
+      if ((quote === "'" || quote === '"') && value[end - 1] === quote) {
+        return [start + 1, end - 1];
+      }
+      return [start, end];
+    }
+    let scannedCommandEnd = 0;
+    for (const match of value.matchAll(/(?<![A-Za-z0-9_.-])(sshpass|curl|mysql|mysqldump|mariadb|mariadb-dump)(?=[ \t])/gi)) {
+      if (match.index < scannedCommandEnd) continue;
+      let cmd = match[1].toLowerCase();
+      let optionsEnded = false;
+      const args = commandArgs(match.index + match[0].length);
+      scannedCommandEnd = args.at(-1)?.end ?? match.index + match[0].length;
+      for (let i = 0; i < args.length; i++) {
+        const { start, end } = args[i];
+        const flag = value.slice(start, end);
+        // Nested utilities in the same shell segment (e.g. sshpass wrapping
+        // curl) need their own flag interpretation without rescanning the line.
+        const nested = /^(?:[^\s]*\/)?(sshpass|curl|mysql|mysqldump|mariadb|mariadb-dump)$/i.exec(flag);
+        if (nested) { cmd = nested[1].toLowerCase(); optionsEnded = false; continue; }
+        if (flag === "--") { optionsEnded = true; continue; }
+        if (optionsEnded) continue;
+        let secretStart;
+        let secretEnd;
+        if (cmd === "sshpass" && flag.startsWith("-p")) {
+          if (flag.length > 2) { secretStart = start + 2; secretEnd = end; }
+          else if (args[i + 1]) ({ start: secretStart, end: secretEnd } = args[++i]);
+        } else if (cmd === "curl") {
+          const attached = /^(-[uU]|--(?:proxy-)?user=)(.+)$/.exec(flag);
+          if (attached) { secretStart = start + attached[1].length; secretEnd = end; }
+          else if (/^(?:-[uU]|--(?:proxy-)?user)$/.test(flag) && args[i + 1]) {
+            ({ start: secretStart, end: secretEnd } = args[++i]);
+          }
+        } else if (cmd !== "sshpass" && flag.startsWith("-p") && flag.length > 2) {
+          secretStart = start + 2;
+          secretEnd = end;
+        }
+        if (secretStart === undefined) continue;
+        let [begin, finish] = argumentBounds(secretStart, secretEnd);
+        if (cmd === "curl") {
+          const colon = value.indexOf(":", begin);
+          if (colon < begin || colon >= finish) continue; // username only
+          begin = colon + 1;
+        }
+        add(begin, finish);
+      }
+    }
+
     for (const pattern of patterns) {
       const matcher = pattern.matcher(value);
       while (matcher.find()) add(matcher.start(), matcher.end());

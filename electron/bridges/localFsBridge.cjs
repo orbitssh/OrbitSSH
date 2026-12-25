@@ -4,6 +4,7 @@
  */
 
 const fs = require("node:fs");
+const { writeAtomicLocalFile } = require("./atomicLocalSave.cjs");
 const path = require("node:path");
 const os = require("node:os");
 const { execFile } = require("node:child_process");
@@ -272,8 +273,7 @@ async function readLocalFile(event, payload) {
  * Write to a local file
  */
 async function writeLocalFile(event, payload) {
-  await fs.promises.writeFile(payload.path, Buffer.from(payload.content));
-  return true;
+  return writeAtomicLocalFile(payload.path, Buffer.from(payload.content), { expectedHash: payload.expectedHash });
 }
 
 /**

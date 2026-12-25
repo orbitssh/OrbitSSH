@@ -231,13 +231,19 @@ declare global {
       permissionMode?: string;
       hostRunning?: boolean;
       error?: string | null;
+      privacyRevision?: number;
+      privacyWriteId?: string | null;
     }>;
     externalMcpSetEnabled?(enabled: boolean): Promise<Record<string, unknown>>;
     externalMcpSetConfig?(config: {
       mode?: 'temporary' | 'persistent';
       idleTimeoutMinutes?: number;
       sessionIdleTimeoutMinutes?: number;
-      redaction?: import("../../application/state/useExternalMcpToggleState").ExternalMcpRedactionSettings;
+      redaction?: import("../../application/state/useExternalMcpToggleState").ExternalMcpRedactionSettings | null;
+      privacyReconcile?: boolean;
+      privacyExpectedRevision?: number;
+      privacyWriteId?: string;
+      privacyInvalidateWriteId?: string;
     }): Promise<Record<string, unknown>>;
     externalMcpGetUniversalSetupPrompt?(): Promise<{
       ok: boolean;

@@ -13,7 +13,7 @@ import type {
   EncryptedObjectAccount,
   EncryptedObjectStorageCapabilities,
 } from '../../../domain/encryptedObjectStorage';
-import type { PluginSyncProviderHost } from './pluginSyncObjectStorage';
+import type { PluginSyncProviderHost, PluginSyncContext } from './pluginSyncObjectStorage';
 
 /** Match host STREAM_WINDOW_BYTES so each IPC chunk maps 1:1 to a plugin stream write. */
 const STREAM_WINDOW_BYTES = 256 * 1024;
@@ -28,29 +28,29 @@ type ElectronPluginSyncApi = {
     configuration?: unknown;
     credential?: unknown;
     deadlineMs?: number;
-  }) => Promise<{ account: EncryptedObjectAccount }>;
+  } & PluginSyncContext) => Promise<{ account: EncryptedObjectAccount }>;
   pluginSyncDisconnect?: (params: {
     requestId: string;
     providerId: string;
     deadlineMs?: number;
-  }) => Promise<null>;
+  } & PluginSyncContext) => Promise<null>;
   pluginSyncGetAccount?: (params: {
     requestId: string;
     providerId: string;
     deadlineMs?: number;
-  }) => Promise<{ account: EncryptedObjectAccount | null }>;
+  } & PluginSyncContext) => Promise<{ account: EncryptedObjectAccount | null }>;
   pluginSyncGetCapabilities?: (params: {
     requestId: string;
     providerId: string;
     deadlineMs?: number;
-  }) => Promise<EncryptedObjectStorageCapabilities>;
+  } & PluginSyncContext) => Promise<EncryptedObjectStorageCapabilities>;
   pluginSyncReadObject?: (params: {
     requestId: string;
     providerId: string;
     key: string;
     preferStream?: boolean;
     deadlineMs?: number;
-  }) => Promise<{
+  } & PluginSyncContext) => Promise<{
     found: boolean;
     key: string;
     data?: Uint8Array | null;
@@ -73,7 +73,7 @@ type ElectronPluginSyncApi = {
     expectedRevision?: string | null;
     preferStream?: boolean;
     deadlineMs?: number;
-  }) => Promise<{ created: boolean; revision?: string }>;
+  } & PluginSyncContext) => Promise<{ created: boolean; revision?: string }>;
   pluginSyncWriteBegin?: (params: {
     requestId: string;
     providerId: string;
@@ -81,7 +81,7 @@ type ElectronPluginSyncApi = {
     byteLength: number;
     expectedRevision?: string | null;
     deadlineMs?: number;
-  }) => Promise<{ transferId: string; windowBytes: number }>;
+  } & PluginSyncContext) => Promise<{ transferId: string; windowBytes: number }>;
   pluginSyncWriteChunk?: (params: {
     requestId: string;
     transferId: string;
@@ -98,20 +98,25 @@ type ElectronPluginSyncApi = {
     key: string;
     expectedRevision?: string;
     deadlineMs?: number;
-  }) => Promise<{ deleted: boolean }>;
+  } & PluginSyncContext) => Promise<{ deleted: boolean }>;
   pluginSyncPutSecret?: (params: {
     providerId: string;
     key: string;
     value: string;
+    operationId?: string;
+    previousCredential?: { kind: 'secret'; id: string; key: string } | null;
   }) => Promise<{ kind: 'secret'; id: string; key: string; created?: boolean }>;
   pluginSyncDeleteSecrets?: (params: {
     providerId: string;
     keys?: string[];
+    checkOnly?: boolean;
+    credentialRef?: string;
   }) => Promise<{ deleted: number }>;
   pluginSyncRestoreSecrets?: (params: {
     providerId: string;
     keys: string[];
     discard?: boolean;
+    operationId?: string;
   }) => Promise<{ restored: number; discarded?: number }>;
 };
 
@@ -337,6 +342,8 @@ export function createPluginSyncIpcHost(): PluginSyncProviderHost {
             expectedRevision: params.expectedRevision,
             preferStream: false,
             deadlineMs: params.deadlineMs,
+            ...(params.credentialRef ? { credentialRef: params.credentialRef } : {}),
+            ...(params.stagingOperationId ? { stagingOperationId: params.stagingOperationId } : {}),
           });
         }
         if (
@@ -353,6 +360,8 @@ export function createPluginSyncIpcHost(): PluginSyncProviderHost {
           byteLength: bytes.byteLength,
           expectedRevision: params.expectedRevision,
           deadlineMs: params.deadlineMs,
+          ...(params.credentialRef ? { credentialRef: params.credentialRef } : {}),
+          ...(params.stagingOperationId ? { stagingOperationId: params.stagingOperationId } : {}),
         });
         const chunkSize = Number.isSafeInteger(windowBytes) && windowBytes > 0
           ? Math.min(windowBytes, STREAM_WINDOW_BYTES)
@@ -392,6 +401,8 @@ export async function putPluginSyncSecret(params: {
   providerId: string;
   key?: string;
   value: string;
+  operationId?: string;
+  previousCredential?: { kind: 'secret'; id: string; key: string } | null;
 }): Promise<{ kind: 'secret'; id: string; key: string; created?: boolean }> {
   const api = getPluginSyncApi();
   if (typeof api?.pluginSyncPutSecret !== 'function') {
@@ -401,6 +412,8 @@ export async function putPluginSyncSecret(params: {
     providerId: params.providerId,
     key: params.key ?? 'sync-credential',
     value: params.value,
+    ...(params.operationId ? { operationId: params.operationId } : {}),
+    ...(params.previousCredential !== undefined ? { previousCredential: params.previousCredential } : {}),
   });
 }
 
@@ -408,14 +421,19 @@ export async function putPluginSyncSecret(params: {
 export async function deletePluginSyncSecrets(params: {
   providerId: string;
   keys?: string[];
+  checkOnly?: boolean;
+  credentialRef?: string;
 }): Promise<{ deleted: number }> {
   const api = getPluginSyncApi();
   if (typeof api?.pluginSyncDeleteSecrets !== 'function') {
+    if (params.credentialRef) throw new Error('Plugin sync credential cleanup is unavailable');
     return { deleted: 0 };
   }
   return api.pluginSyncDeleteSecrets({
     providerId: params.providerId,
     ...(params.keys ? { keys: [...params.keys] } : {}),
+    ...(params.checkOnly ? { checkOnly: true } : {}),
+    ...(params.credentialRef ? { credentialRef: params.credentialRef } : {}),
   });
 }
 
@@ -424,6 +442,7 @@ export async function restorePluginSyncSecrets(params: {
   providerId: string;
   keys: string[];
   discard?: boolean;
+  operationId?: string;
 }): Promise<{ restored: number; discarded?: number }> {
   const api = getPluginSyncApi();
   if (typeof api?.pluginSyncRestoreSecrets !== 'function') {
@@ -433,5 +452,6 @@ export async function restorePluginSyncSecrets(params: {
     providerId: params.providerId,
     keys: [...params.keys],
     ...(params.discard === true ? { discard: true } : {}),
+    ...(params.operationId ? { operationId: params.operationId } : {}),
   });
 }

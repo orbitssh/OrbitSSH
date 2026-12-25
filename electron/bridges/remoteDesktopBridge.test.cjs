@@ -432,6 +432,7 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
 
     return {
       openSystemClient: handlers.get("netcatty:remote-desktop:open-system-client"),
+      stopSystemTunnel: handlers.get("netcatty:remote-desktop:stop-system-tunnel"),
       cleanupMainOsResources: registered.cleanupMainOsResources,
       writtenFiles,
       openPathCalls,
@@ -490,6 +491,81 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
     // Subsequent shutdown cleanup does not double-delete
     await h.cleanupMainOsResources();
     assert.deepEqual(h.credCalls.delete, ["TERMSRV/10.0.0.5"]);
+  });
+
+  it("refuses external proxy-only connections without silently dialing the original target", async () => {
+    const h = setupSystemClientHarness();
+    for (const protocol of ["rdp", "vnc"]) {
+      const result = await h.openSystemClient({}, {
+        protocol, hostname: "192.0.2.10",
+        proxy: { type: "socks5", host: "127.0.0.1", port: 1080 },
+      });
+      assert.equal(result.ok, false);
+      assert.match(result.error, /cannot use this proxy/);
+    }
+    assert.deepEqual(h.openExternalCalls, []);
+    assert.deepEqual(h.openPathCalls, []);
+    assert.deepEqual(h.spawnCalls, []);
+    assert.deepEqual(h.writtenFiles, []);
+    await h.cleanupMainOsResources();
+  });
+
+  it("stops a newly created SSH tunnel on launch failure and makes stop idempotent", async () => {
+    const starts = [], stops = [];
+    const h = setupSystemClientHarness({
+      tempDirBridge: null,
+      portForwardingBridge: {
+        startPortForward: async (_event, payload) => {
+          starts.push(payload.tunnelId);
+          return { success: true, localPort: 54321 };
+        },
+        stopPortForward: async (_event, payload) => {
+          stops.push(payload.tunnelId);
+          return { success: true };
+        },
+      },
+    });
+    const result = await h.openSystemClient({}, {
+      protocol: "rdp", hostname: "192.0.2.10",
+      jumpHosts: [{ hostname: "jump.example", port: 22, username: "ops" }],
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.tunnelId, null);
+    assert.equal(starts.length, 1);
+    assert.deepEqual(stops, starts);
+    await h.cleanupMainOsResources();
+    assert.deepEqual(stops, starts);
+  });
+
+  it("cleans up rejected external VNC launch and retains a retry handle when SSH stop fails", async () => {
+    const starts = [], stops = [];
+    let failStop = true;
+    const h = setupSystemClientHarness({
+      electronModule: { shell: { openExternal: async () => { throw new Error("launch denied"); } } },
+      portForwardingBridge: {
+        startPortForward: async (_event, payload) => {
+          starts.push(payload.tunnelId);
+          return { success: true, localPort: 54321 };
+        },
+        stopPortForward: async (_event, payload) => {
+          stops.push(payload.tunnelId);
+          return failStop ? { success: false, error: "temporary failure" } : { success: true };
+        },
+      },
+    });
+    const result = await h.openSystemClient({}, {
+      protocol: "vnc", hostname: "192.0.2.10",
+      jumpHosts: [{ hostname: "jump.example", port: 22, username: "ops" }],
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.tunnelId, starts[0]);
+    assert.deepEqual(stops, starts);
+    failStop = false;
+    assert.equal((await h.stopSystemTunnel({}, result.tunnelId)).ok, true);
+    assert.deepEqual(stops, [starts[0], starts[0]]);
+    assert.equal((await h.stopSystemTunnel({}, result.tunnelId)).ok, true);
+    assert.equal(stops.length, 2);
+    await h.cleanupMainOsResources();
   });
 
   it("uses unique TERMSRV/127.0.0.1:<ephemeralPort> target for tunneled RDP launches", async () => {
@@ -1987,5 +2063,88 @@ describe('remote screenshot one-shot atomic saves', () => {
         await fs.promises.rm(dir, { recursive: true, force: true });
       }
     });
+  }
+});
+
+describe("remote VNC handshake cancellation", () => {
+  for (const via of ["close", "abort", "timeout"]) {
+    it(via + " settles the handshake and cleans the upstream once", { timeout: 1000 }, async () => {
+      const ws = new EventEmitter();
+      ws.readyState = 1;
+      ws.send = () => {};
+      ws.close = () => {
+        if (ws.readyState === 3) return;
+        ws.readyState = 3;
+        ws.emit("close");
+      };
+      const client = new EventEmitter();
+      let destroyed = 0, cleaned = 0;
+      client.destroy = () => { destroyed++; client.emit("close"); };
+      const controller = new AbortController();
+      let handshakeStarted;
+      const ready = new Promise(resolve => { handshakeStarted = resolve; });
+      const session = attachVncSessionToWebSocket({
+        ws,
+        config: { hostname: "example.invalid", handshakeTimeoutMs: via === "timeout" ? 15 : 1000 },
+        dial: async () => ({ stream: new EventEmitter(), cleanup: () => { cleaned++; } }),
+        rfb2Module: {
+          defaultSecurity: () => [], encodings: {}, jpegQuality: () => 0, compressionLevel: () => 0,
+          createConnection: () => { handshakeStarted(); return client; },
+        },
+        signal: controller.signal,
+      });
+      await ready;
+      if (via === "close") ws.close();
+      if (via === "abort") controller.abort();
+      if (via === "timeout") {
+        const keepAlive = setTimeout(() => {}, 100);
+        try { await assert.rejects(session, /handshake timed out/); }
+        finally { clearTimeout(keepAlive); }
+      } else await session;
+      assert.equal(destroyed, 1);
+      assert.equal(cleaned, 1);
+    });
+  }
+});
+
+it("a late VNC dial from an old session generation cannot stop its replacement", { timeout: 3000 }, async () => {
+  const dialResolvers = [];
+  const event = { sender: { id: 102, isDestroyed: () => false, send: () => {} } };
+  const service = createRemoteDesktopService({
+    dial: () => new Promise((resolve) => { dialResolvers.push(resolve); }),
+    rfb2Module: {
+      defaultSecurity: () => [], encodings: {}, jpegQuality: () => 0, compressionLevel: () => 0,
+      createConnection: () => {
+        const client = new EventEmitter();
+        client.destroy = () => client.emit("close");
+        return client;
+      },
+    },
+  });
+  const waitForDial = async (count) => {
+    const deadline = Date.now() + 1000;
+    while (dialResolvers.length < count && Date.now() < deadline) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(dialResolvers.length >= count, "expected dial did not start");
+  };
+  const upstream = () => ({ stream: new EventEmitter(), cleanup: () => {} });
+  let firstWs, secondWs;
+  try {
+    const opts = { sessionId: "replacement-test", protocol: "vnc", hostname: "example.invalid" };
+    const first = await service.startSession(event, opts);
+    firstWs = new WebSocket(first.wsUrl, { headers: { Origin: "app://netcatty" } });
+    await new Promise((resolve, reject) => { firstWs.once("open", resolve); firstWs.once("error", reject); });
+    await waitForDial(1);
+    const second = await service.startSession(event, opts);
+    secondWs = new WebSocket(second.wsUrl, { headers: { Origin: "app://netcatty" } });
+    await new Promise((resolve, reject) => { secondWs.once("open", resolve); secondWs.once("error", reject); });
+    await waitForDial(2);
+    dialResolvers[0](upstream());
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(secondWs.readyState, WebSocket.OPEN);
+  } finally {
+    firstWs?.close();
+    secondWs?.close();
+    for (const resolve of dialResolvers) resolve(upstream());
+    await service.stopAll();
   }
 });

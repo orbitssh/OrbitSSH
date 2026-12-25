@@ -43,7 +43,7 @@ import {
 } from '../syncPayload';
 import { subscribeLocalAiSessionChanges } from './aiSessionIdbStorage';
 import { commitPluginSidecarsAfterSuccessfulSync } from '../pluginSyncSidecarBridge';
-import { isVaultRestoreInProgress, readInterruptedVaultApply } from '../localVaultBackups';
+import { isVaultRestoreInProgress, readInterruptedVaultApply, withRestoreBarrier, VaultRestoreBusyError, type RestoreBarrierScope } from '../localVaultBackups';
 import {
   STORAGE_KEY_AI_SESSIONS,
   STORAGE_KEY_CLOUD_SYNC_AI_SESSIONS,
@@ -94,11 +94,12 @@ interface AutoSyncConfig {
   startupReady?: boolean;
 
   // Callbacks
-  onApplyPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) => void | Promise<void>;
+  onApplyPayload: (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline, restoreScope?: RestoreBarrierScope) => void | Promise<void>;
   onApplyConvergentPayload: (
     payload: SyncPayload,
     commitReplica: () => Promise<void>,
     aiSessionBaseline?: AiSessionSyncBaseline,
+    restoreScope?: RestoreBarrierScope,
   ) => Promise<void>;
 }
 
@@ -384,156 +385,160 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         throw new Error(t('sync.autoSync.restoreInProgress'));
       }
 
-      // Refuse to auto-push when a previous apply crashed mid-way and
-      // left the vault in a partial state. `applyProtectedSyncPayload`
-      // sets a sentinel before its non-atomic localStorage writes and
-      // clears it on successful completion; the sentinel's presence
-      // here means the renderer crashed between a first write and the
-      // clean-up, so the in-memory payload is a mix of pre-apply and
-      // post-apply entries. Pushing that would silently overwrite an
-      // intact cloud copy with corrupted data.
-      //
-      // Manual triggers surface a user-visible error that points the
-      // user at the Restore UI; auto triggers return quietly (the
-      // next startup toast below flags the state).
-      const interruptedApply = readInterruptedVaultApply();
-      if (interruptedApply) {
-        if (trigger === 'auto') {
-          console.warn(
-            '[AutoSync] Skipping: previous apply was interrupted — refusing to push partial state.',
-            interruptedApply,
-          );
-          return false;
+      // Serialize sync with cross-window restores, including the entire
+      // remote-write interval. A nested protected apply reuses this scope.
+      return await withRestoreBarrier(async (restoreScope) => {
+        // Refuse to auto-push when a previous apply crashed mid-way and
+        // left the vault in a partial state. `applyProtectedSyncPayload`
+        // sets a sentinel before its non-atomic localStorage writes and
+        // clears it on successful completion; the sentinel's presence
+        // here means the renderer crashed between a first write and the
+        // clean-up, so the in-memory payload is a mix of pre-apply and
+        // post-apply entries. Pushing that would silently overwrite an
+        // intact cloud copy with corrupted data.
+        //
+        // Manual triggers surface a user-visible error that points the
+        // user at the Restore UI; auto triggers return quietly (the
+        // next startup toast below flags the state).
+        const interruptedApply = readInterruptedVaultApply();
+        if (interruptedApply) {
+          if (trigger === 'auto') {
+            console.warn(
+              '[AutoSync] Skipping: previous apply was interrupted — refusing to push partial state.',
+              interruptedApply,
+            );
+            return false;
+          }
+          throw new Error(t('sync.autoSync.interruptedApplyMessage'));
         }
-        throw new Error(t('sync.autoSync.interruptedApplyMessage'));
-      }
 
-      // If another window unlocked, reuse the in-memory session password from main process.
-      if (state.securityState !== 'UNLOCKED') {
-        const bridge = netcattyBridge.get();
-        const sessionPassword = await bridge?.cloudSyncGetSessionPassword?.();
-        if (sessionPassword) {
-          const ok = await sync.unlock(sessionPassword);
-          if (!ok) {
-            void bridge?.cloudSyncClearSessionPassword?.();
+        // If another window unlocked, reuse the in-memory session password from main process.
+        if (state.securityState !== 'UNLOCKED') {
+          const bridge = netcattyBridge.get();
+          const sessionPassword = await bridge?.cloudSyncGetSessionPassword?.();
+          if (sessionPassword) {
+            const ok = await sync.unlock(sessionPassword);
+            if (!ok) {
+              void bridge?.cloudSyncClearSessionPassword?.();
+            }
           }
         }
-      }
 
-      // Re-check after unlock attempt
-      state = manager.getState();
-      if (state.securityState !== 'UNLOCKED') {
-        throw new Error(t('sync.autoSync.vaultLocked'));
-      }
-
-      const payload = await buildPayload();
-      const dataHash = getSyncPayloadDataHash(payload);
-      const encryptedCredentialPaths = findSyncPayloadEncryptedCredentialPaths(payload);
-      if (
-        encryptedCredentialPaths.length > 0
-        && options?.conflictActionOverride !== 'download-remote'
-      ) {
-        console.warn('[AutoSync] Blocked: encrypted credential placeholders found at:', encryptedCredentialPaths.join(', '));
-        throw new Error(t('sync.credentialsUnavailable'));
-      }
-
-      // Refuse to push an empty vault to cloud. This is almost always
-      // a sign that the local state was lost (update, import failure,
-      // storage corruption) rather than a deliberate "delete everything".
-      // Both auto and manual triggers are blocked; the user can still
-      // use Force Push from the SyncBlocked banner if they genuinely
-      // want to wipe the cloud.
-      //
-      // This pairs with the inspect-failure "fail open" behavior in
-      // checkRemoteVersion below: if inspect transiently errors we still
-      // let auto-sync run, trusting this guard to refuse if local is
-      // truly empty rather than letting an empty state clobber remote.
-      if (
-        !hasMeaningfulCloudSyncData(payload)
-        && options?.conflictActionOverride !== 'download-remote'
-        && options?.allowEmptyConvergentSync !== true
-      ) {
-        if (trigger === 'auto') {
-          console.warn('[AutoSync] Blocked: refusing to auto-sync an empty vault to cloud');
-          return false;
+        // Re-check after unlock attempt
+        state = manager.getState();
+        if (state.securityState !== 'UNLOCKED') {
+          throw new Error(t('sync.autoSync.vaultLocked'));
         }
-        throw new Error(t('sync.autoSync.emptyVaultManual'));
-      }
 
-      // Building the payload may await keychain or other I/O. Recheck
-      // the restore guard before handing a possibly stale snapshot to sync.
-      if (await isVaultRestoreInProgress()) {
+        const payload = await buildPayload();
+        const dataHash = getSyncPayloadDataHash(payload);
+        const encryptedCredentialPaths = findSyncPayloadEncryptedCredentialPaths(payload);
+        if (
+          encryptedCredentialPaths.length > 0
+          && options?.conflictActionOverride !== 'download-remote'
+        ) {
+          console.warn('[AutoSync] Blocked: encrypted credential placeholders found at:', encryptedCredentialPaths.join(', '));
+          throw new Error(t('sync.credentialsUnavailable'));
+        }
+
+        // Refuse to push an empty vault to cloud. This is almost always
+        // a sign that the local state was lost (update, import failure,
+        // storage corruption) rather than a deliberate "delete everything".
+        // Both auto and manual triggers are blocked; the user can still
+        // use Force Push from the SyncBlocked banner if they genuinely
+        // want to wipe the cloud.
+        //
+        // This pairs with the inspect-failure "fail open" behavior in
+        // checkRemoteVersion below: if inspect transiently errors we still
+        // let auto-sync run, trusting this guard to refuse if local is
+        // truly empty rather than letting an empty state clobber remote.
+        if (
+          !hasMeaningfulCloudSyncData(payload)
+          && options?.conflictActionOverride !== 'download-remote'
+          && options?.allowEmptyConvergentSync !== true
+        ) {
+          if (trigger === 'auto') {
+            console.warn('[AutoSync] Blocked: refusing to auto-sync an empty vault to cloud');
+            return false;
+          }
+          throw new Error(t('sync.autoSync.emptyVaultManual'));
+        }
+
+        // The exclusive operation scope is still held after async payload
+        // collection and until remote writes, local apply and commit finish.
+        if (readInterruptedVaultApply()) {
+          if (trigger === 'auto') return false;
+          throw new Error(t('sync.autoSync.interruptedApplyMessage'));
+        }
+
+        const results = await sync.syncNow(
+          payload,
+          {
+            ...(options?.conflictActionOverride
+              ? { conflictActionOverride: options.conflictActionOverride }
+              : {}),
+            applyConvergentPayload: (result, commitReplica) =>
+              onApplyConvergentPayload(result, commitReplica, payload.aiSessions ?? [], restoreScope),
+          },
+        );
+
+        // Apply merged payloads first (before checking for failures) so local
+        // state gets updated even when some providers failed
+        const resultList = Array.from(results.values());
+        const allProvidersSynced = resultList.length > 0
+          && resultList.every((result) => result.success);
+
+        for (const result of resultList) {
+          if (result.mergedPayload && !result.mergedPayloadApplied) {
+            const portableMerged = stripSyncPayloadEncryptedCredentials(result.mergedPayload);
+            await Promise.resolve(onApplyPayload(portableMerged, payload.aiSessions ?? [], restoreScope));
+            if (result.remoteFile) {
+              await sync.commitRemoteInspection(result.provider, result.remoteFile, portableMerged, {
+                recordDownload: true,
+              });
+            }
+            skipNextSyncHashRef.current = allProvidersSynced ? getSyncPayloadDataHash(portableMerged) : null;
+            if (!allProvidersSynced) {
+              console.warn('[AutoSync] Remote payload applied locally, but not every provider synced; leaving next auto-sync enabled for retry.');
+            }
+            break; // All providers share the same merged payload
+          }
+        }
+
+        for (const result of resultList) {
+          if (!result.success) {
+            if (result.conflictDetected) {
+              throw new Error(t('sync.autoSync.conflictDetected'));
+            }
+            throw new Error(result.error || t('sync.autoSync.syncFailed'));
+          }
+        }
+
+        // Commit sidecar last-known after a successful sync (also done inside
+        // useCloudSync.syncNow; keep here as defense for this path's merge logic).
+        commitPluginSidecarsAfterSuccessfulSync(payload, resultList);
+
+        lastSyncedDataRef.current = dataHash;
+        manager.setPendingLocalSync(false);
+
+        // Successful sync implies a successful per-provider
+        // `checkProviderConflict` (which inspects remote) — equivalent
+        // to a successful startup reconciliation from the auto-sync
+        // gate's point of view. Opening the gate here is the escape
+        // hatch when a network outage exhausted the startup retry
+        // timer: a user-triggered manual sync (or any first successful
+        // auto sync that somehow ran anyway) resumes auto-sync for the
+        // rest of the session. Without this, a degraded-startup session
+        // would require the user to manually sync after every edit.
+        hasCheckedRemoteRef.current = true;
+        remoteCheckDoneRef.current = true;
+        return true;
+      });
+    } catch (error) {
+      if (error instanceof VaultRestoreBusyError) {
         if (trigger === 'auto') return false;
         throw new Error(t('sync.autoSync.restoreInProgress'));
       }
-      if (readInterruptedVaultApply()) {
-        if (trigger === 'auto') return false;
-        throw new Error(t('sync.autoSync.interruptedApplyMessage'));
-      }
-
-      const results = await sync.syncNow(
-        payload,
-        {
-          ...(options?.conflictActionOverride
-            ? { conflictActionOverride: options.conflictActionOverride }
-            : {}),
-          applyConvergentPayload: (result, commitReplica) =>
-            onApplyConvergentPayload(result, commitReplica, payload.aiSessions ?? []),
-        },
-      );
-
-      // Apply merged payloads first (before checking for failures) so local
-      // state gets updated even when some providers failed
-      const resultList = Array.from(results.values());
-      const allProvidersSynced = resultList.length > 0
-        && resultList.every((result) => result.success);
-
-      for (const result of resultList) {
-        if (result.mergedPayload && !result.mergedPayloadApplied) {
-          const portableMerged = stripSyncPayloadEncryptedCredentials(result.mergedPayload);
-          await Promise.resolve(onApplyPayload(portableMerged, payload.aiSessions ?? []));
-          if (result.remoteFile) {
-            await sync.commitRemoteInspection(result.provider, result.remoteFile, portableMerged, {
-              recordDownload: true,
-            });
-          }
-          skipNextSyncHashRef.current = allProvidersSynced ? getSyncPayloadDataHash(portableMerged) : null;
-          if (!allProvidersSynced) {
-            console.warn('[AutoSync] Remote payload applied locally, but not every provider synced; leaving next auto-sync enabled for retry.');
-          }
-          break; // All providers share the same merged payload
-        }
-      }
-
-      for (const result of resultList) {
-        if (!result.success) {
-          if (result.conflictDetected) {
-            throw new Error(t('sync.autoSync.conflictDetected'));
-          }
-          throw new Error(result.error || t('sync.autoSync.syncFailed'));
-        }
-      }
-
-      // Commit sidecar last-known after a successful sync (also done inside
-      // useCloudSync.syncNow; keep here as defense for this path's merge logic).
-      commitPluginSidecarsAfterSuccessfulSync(payload, resultList);
-
-      lastSyncedDataRef.current = dataHash;
-      manager.setPendingLocalSync(false);
-
-      // Successful sync implies a successful per-provider
-      // `checkProviderConflict` (which inspects remote) — equivalent
-      // to a successful startup reconciliation from the auto-sync
-      // gate's point of view. Opening the gate here is the escape
-      // hatch when a network outage exhausted the startup retry
-      // timer: a user-triggered manual sync (or any first successful
-      // auto sync that somehow ran anyway) resumes auto-sync for the
-      // rest of the session. Without this, a degraded-startup session
-      // would require the user to manually sync after every edit.
-      hasCheckedRemoteRef.current = true;
-      remoteCheckDoneRef.current = true;
-      return true;
-    } catch (error) {
       if (trigger === 'manual') {
         throw error;
       }
@@ -704,6 +709,10 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       return userAction;
     };
     try {
+      // Runtime/startup checks are also automatic sync entry points. An
+      // interrupted apply must be left for explicit recovery, not merged
+      // into a newer remote. Never mark the startup baseline complete here.
+      if (readInterruptedVaultApply() || await isVaultRestoreInProgress()) return;
       if (connectedProvider === 'webdav'
         && !(await isOrbitSyncAllowed(state.providers.webdav?.config as WebDAVConfig | undefined))) {
         return;
@@ -757,189 +766,195 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         return;
       }
 
-      // Load base BEFORE observing the remote payload (commitRemoteInspection overwrites the base).
-      const base = await manager.loadSyncBase(connectedProvider);
-      const inspection = await manager.inspectProviderRemote(connectedProvider);
+      await withRestoreBarrier(async (restoreScope) => {
+        // Recheck under the operation lock. This also excludes a restore
+        // that started while account/network readiness was being awaited.
+        if (readInterruptedVaultApply()) return;
+        // Load base BEFORE observing the remote payload (commitRemoteInspection overwrites the base).
+        const base = await manager.loadSyncBase(connectedProvider);
+        const inspection = await manager.inspectProviderRemote(connectedProvider);
 
-      if (!inspection.payload || !inspection.remoteChanged || !inspection.remoteFile) {
-        // Remote unchanged (or empty) — no local mutation needed; anchor/base
-        // are already in sync with remote from a previous run.
-        startupConsistent = true;
-        return;
-      }
-      inspectedRemoteChange = true;
+        if (!inspection.payload || !inspection.remoteChanged || !inspection.remoteFile) {
+          // Remote unchanged (or empty) — no local mutation needed; anchor/base
+          // are already in sync with remote from a previous run.
+          startupConsistent = true;
+          return;
+        }
+        inspectedRemoteChange = true;
 
-      const remoteFile = inspection.remoteFile;
-      const remoteRaw = inspection.payload;
-      // Strip device-bound enc:v1 for download/apply paths so poisoned cloud
-      // snapshots restore usable host shells. Smart-merge heals from local/base
-      // separately below so good secrets are not treated as remote deletions.
-      const remotePayload = stripSyncPayloadEncryptedCredentials(remoteRaw);
-      const localPayload = await buildPayloadRef.current();
+        const remoteFile = inspection.remoteFile;
+        const remoteRaw = inspection.payload;
+        // Strip device-bound enc:v1 for download/apply paths so poisoned cloud
+        // snapshots restore usable host shells. Smart-merge heals from local/base
+        // separately below so good secrets are not treated as remote deletions.
+        const remotePayload = stripSyncPayloadEncryptedCredentials(remoteRaw);
+        const localPayload = await buildPayloadRef.current();
 
-      // If local vault is empty but cloud has data, this almost certainly
-      // means the user's data was lost (update, storage corruption, etc.).
-      // Pause and ask the user what to do instead of silently merging.
-      if (shouldPromptCloudVaultRecovery(localPayload, remotePayload)) {
-        const userAction = await requestEmptyVaultRecovery(remotePayload);
+        // If local vault is empty but cloud has data, this almost certainly
+        // means the user's data was lost (update, storage corruption, etc.).
+        // Pause and ask the user what to do instead of silently merging.
+        if (shouldPromptCloudVaultRecovery(localPayload, remotePayload)) {
+          const userAction = await requestEmptyVaultRecovery(remotePayload);
 
-        if (userAction === 'restore') {
+          if (userAction === 'restore') {
+            // Apply remote FIRST; only commit anchor/base after the UI-side
+            // state has accepted the remote payload, otherwise a failure
+            // between commit and apply would leave the anchor pointing at
+            // remote while local is still empty — the exact overwrite window
+            // we're trying to close.
+            await Promise.resolve(onApplyPayloadRef.current(remotePayload, localPayload.aiSessions ?? [], restoreScope));
+            await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload, {
+              recordDownload: true,
+            });
+            skipNextSyncHashRef.current = getSyncPayloadDataHash(remotePayload);
+            startupConsistent = true;
+            notify.success(tRef.current('sync.autoSync.restoredMessage'), tRef.current('sync.autoSync.restoredTitle'));
+          } else {
+            // User chose to keep the empty vault. Deliberately do NOT advance
+            // the anchor or base — the next sync must still treat remote as
+            // "unseen" so the empty-vault-push guard (`hasMeaningfulSyncData`)
+            // keeps protecting the cloud copy. startupConsistent stays false
+            // so hasCheckedRemoteRef is not latched and the next startup will
+            // re-prompt if the user still has not added anything.
+            notify.info(tRef.current('sync.autoSync.keptLocalMessage'), tRef.current('sync.autoSync.keptLocalTitle'));
+          }
+          return;
+        }
+
+        const conflictAction = resolveCloudSyncConflictAction(state.syncStrategy, {
+          hasConflict: inspection.remoteChanged || isPreserveDeletionsStrategy(state.syncStrategy),
+          hasRemoteFile: Boolean(inspection.remoteFile),
+        });
+
+        if (conflictAction === 'download-remote') {
           // Apply remote FIRST; only commit anchor/base after the UI-side
-          // state has accepted the remote payload, otherwise a failure
-          // between commit and apply would leave the anchor pointing at
-          // remote while local is still empty — the exact overwrite window
-          // we're trying to close.
-          await Promise.resolve(onApplyPayloadRef.current(remotePayload, localPayload.aiSessions ?? []));
+          // state has accepted the remote payload, matching the empty-vault
+          // restore ordering above.
+          await Promise.resolve(onApplyPayloadRef.current(remotePayload, localPayload.aiSessions ?? [], restoreScope));
           await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload, {
             recordDownload: true,
           });
-          skipNextSyncHashRef.current = getSyncPayloadDataHash(remotePayload);
           startupConsistent = true;
-          notify.success(tRef.current('sync.autoSync.restoredMessage'), tRef.current('sync.autoSync.restoredTitle'));
-        } else {
-          // User chose to keep the empty vault. Deliberately do NOT advance
-          // the anchor or base — the next sync must still treat remote as
-          // "unseen" so the empty-vault-push guard (`hasMeaningfulSyncData`)
-          // keeps protecting the cloud copy. startupConsistent stays false
-          // so hasCheckedRemoteRef is not latched and the next startup will
-          // re-prompt if the user still has not added anything.
-          notify.info(tRef.current('sync.autoSync.keptLocalMessage'), tRef.current('sync.autoSync.keptLocalTitle'));
-        }
-        return;
-      }
-
-      const conflictAction = resolveCloudSyncConflictAction(state.syncStrategy, {
-        hasConflict: inspection.remoteChanged || isPreserveDeletionsStrategy(state.syncStrategy),
-        hasRemoteFile: Boolean(inspection.remoteFile),
-      });
-
-      if (conflictAction === 'download-remote') {
-        // Apply remote FIRST; only commit anchor/base after the UI-side
-        // state has accepted the remote payload, matching the empty-vault
-        // restore ordering above.
-        await Promise.resolve(onApplyPayloadRef.current(remotePayload, localPayload.aiSessions ?? []));
-        await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload, {
-          recordDownload: true,
-        });
-        startupConsistent = true;
-        markCurrentDataSynced = false;
-        const roundTripResults = await manager.syncAllProviders(remotePayload, {
-          conflictActionOverride: 'upload-local',
-        });
-        const roundTripResultList = Array.from(roundTripResults.values());
-        commitPluginSidecarsAfterSuccessfulSync(remotePayload, roundTripResultList);
-        const wasShrinkBlocked = roundTripResultList.some((result) => result.shrinkBlocked === true);
-        const roundTripFullySynced = roundTripResultList.length > 0
-          && roundTripResultList.every((result) => result.success);
-        skipNextSyncHashRef.current = (roundTripFullySynced || wasShrinkBlocked)
-          ? getSyncPayloadDataHash(remotePayload)
-          : null;
-        markCurrentDataSynced = roundTripFullySynced || wasShrinkBlocked;
-        if (wasShrinkBlocked) {
-          console.warn('[AutoSync] Cloud-wins round-trip was shrink-blocked; cloud data applied locally, leaving sync blocked for user review.');
-        } else if (!roundTripFullySynced) {
-          console.warn('[AutoSync] Cloud-wins round-trip did not update every provider; leaving next auto-sync enabled for retry.');
-        }
-        notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
-        return;
-      }
-
-      if (conflictAction === 'upload-local') {
-        const encryptedCredentialPaths = findSyncPayloadEncryptedCredentialPaths(localPayload);
-        if (encryptedCredentialPaths.length > 0) {
-          console.warn(
-            '[AutoSync] Startup local-wins blocked: encrypted credential placeholders found at:',
-            encryptedCredentialPaths.join(', '),
-          );
-          throw new Error(tRef.current('sync.credentialsUnavailable'));
-        }
-        const pushResults = await manager.syncAllProviders(localPayload);
-        const results = Array.from(pushResults.values());
-        commitPluginSidecarsAfterSuccessfulSync(localPayload, results);
-        const allProvidersSynced = results.length > 0
-          && results.every((result) => result.success);
-        const wasShrinkBlocked = results.some((result) => result.shrinkBlocked === true);
-
-        if (allProvidersSynced) {
-          startupConsistent = true;
-          return;
-        }
-
-        if (wasShrinkBlocked) {
-          return;
-        }
-
-        throw new Error('Startup local-wins sync failed for one or more providers');
-      }
-
-      // Prefer usable secrets from the opposite side / base over enc:v1
-      // placeholders before merge. Otherwise smart-merge can pick a "changed"
-      // local entity whose only secret change is ciphertext, then strip +
-      // upload and wipe usable cloud passwords. Same for remote-side poison.
-      const localHealed = healPoisonedSecretsForMerge(localPayload, remoteRaw, base);
-      const remoteHealed = healPoisonedSecretsForMerge(remoteRaw, localPayload, base);
-      const mergeResult = mergeSyncPayloads(base, localHealed, remoteHealed, {
-        preserveDeletions: isPreserveDeletionsStrategy(state.syncStrategy),
-      });
-
-      // Apply merged payload to local state BEFORE committing. If the apply
-      // throws, the next startup will re-run the merge with fresh data.
-      const portableMerge = stripSyncPayloadEncryptedCredentials(mergeResult.payload);
-      await Promise.resolve(onApplyPayloadRef.current(portableMerge, localPayload.aiSessions ?? []));
-      // Base is the last-agreed remote snapshot; store the portable remote
-      // view so future diffs never treat device-bound enc:v1 as cloud truth.
-      await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload);
-      startupConsistent = true;
-      markCurrentDataSynced = false;
-      notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
-
-      // If the three-way merge introduced any local-only additions that the
-      // remote does not yet have, we MUST round-trip those to the cloud.
-      // Previously this branch stopped after applying merge locally, so the
-      // merged-in additions lived only on the device that ran the merge
-      // until the user's next edit.
-      //
-      // We push the merged payload *directly* through the manager rather
-      // than going through the React-state-driven `syncNow`. syncNow
-      // rebuilds the payload from hooks state, which may not yet reflect
-      // the onApplyPayload we awaited above (React commit phase is async
-      // relative to the awaited promise resolution). Passing mergeResult
-      // in explicitly removes the race entirely and avoids a setTimeout(0)
-      // that only approximated the correct ordering.
-      if (mergeResult.payload) {
-        try {
-          const roundTripResults = await manager.syncAllProviders(portableMerge);
+          markCurrentDataSynced = false;
+          const roundTripResults = await manager.syncAllProviders(remotePayload, {
+            conflictActionOverride: 'upload-local',
+          });
           const roundTripResultList = Array.from(roundTripResults.values());
-          commitPluginSidecarsAfterSuccessfulSync(portableMerge, roundTripResultList);
-          const wasShrinkBlocked = roundTripResultList.some((r) => r.shrinkBlocked === true);
+          commitPluginSidecarsAfterSuccessfulSync(remotePayload, roundTripResultList);
+          const wasShrinkBlocked = roundTripResultList.some((result) => result.shrinkBlocked === true);
           const roundTripFullySynced = roundTripResultList.length > 0
             && roundTripResultList.every((result) => result.success);
-          if (wasShrinkBlocked) {
-            // The merged payload is already applied locally and is the source of truth
-            // for THIS device. The blocking only prevents pushing it to cloud, which
-            // is acceptable here — the next user-edit-triggered sync will re-check
-            // (and the user can also force-push from the Settings banner if they
-            // navigate there). Reset syncState so we don't leave the manager wedged
-            // in BLOCKED with no banner visible.
-            console.warn('[AutoSync] Post-merge round-trip was shrink-blocked; merged data applied locally, reset syncState to IDLE for next attempt.');
-            manager.clearShrinkBlockedState();
-          } else if (!roundTripFullySynced) {
-            console.warn('[AutoSync] Post-merge round-trip did not update every provider; leaving next auto-sync enabled for retry.');
-          }
-          // Suppress the debounced follow-up tick that otherwise fires
-          // once React commits the applied state, since we've just
-          // already pushed that exact payload upstream. If some provider
-          // failed, allow the follow-up tick to retry the applied payload.
           skipNextSyncHashRef.current = (roundTripFullySynced || wasShrinkBlocked)
-            ? getSyncPayloadDataHash(mergeResult.payload)
+            ? getSyncPayloadDataHash(remotePayload)
             : null;
           markCurrentDataSynced = roundTripFullySynced || wasShrinkBlocked;
-        } catch (error) {
-          // Non-fatal: the next user edit will drive another sync cycle.
-          console.warn('[AutoSync] Post-merge round-trip push failed:', error);
+          if (wasShrinkBlocked) {
+            console.warn('[AutoSync] Cloud-wins round-trip was shrink-blocked; cloud data applied locally, leaving sync blocked for user review.');
+          } else if (!roundTripFullySynced) {
+            console.warn('[AutoSync] Cloud-wins round-trip did not update every provider; leaving next auto-sync enabled for retry.');
+          }
+          notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
+          return;
         }
-      }
+
+        if (conflictAction === 'upload-local') {
+          const encryptedCredentialPaths = findSyncPayloadEncryptedCredentialPaths(localPayload);
+          if (encryptedCredentialPaths.length > 0) {
+            console.warn(
+              '[AutoSync] Startup local-wins blocked: encrypted credential placeholders found at:',
+              encryptedCredentialPaths.join(', '),
+            );
+            throw new Error(tRef.current('sync.credentialsUnavailable'));
+          }
+          const pushResults = await manager.syncAllProviders(localPayload);
+          const results = Array.from(pushResults.values());
+          commitPluginSidecarsAfterSuccessfulSync(localPayload, results);
+          const allProvidersSynced = results.length > 0
+            && results.every((result) => result.success);
+          const wasShrinkBlocked = results.some((result) => result.shrinkBlocked === true);
+
+          if (allProvidersSynced) {
+            startupConsistent = true;
+            return;
+          }
+
+          if (wasShrinkBlocked) {
+            return;
+          }
+
+          throw new Error('Startup local-wins sync failed for one or more providers');
+        }
+
+        // Prefer usable secrets from the opposite side / base over enc:v1
+        // placeholders before merge. Otherwise smart-merge can pick a "changed"
+        // local entity whose only secret change is ciphertext, then strip +
+        // upload and wipe usable cloud passwords. Same for remote-side poison.
+        const localHealed = healPoisonedSecretsForMerge(localPayload, remoteRaw, base);
+        const remoteHealed = healPoisonedSecretsForMerge(remoteRaw, localPayload, base);
+        const mergeResult = mergeSyncPayloads(base, localHealed, remoteHealed, {
+          preserveDeletions: isPreserveDeletionsStrategy(state.syncStrategy),
+        });
+
+        // Apply merged payload to local state BEFORE committing. If the apply
+        // throws, the next startup will re-run the merge with fresh data.
+        const portableMerge = stripSyncPayloadEncryptedCredentials(mergeResult.payload);
+        await Promise.resolve(onApplyPayloadRef.current(portableMerge, localPayload.aiSessions ?? [], restoreScope));
+        // Base is the last-agreed remote snapshot; store the portable remote
+        // view so future diffs never treat device-bound enc:v1 as cloud truth.
+        await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload);
+        startupConsistent = true;
+        markCurrentDataSynced = false;
+        notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
+
+        // If the three-way merge introduced any local-only additions that the
+        // remote does not yet have, we MUST round-trip those to the cloud.
+        // Previously this branch stopped after applying merge locally, so the
+        // merged-in additions lived only on the device that ran the merge
+        // until the user's next edit.
+        //
+        // We push the merged payload *directly* through the manager rather
+        // than going through the React-state-driven `syncNow`. syncNow
+        // rebuilds the payload from hooks state, which may not yet reflect
+        // the onApplyPayload we awaited above (React commit phase is async
+        // relative to the awaited promise resolution). Passing mergeResult
+        // in explicitly removes the race entirely and avoids a setTimeout(0)
+        // that only approximated the correct ordering.
+        if (mergeResult.payload) {
+          try {
+            const roundTripResults = await manager.syncAllProviders(portableMerge);
+            const roundTripResultList = Array.from(roundTripResults.values());
+            commitPluginSidecarsAfterSuccessfulSync(portableMerge, roundTripResultList);
+            const wasShrinkBlocked = roundTripResultList.some((r) => r.shrinkBlocked === true);
+            const roundTripFullySynced = roundTripResultList.length > 0
+              && roundTripResultList.every((result) => result.success);
+            if (wasShrinkBlocked) {
+              // The merged payload is already applied locally and is the source of truth
+              // for THIS device. The blocking only prevents pushing it to cloud, which
+              // is acceptable here — the next user-edit-triggered sync will re-check
+              // (and the user can also force-push from the Settings banner if they
+              // navigate there). Reset syncState so we don't leave the manager wedged
+              // in BLOCKED with no banner visible.
+              console.warn('[AutoSync] Post-merge round-trip was shrink-blocked; merged data applied locally, reset syncState to IDLE for next attempt.');
+              manager.clearShrinkBlockedState();
+            } else if (!roundTripFullySynced) {
+              console.warn('[AutoSync] Post-merge round-trip did not update every provider; leaving next auto-sync enabled for retry.');
+            }
+            // Suppress the debounced follow-up tick that otherwise fires
+            // once React commits the applied state, since we've just
+            // already pushed that exact payload upstream. If some provider
+            // failed, allow the follow-up tick to retry the applied payload.
+            skipNextSyncHashRef.current = (roundTripFullySynced || wasShrinkBlocked)
+              ? getSyncPayloadDataHash(mergeResult.payload)
+              : null;
+            markCurrentDataSynced = roundTripFullySynced || wasShrinkBlocked;
+          } catch (error) {
+            // Non-fatal: the next user edit will drive another sync cycle.
+            console.warn('[AutoSync] Post-merge round-trip push failed:', error);
+          }
+        }
+      });
     } catch (error) {
+      if (error instanceof VaultRestoreBusyError) return;
       console.error('[AutoSync] Failed to check remote version:', error);
       if (notifyOnFailure && !inspectFailureToastShownRef.current) {
         // Surface a degraded-sync hint once per session. Retries and

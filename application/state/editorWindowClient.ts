@@ -1,5 +1,6 @@
 import { netcattyBridge } from "../../infrastructure/services/netcattyBridge";
 import { saveEditorTab } from "./editorTabSave";
+import { fingerprintSavedEditorText } from "./editorFileVersion";
 import {
   editorTabStore,
   tabIsDirty,
@@ -24,6 +25,7 @@ export function toEditorWindowSnapshot(
     languageId: tab.languageId,
     content: tab.content,
     baselineContent: tab.baselineContent,
+    ...(tab.fileVersion ? { fileVersion: tab.fileVersion } : {}),
     wordWrap: tab.wordWrap,
     viewState: tab.viewState,
   };
@@ -130,6 +132,7 @@ export function notifyEditorWindowSessionRemap(fromSessionId: string, toSessionI
 export async function saveDetachedEditorTab(tabId: EditorTabId): Promise<{ ok: boolean; error?: string }> {
   const current = editorTabStore.getTab(tabId);
   if (!current) return { ok: false, error: "Editor tab closed before save completed" };
+  const nextSourceHash = current.fileVersion ? await fingerprintSavedEditorText(current.content, current.fileVersion.sourceIsLocal) : undefined;
   editorTabStore.setSavingState(tabId, "saving");
   const result = await netcattyBridge.get()?.saveEditorWindowTab?.({
     editorId: current.id,
@@ -140,7 +143,7 @@ export async function saveDetachedEditorTab(tabId: EditorTabId): Promise<{ ok: b
     content: current.content,
   });
   if (result?.ok) {
-    editorTabStore.markSaved(tabId, current.content);
+    editorTabStore.markSaved(tabId, current.content, nextSourceHash);
     netcattyBridge.get()?.reportEditorWindowDirty?.({
       editorId: tabId,
       dirty: editorTabStore.isDirty(tabId),
@@ -230,8 +233,9 @@ export function installEditorWindowSourceListeners(): () => void {
           });
           return;
         }
-        if (tab.sessionId !== payload.sessionId) {
-          editorTabStore.remapSessionId(tab.sessionId, payload.sessionId);
+        if (tab.sessionId !== payload.sessionId || tab.hostId !== payload.hostId ||
+            tab.sftpTabId !== payload.sftpTabId || tab.remotePath !== payload.remotePath) {
+          throw new Error("Editor connection or file changed; reopen against the intended target before saving.");
         }
         const ok = await saveEditorTab(payload.editorId, payload.content);
         const latest = editorTabStore.getTab(payload.editorId);

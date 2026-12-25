@@ -368,6 +368,7 @@ export async function connectPluginProviderImpl(
     this.providerAuthAttemptSeq[providerId] = 0;
   }
   const originalConnection = this.state.providers[providerId];
+  const stagedCredential = credential != null && typeof credential === 'object' && 'stagingOperationId' in credential;
   let candidateConnection: ProviderConnection | undefined;
   this.updateProviderStatus(providerId, 'connecting');
   try {
@@ -406,7 +407,10 @@ export async function connectPluginProviderImpl(
     try {
       resourceId = await adapter.initializeSync();
     } catch (error) {
-      try { adapter.signOut(); } catch { /* ignore */ }
+      // A staged validator must not launch an asynchronous disconnect
+      // that races rollback or the next credential operation. Plugin sync
+      // reconnects its saved credential before every subsequent data call.
+      if (!stagedCredential) try { adapter.signOut(); } catch { /* ignore */ }
       this.adapters.delete(providerId);
       throw error;
     }
@@ -479,7 +483,7 @@ export async function connectPluginProviderImpl(
   } catch (error) {
     if (candidateConnection && this.state.providers[providerId] === candidateConnection) {
       const failedAdapter = this.adapters.get(providerId);
-      try { failedAdapter?.signOut(); } catch { /* ignore */ }
+      if (!stagedCredential) try { failedAdapter?.signOut(); } catch { /* ignore */ }
       this.adapters.delete(providerId);
       if (originalConnection) this.state.providers[providerId] = originalConnection;
       else this.state.providers[providerId] = { provider: providerId, status: 'disconnected' };
@@ -557,6 +561,25 @@ export function cancelProviderAuthAttemptImpl(this: any,provider: CloudProvider,
 
 export async function disconnectProviderImpl(this: any,provider: CloudProvider): Promise<void> {
     const previous = this.state.providers[provider]?.config as WebDAVConfig | undefined;
+    const pluginProvider = isPluginCloudProviderId(provider);
+    const savedCredential = this.state.providers[provider]?.credential;
+    const credentialRef = savedCredential?.kind === 'secret' ? savedCredential.id : undefined;
+    // Reject another window's disconnect before clearing its connection
+    // reference while a credential transaction or provider I/O is active.
+    const pluginSecretApi = pluginProvider ? await import('../adapters/pluginSyncIpcHost') : undefined;
+    if (pluginSecretApi) {
+      await pluginSecretApi.deletePluginSyncSecrets({ providerId: provider, credentialRef, checkOnly: true });
+      if (this.adapters.get(provider)) {
+        // signOut schedules a detached plugin disconnect. Await the plugin
+        // hook here before secret removal so it cannot race another operation.
+        try { await pluginSecretApi.createPluginSyncIpcHost().disconnectSync({ providerId: provider, credentialRef }); }
+        catch { /* explicit local credential deletion still proceeds */ }
+      }
+      // Explicit disconnect authorizes deletion; never report success while a
+      // failed cleanup preserves usable credentials. A later DOMStorage write
+      // failure may retain only an unusable reference, not the secret itself.
+      await pluginSecretApi.deletePluginSyncSecrets({ providerId: provider, credentialRef });
+    }
     this.cancelProviderAuthAttempt(provider);
     ++this.providerDecryptSeq[provider];
     const disconnected: ProviderConnection = {
@@ -581,19 +604,10 @@ export async function disconnectProviderImpl(this: any,provider: CloudProvider):
     this.removeFromStorage(this.providerAccountIdKey(provider));
     const adapter = this.adapters.get(provider);
     if (adapter) {
-      adapter.signOut();
+      if (!pluginSecretApi) adapter.signOut();
       this.adapters.delete(provider);
     }
     this.state.providers[provider] = disconnected;
-    // Drop OS-backed sync secrets so disconnect does not leave reusable passwords.
-    if (isPluginCloudProviderId(provider)) {
-      try {
-        const { deletePluginSyncSecrets } = await import('../adapters/pluginSyncIpcHost');
-        await deletePluginSyncSecrets({ providerId: provider });
-      } catch {
-        /* best-effort; disconnect still succeeds */
-      }
-    }
     // Reset BLOCKED state if it was present — disconnect implicitly resolves
     // any pending shrink-block warning since there's no provider to push to.
     this.exitBlockedState();

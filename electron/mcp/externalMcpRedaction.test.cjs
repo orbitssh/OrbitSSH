@@ -515,3 +515,26 @@ test("large ordinary strings and bounded RE2 nested quantifiers do not use backt
   assert.equal(session.redact(source), source);
   assert.equal(session.restore(source), source);
 });
+
+test("terminal-specific credentials are redacted without confusing ports, prompts or usernames", () => {
+  const session = createRedactionSession({ enabled: true });
+  const samples = [
+    ["sshpass -p 'fixture pass;word' ssh user@example.invalid", "fixture pass;word"],
+    ['sshpass -p"fixture escaped\\"word" ssh user@example.invalid', 'fixture escaped\\"word'],
+    ["curl -u test:fixture-pass https://example.invalid", "fixture-pass"],
+    ["curl --user='test:fixture pass' https://example.invalid", "fixture pass"],
+    ["curl --proxy-user test:fixture-proxy https://example.invalid", "fixture-proxy"],
+    ["Authorization: Basic Zml4dHVyZTpwYXNz==", "Zml4dHVyZTpwYXNz=="],
+    ["curl -H 'Proxy-Authorization: Basic Zml4dHVyZTpwdw==' https://example.invalid", "Zml4dHVyZTpwdw=="],
+    ["mysql -pfixture-db-secret db", "fixture-db-secret"],
+    ["mariadb -p'fixture db secret' db", "fixture db secret"],
+  ];
+  for (const [input, secret] of samples) {
+    const masked = session.redact(input);
+    assert.doesNotMatch(masked, new RegExp(secret.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.equal(session.restore(masked), input);
+  }
+  for (const input of ["ssh -p2222 host", "mysql -p my_database", "curl -u username https://example.invalid", "mysql -- -password-as-positional", "scp -P 2222 file"]) {
+    assert.equal(createRedactionSession({ enabled: true }).redact(input), input);
+  }
+});

@@ -19,10 +19,12 @@ import type { PluginSyncCredentialRef as DurablePluginSyncCredentialRef } from '
  * Durable reconnect persistence only keeps secret/credential refs (see domain).
  */
 export type PluginSyncCredentialRef =
-  | DurablePluginSyncCredentialRef
+  | (DurablePluginSyncCredentialRef & { stagingOperationId?: string })
   | { kind: 'secret-lease'; id: string; key?: string; operationId?: string; expiresAt?: number };
 
 export type { DurablePluginSyncCredentialRef };
+
+export type PluginSyncContext = { credentialRef?: string; stagingOperationId?: string };
 
 export interface PluginSyncProviderHost {
   connectSync(
@@ -31,23 +33,23 @@ export interface PluginSyncProviderHost {
       configuration?: unknown;
       credential?: PluginSyncCredentialRef;
       deadlineMs?: number;
-    },
+    } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<{ account: EncryptedObjectAccount }>;
   disconnectSync(
-    params: { providerId: string; deadlineMs?: number },
+    params: { providerId: string; deadlineMs?: number } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<null>;
   getSyncAccount(
-    params: { providerId: string; deadlineMs?: number },
+    params: { providerId: string; deadlineMs?: number } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<{ account: EncryptedObjectAccount | null }>;
   getSyncCapabilities(
-    params: { providerId: string; deadlineMs?: number },
+    params: { providerId: string; deadlineMs?: number } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<EncryptedObjectStorageCapabilities>;
   readSyncObject(
-    params: { providerId: string; key: string; preferStream?: boolean; deadlineMs?: number },
+    params: { providerId: string; key: string; preferStream?: boolean; deadlineMs?: number } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<{
     found: boolean;
@@ -64,11 +66,11 @@ export interface PluginSyncProviderHost {
       expectedRevision?: string | null;
       preferStream?: boolean;
       deadlineMs?: number;
-    },
+    } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<{ created: boolean; revision?: string }>;
   deleteSyncObject(
-    params: { providerId: string; key: string; expectedRevision?: string; deadlineMs?: number },
+    params: { providerId: string; key: string; expectedRevision?: string; deadlineMs?: number } & PluginSyncContext,
     options?: { signal?: AbortSignal },
   ): Promise<{ deleted: boolean }>;
 }
@@ -82,6 +84,14 @@ export function createPluginSyncObjectStorage(options: {
   deadlineMs?: number;
 }): EncryptedObjectStorage {
   const { providerId, host, configuration, credential, deadlineMs } = options;
+  const stagingOperationId = credential && "stagingOperationId" in credential ? credential.stagingOperationId : undefined;
+  const syncContext: PluginSyncContext = credential?.kind === 'secret'
+    ? { credentialRef: credential.id, ...(stagingOperationId ? { stagingOperationId } : {}) }
+    : {};
+  // Internal transaction metadata is not part of the public plugin contract.
+  const wireCredential = credential?.kind === 'secret'
+    ? { kind: 'secret' as const, id: credential.id, ...(credential.key === undefined ? {} : { key: credential.key }) }
+    : credential;
 
   return {
     providerId,
@@ -94,23 +104,25 @@ export function createPluginSyncObjectStorage(options: {
       return host.connectSync({
         providerId,
         configuration: resolvedConfiguration,
-        ...(credential ? { credential } : {}),
+        ...(wireCredential ? { credential: wireCredential } : {}),
+        ...syncContext,
         deadlineMs,
       }, { signal: connectOptions?.signal });
     },
     async disconnect(disconnectOptions): Promise<void> {
-      await host.disconnectSync({ providerId, deadlineMs }, { signal: disconnectOptions?.signal });
+      await host.disconnectSync({ providerId, deadlineMs, ...syncContext }, { signal: disconnectOptions?.signal });
     },
     async getAccount(accountOptions): Promise<EncryptedObjectAccount | null> {
-      const result = await host.getSyncAccount({ providerId, deadlineMs }, { signal: accountOptions?.signal });
+      const result = await host.getSyncAccount({ providerId, deadlineMs, ...syncContext }, { signal: accountOptions?.signal });
       return result.account ?? null;
     },
     async getCapabilities(capOptions): Promise<EncryptedObjectStorageCapabilities> {
-      return host.getSyncCapabilities({ providerId, deadlineMs }, { signal: capOptions?.signal });
+      return host.getSyncCapabilities({ providerId, deadlineMs, ...syncContext }, { signal: capOptions?.signal });
     },
     async readObject(key, readOptions): Promise<EncryptedObjectReadResult> {
       return host.readSyncObject({
         providerId,
+        ...syncContext,
         key,
         preferStream: readOptions?.preferStream,
         deadlineMs,
@@ -119,6 +131,7 @@ export function createPluginSyncObjectStorage(options: {
     async writeObject(key, bytes, writeOptions): Promise<EncryptedObjectWriteResult> {
       return host.writeSyncObject({
         providerId,
+        ...syncContext,
         key,
         bytes,
         expectedRevision: writeOptions?.expectedRevision,
@@ -129,6 +142,7 @@ export function createPluginSyncObjectStorage(options: {
     async deleteObject(key, deleteOptions): Promise<EncryptedObjectDeleteResult> {
       return host.deleteSyncObject({
         providerId,
+        ...syncContext,
         key,
         expectedRevision: deleteOptions?.expectedRevision,
         deadlineMs,

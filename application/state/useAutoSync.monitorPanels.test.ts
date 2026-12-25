@@ -343,3 +343,96 @@ test("pending-sync indication coalesces edit bursts without repeatedly collectin
     Object.assign(manager, originals);
   }
 });
+
+
+test("startup and runtime remote checks never inspect or push an interrupted vault", async () => {
+  const { STORAGE_KEY_VAULT_APPLY_IN_PROGRESS } = await import("../../infrastructure/config/storageKeys");
+  const manager = getCloudSyncManager();
+  const snapshot = { ...manager.getState(), securityState: "UNLOCKED" as const,
+    syncState: "IDLE" as const, autoSyncEnabled: true,
+    providers: { ...manager.getState().providers, webdav: { provider: "webdav" as const, status: "connected" as const } } };
+  let inspections = 0;
+  let uploads = 0;
+  const mocks = {
+    getState: () => snapshot,
+    loadSyncBase: async () => null,
+    inspectProviderRemote: async () => {
+      inspections++;
+      return { remoteFile: null, payload: null, remoteChanged: false };
+    },
+    syncAllProviders: async () => { uploads++; return new Map<CloudProvider, SyncResult>(); },
+    setPendingLocalSync: () => {},
+    setAvailablePluginSyncProviders: () => {},
+  };
+  const originals = Object.fromEntries(Object.keys(mocks).map(key => [key, manager[key as keyof typeof mocks]]));
+  Object.assign(manager, mocks);
+  const saved = storage.getItem(STORAGE_KEY_VAULT_APPLY_IN_PROGRESS);
+  storage.setItem(STORAGE_KEY_VAULT_APPLY_IN_PROGRESS, JSON.stringify({ startedAt: Date.now(), protectiveBackupId: "fixture" }));
+  const apply = async () => { assert.fail("an automatic check must not apply an interrupted vault"); };
+  const config = { hosts: [], keys: [], snippets: [], customGroups: ["fixture"], startupReady: true,
+    onApplyPayload: apply, onApplyConvergentPayload: apply };
+  let renderer: ReactTestRenderer | undefined;
+  let api: ReturnType<typeof useAutoSync>;
+  const Probe = () => { api = useAutoSync(config); return null; };
+  try {
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)); });
+    await act(async () => { window.dispatchEvent(new Event("online")); await new Promise(resolve => setTimeout(resolve, 100)); });
+    assert.equal(inspections, 0);
+    await act(async () => { assert.equal(await api.syncNow(), false); });
+    assert.equal(uploads, 0);
+  } finally {
+    await act(async () => { renderer?.unmount(); });
+    Object.assign(manager, originals);
+    if (saved == null) storage.removeItem(STORAGE_KEY_VAULT_APPLY_IN_PROGRESS);
+    else storage.setItem(STORAGE_KEY_VAULT_APPLY_IN_PROGRESS, saved);
+  }
+});
+
+test("an in-flight sync keeps the restore operation lock until remote write finishes", async () => {
+  const { withRestoreBarrier, VaultRestoreBusyError } = await import("../localVaultBackups");
+  const manager = getCloudSyncManager();
+  const snapshot = { ...manager.getState(), securityState: "UNLOCKED" as const,
+    syncState: "IDLE" as const, autoSyncEnabled: true,
+    providers: { ...manager.getState().providers, webdav: { provider: "webdav" as const, status: "connected" as const } } };
+  let entered!: () => void;
+  let finish!: () => void;
+  const running = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { finish = resolve; });
+  const mocks = {
+    getState: () => snapshot,
+    loadSyncBase: async () => null,
+    inspectProviderRemote: async () => ({ remoteFile: null, payload: null, remoteChanged: false }),
+    syncAllProviders: async () => {
+      entered(); await gate;
+      return new Map<CloudProvider, SyncResult>([["webdav", { provider: "webdav", success: true, action: "upload" }]]);
+    },
+    setPendingLocalSync: () => {},
+    setAvailablePluginSyncProviders: () => {},
+  };
+  const originals = Object.fromEntries(Object.keys(mocks).map(key => [key, manager[key as keyof typeof mocks]]));
+  Object.assign(manager, mocks);
+  const apply = async () => {};
+  const config = { hosts: [], keys: [], snippets: [], customGroups: ["fixture"], startupReady: true,
+    onApplyPayload: apply, onApplyConvergentPayload: apply };
+  let renderer: ReactTestRenderer | undefined;
+  let api: ReturnType<typeof useAutoSync>;
+  const Probe = () => { api = useAutoSync(config); return null; };
+  try {
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
+    let sync!: Promise<boolean>;
+    await act(async () => { sync = api.syncNow({ trigger: "manual" }); await running; });
+    try {
+      await assert.rejects(() => withRestoreBarrier(async () => assert.fail("restore must not overlap sync")), VaultRestoreBusyError);
+    } finally {
+      finish();
+      await act(async () => { assert.equal(await sync, true); });
+    }
+    await withRestoreBarrier(async () => {});
+  } finally {
+    finish();
+    await act(async () => { renderer?.unmount(); });
+    Object.assign(manager, originals);
+  }
+});

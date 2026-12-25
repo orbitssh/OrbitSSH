@@ -1,25 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildRdpClipboardItemData, fingerprintRdpClipboardPng, nextRdpClipboardGuardState, selectRdpClipboardData, shouldPushLocalClipboardToRdp } from './rdpClipboard';
+import { buildRdpClipboardItemData, canAutoSyncRemoteDesktopClipboard, fingerprintRdpClipboardPng, nextRdpClipboardGuardState, ownsRemoteDesktopInputFocus, selectRdpClipboardData, shouldPushLocalClipboardToRdp } from './rdpClipboard';
 
 const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 const emptyState = { lastText: '', lastPngFingerprint: null };
+const ownership = { isVisible: true, isFocused: true, inputFocused: true };
 
 test('automatic local clipboard sync preserves staged file offers', () => {
   assert.equal(shouldPushLocalClipboardToRdp({
-    clipboardSyncEnabled: true, viewOnly: false, stagedLocalFileCount: 2,
+    ...ownership, clipboardSyncEnabled: true, viewOnly: false, stagedLocalFileCount: 2,
   }), false);
 });
 
 test('explicit local clipboard push can replace staged files', () => {
   assert.equal(shouldPushLocalClipboardToRdp({
-    clipboardSyncEnabled: true, viewOnly: false, stagedLocalFileCount: 2, force: true,
+    ...ownership, clipboardSyncEnabled: true, viewOnly: false, stagedLocalFileCount: 2, force: true,
   }), true);
 });
 
 test('disabled clipboard sync blocks automatic pushes but allows explicit pushes', () => {
   for (const stagedLocalFileCount of [0, 2]) {
-    const input = { clipboardSyncEnabled: false, viewOnly: false, stagedLocalFileCount };
+    const input = { ...ownership, clipboardSyncEnabled: false, viewOnly: false, stagedLocalFileCount };
     assert.equal(shouldPushLocalClipboardToRdp(input), false);
     assert.equal(shouldPushLocalClipboardToRdp({ ...input, force: true }), true);
   }
@@ -30,7 +31,7 @@ test('view-only mode blocks local clipboard pushes even when forced', () => {
     for (const stagedLocalFileCount of [0, 2]) {
       for (const force of [false, true]) {
         assert.equal(shouldPushLocalClipboardToRdp({
-          clipboardSyncEnabled, viewOnly: true, stagedLocalFileCount, force,
+          ...ownership, clipboardSyncEnabled, viewOnly: true, stagedLocalFileCount, force,
         }), false);
       }
     }
@@ -39,7 +40,7 @@ test('view-only mode blocks local clipboard pushes even when forced', () => {
 
 test('automatic local clipboard sync is allowed with no staged files', () => {
   assert.equal(shouldPushLocalClipboardToRdp({
-    clipboardSyncEnabled: true, viewOnly: false, stagedLocalFileCount: 0,
+    ...ownership, clipboardSyncEnabled: true, viewOnly: false, stagedLocalFileCount: 0,
   }), true);
 });
 
@@ -192,4 +193,30 @@ test('empty clipboard formats are ignored even when forced', () => {
     pngBytes: new Uint8Array(),
     force: true,
   }), { text: null, pngBytes: null, pngFingerprint: null });
+});
+
+test('hidden, inactive and unfocused panes cannot automatically read or replace the system clipboard', () => {
+  const enabled = { ...ownership, clipboardSyncEnabled: true };
+  for (const key of ['isVisible', 'isFocused', 'inputFocused'] as const) {
+    const state = { ...enabled, [key]: false };
+    assert.equal(canAutoSyncRemoteDesktopClipboard(state), false);
+    assert.equal(shouldPushLocalClipboardToRdp({ ...state, viewOnly: false, stagedLocalFileCount: 0 }), false);
+    assert.equal(shouldPushLocalClipboardToRdp({ ...state, viewOnly: false, stagedLocalFileCount: 0, force: true }), true);
+  }
+  assert.equal(canAutoSyncRemoteDesktopClipboard(enabled), true);
+});
+
+test('clipboard ownership requires the canvas or its IME input to own DOM input focus', () => {
+  const doc = { hasFocus: () => true, activeElement: null as unknown };
+  const canvas = { ownerDocument: doc } as unknown as HTMLElement;
+  const ime = { ownerDocument: doc } as unknown as HTMLElement;
+  doc.activeElement = canvas;
+  assert.equal(ownsRemoteDesktopInputFocus(canvas, ime), true);
+  doc.activeElement = ime;
+  assert.equal(ownsRemoteDesktopInputFocus(canvas, ime), true);
+  doc.activeElement = {};
+  assert.equal(ownsRemoteDesktopInputFocus(canvas, ime), false);
+  doc.activeElement = canvas;
+  doc.hasFocus = () => false;
+  assert.equal(ownsRemoteDesktopInputFocus(canvas, ime), false);
 });

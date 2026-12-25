@@ -2,6 +2,8 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { writeAtomicSftpText } = require("./atomicTextSave.cjs");
 const { createFileOpsApi } = require("./fileOps.cjs");
+const { createSftpHandlerApi } = require("../mcpServerBridge/sftpHandlers.cjs");
+const { createHash } = require("node:crypto");
 
 const TARGET = "/config/配置.txt";
 const modeForFile = (permissions) => 0o100000 | permissions;
@@ -236,4 +238,60 @@ test("SCP text-save IPC rejects unsupported atomic semantics without touching th
   await assert.rejects(api.writeSftp(null, {
     sftpId: "scp", path: TARGET, content: "replacement",
   }), /not available in SCP mode/);
+});
+
+test("editor version from file opening cannot overwrite a later same-size remote edit", async () => {
+  const { channel, files, calls } = createServer(entry("new edit"));
+  const expectedHash = createHash("sha256").update("ORIGINAL").digest("hex");
+  await assert.rejects(writeAtomicSftpText(channel, TARGET, path => Buffer.from(path), Buffer.from("replacement"), { expectedHash }), /changed since it was opened/);
+  assert.equal(files.get(TARGET).data.toString(), "new edit");
+  assert.ok(!calls.some(([method, _path, flags]) => method === "open" && flags === "wx"));
+});
+
+function createMcpSaveHarness(server, timeoutMs) {
+  const api = createFileOpsApi({
+    sftpClients: new Map([["sftp", { sftp: server.channel }]]),
+    requireSftpChannel: async () => server.channel,
+    resolveEncodingForRequest: () => "utf-8",
+    encodePath: path => Buffer.from(path),
+  });
+  return createSftpHandlerApi({
+    commandTimeoutMs: timeoutMs, sessions: new Map(), terminalWorkerManager: null,
+    sftpBridge: {
+      openSftpForSession: async () => ({ sftpId: "sftp" }),
+      closeSftp: async () => ({ success: true }),
+      writeSftp: api.writeSftp,
+    },
+    registerSftpOp: () => () => {}, setTimeout, clearTimeout, AbortController, Promise, Error,
+  });
+}
+
+test("MCP SFTP timeout during staging never publishes after reporting timeout", async () => {
+  const server = createServer();
+  const write = server.channel.write;
+  server.channel.write = (...args) => setTimeout(() => write(...args), 30);
+  const mcp = createMcpSaveHarness(server, 10);
+  await assert.rejects(mcp.handleSftpWrite({ sessionId: "fixture", path: TARGET, content: "replacement" }), /timed out/);
+  assert.equal(server.files.get(TARGET).data.toString(), "ORIGINAL");
+  assert.ok(!server.calls.some(([method]) => method === "ext_openssh_rename"));
+});
+
+test("a rename issued before cancellation and acknowledged afterwards reports success", async () => {
+  const server = createServer();
+  const rename = server.channel.ext_openssh_rename;
+  server.channel.ext_openssh_rename = (...args) => setTimeout(() => rename(...args), 60);
+  const mcp = createMcpSaveHarness(server, 30);
+  const result = await mcp.handleSftpWrite({ sessionId: "fixture", path: TARGET, content: "replacement" });
+  assert.equal(result.ok, true);
+  assert.equal(server.files.get(TARGET).data.toString(), "replacement");
+});
+
+test("explicit abort before staged publication leaves the old file intact", async () => {
+  const controller = new AbortController();
+  const server = createServer(entry("ORIGINAL"), {
+    onWrite: () => controller.abort(new Error("test cancel")),
+  });
+  await assert.rejects(writeAtomicSftpText(server.channel, TARGET, path => Buffer.from(path), Buffer.from("replacement"), { signal: controller.signal }), /test cancel/);
+  assert.equal(server.files.get(TARGET).data.toString(), "ORIGINAL");
+  assert.ok(!server.calls.some(([method]) => method === "ext_openssh_rename"));
 });

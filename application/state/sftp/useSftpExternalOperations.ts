@@ -1,3 +1,4 @@
+import { assertBoundEditorPane } from "../editorFileVersion";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FileConflict, FileConflictAction, Host, TransferStatus, SftpFilenameEncoding } from "../../../domain/models";
 import { getSftpConflictTypeKey } from "../../../domain/sftpConflict";
@@ -78,8 +79,6 @@ import { getSftpTransferResourceKeys, globalSftpTransferScheduler } from "./glob
 import { localStorageAdapter } from "../../../infrastructure/persistence/localStorageAdapter";
 import { STORAGE_KEY_SFTP_TRANSFER_CONCURRENCY } from "../../../infrastructure/config/storageKeys";
 import { sftpTransferCenterStore } from "../sftpTransferCenterStore";
-import { editorTabStore } from "../editorTabStore";
-import { notifyEditorWindowSessionRemap } from "../editorWindowClient";
 import {
   resolveUploadStreamTargetSftpId,
 } from "../../../domain/sftpDedicatedStreamPolicy";
@@ -387,93 +386,29 @@ export const useSftpExternalOperations = (
       content: string,
       filenameEncoding?: SftpFilenameEncoding,
       sftpTabId?: string,
+      expectedHash?: string,
     ): Promise<string> => {
-      let tabRef = getTabByConnectionId?.(connectionId) ?? null;
-      let pane = tabRef?.pane ?? getPaneByConnectionId(connectionId);
-
-      if (!pane?.connection && sftpTabId) {
-        const pinned = getPaneByTabId(sftpTabId);
-        if (pinned?.connection) {
-          pane = pinned;
-          const side = getSideByTabId?.(sftpTabId);
-          if (side) tabRef = { side, tabId: sftpTabId, pane: pinned };
-        }
-      }
-
-      if (!pane?.connection) {
-        throw new Error("SFTP connection is no longer available");
-      }
-      if (pane.connection.hostId !== expectedHostId) {
-        throw new Error("SFTP connection changed while editing — file not saved to prevent writing to wrong host");
-      }
-
-      if (pane.connection.isLocal) {
-        const bridge = netcattyBridge.get();
-        if (!bridge?.writeLocalFile) throw new Error("Local file writing not supported");
-        const data = new TextEncoder().encode(content);
-        await bridge.writeLocalFile(filePath, data.buffer);
-        return pane.connection.id;
-      }
-
-      const tabId = tabRef?.tabId ?? pane.id;
-      const side = tabRef?.side ?? getSideByTabId?.(tabId) ?? null;
-
-      let sftpId = sftpSessionsRef.current.get(pane.connection.id);
-      if (!sftpId && ensureRemoteSftpId && side) {
-        sftpId = await ensureRemoteSftpId(side, {
-          connectionId: pane.connection.id,
-          tabId,
-        });
-      }
-
-      // Reconnect replaces the pane's connection id — resolve again before write/return.
-      const refreshedPane = (() => {
-        if (sftpTabId) {
-          const pinned = getPaneByTabId(sftpTabId);
-          if (pinned?.connection) return pinned;
-        }
-        return getTabByConnectionId?.(connectionId)?.pane
-          ?? getPaneByConnectionId(connectionId)
-          ?? pane;
-      })();
-
-      if (!refreshedPane?.connection) {
-        throw new Error("SFTP connection is no longer available");
-      }
-      if (refreshedPane.connection.hostId !== expectedHostId) {
-        throw new Error("SFTP connection changed while editing — file not saved to prevent writing to wrong host");
-      }
-
-      const liveConnectionId = refreshedPane.connection.id;
-      if (!sftpId) {
-        sftpId = sftpSessionsRef.current.get(liveConnectionId);
-      }
-      if (!sftpId) throw new Error("SFTP session not found");
-
-      if (liveConnectionId !== connectionId) {
-        editorTabStore.remapSessionId(connectionId, liveConnectionId);
-        notifyEditorWindowSessionRemap(connectionId, liveConnectionId);
-      }
-
+      // A connection id belongs to one actual SSH transport, including its
+      // endpoint, jump chain and proxy. A pane id or saved host id survives
+      // reconnection to another machine, so neither may rebind an open editor.
+      const tabRef = getTabByConnectionId?.(connectionId) ?? null;
+      const pane = tabRef?.pane ?? getPaneByConnectionId(connectionId);
+      assertBoundEditorPane(pane, connectionId, expectedHostId, sftpTabId, expectedHash);
       const bridge = netcattyBridge.get();
       if (!bridge) throw new Error("Bridge not available");
-
-      await bridge.writeSftp(
-        sftpId,
-        filePath,
-        content,
-        filenameEncoding ?? refreshedPane.filenameEncoding,
-      );
-      return liveConnectionId;
+      if (pane.connection.isLocal) {
+        if (!bridge.writeLocalFile) throw new Error("Local file writing not supported");
+        await bridge.writeLocalFile(filePath, new TextEncoder().encode(content).buffer, expectedHash);
+        return connectionId;
+      }
+      // Do not reconnect/reuse a replacement SFTP handle. Keep the dirty
+      // editor intact and let the user reopen against a verified connection.
+      const sftpId = sftpSessionsRef.current.get(connectionId);
+      if (!sftpId) throw new Error("SFTP connection is no longer available; reopen the file before saving.");
+      await bridge.writeSftp(sftpId, filePath, content, filenameEncoding, expectedHash);
+      return connectionId;
     },
-    [
-      ensureRemoteSftpId,
-      getPaneByConnectionId,
-      getPaneByTabId,
-      getSideByTabId,
-      getTabByConnectionId,
-      sftpSessionsRef,
-    ],
+    [getPaneByConnectionId, getTabByConnectionId, sftpSessionsRef],
   );
 
   const downloadToTemp = useCallback(

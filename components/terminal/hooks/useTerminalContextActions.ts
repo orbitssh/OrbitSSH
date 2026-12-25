@@ -1,4 +1,5 @@
 import type { Terminal as XTerm } from "@xterm/xterm";
+import type { TerminalSession } from "../../../types";
 import { useCallback, useRef } from "react";
 import type { RefObject } from "react";
 import { requestMultilinePasteConfirm } from "../../../application/state/multilinePasteConfirmStore";
@@ -88,6 +89,7 @@ export const useTerminalContextActions = ({
   passwordPromptActiveRef,
   broadcastPasswordBypassRef,
   isLocalConnection,
+  shellType,
   supportsRemoteImagePaste,
   autoUploadClipboardImageOnPasteRef,
   multilinePasteConfirmRef,
@@ -111,6 +113,7 @@ export const useTerminalContextActions = ({
   passwordPromptActiveRef?: RefObject<boolean | undefined>;
   broadcastPasswordBypassRef?: RefObject<boolean | undefined>;
   isLocalConnection: boolean;
+  shellType?: TerminalSession["shellType"];
   supportsRemoteImagePaste: boolean;
   /** When true, paste auto-uploads a clipboard image (remote sessions only). */
   autoUploadClipboardImageOnPasteRef?: RefObject<boolean | undefined>;
@@ -198,6 +201,8 @@ export const useTerminalContextActions = ({
         getCurrentSessionId: () => sessionRef.current,
         getRemoteCwd,
         isLocalConnection,
+        shellType,
+        onClipboardFilePasteRejected: () => toast.error(t("terminal.clipboardFilePaste.rejected")),
         isSensitiveInput: () => passwordPromptActiveRef?.current === true,
         broadcastPasswordBypass: () => broadcastPasswordBypassRef?.current === true,
         onClipboardImageUploadResult,
@@ -219,6 +224,8 @@ export const useTerminalContextActions = ({
     multilinePasteConfirmRef,
     getRemoteCwd,
     isLocalConnection,
+    shellType,
+    t,
     onClipboardImageUploadResult,
     passwordPromptActiveRef,
     sessionRef,

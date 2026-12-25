@@ -463,7 +463,7 @@ export const arAiMessages: Messages = {
   "ai.externalMcp.http.clientHost.placeholder": "172.22.0.1",
   "ai.externalMcp.http.clientHostRequired": "أدخل عنوان IP الذي يجب أن يتصل به العملاء. العنوان 0.0.0.0 لا يمكن الوصول إليه.",
   "ai.externalMcp.http.invalidClientHost": "يجب أن يكون عنوان العميل عنوان IP يمكن الوصول إليه، وليس 0.0.0.0 أو ::.",
-  "ai.externalMcp.http.warning": "الاستماع خارج 127.0.0.1 يعرض MCP الخارجي للأجهزة الأخرى التي يمكنها الوصول إلى هذا العنوان. احتفظ بالرمز المميز (Bearer) سرًّا ولا تنشر هذا المنفذ.",
+  "ai.externalMcp.http.warning": "يؤدي الاستماع خارج 127.0.0.1 إلى إتاحة MCP الخارجي للأجهزة الأخرى التي يمكنها الوصول إلى هذا العنوان. HTTP غير مشفّر: قد يُعترض رمز bearer token والأوامر والنتائج. يُفضّل استخدام localhost أو واجهة WSL افتراضية خاصة، ولا تعرّض هذا المنفذ للإنترنت العام.",
   "ai.externalMcp.http.url": "URL",
   "ai.externalMcp.http.token": "الرمز المميز (Bearer)",
   "ai.externalMcp.http.regenerate": "إعادة الإنشاء",

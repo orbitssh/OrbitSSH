@@ -72,6 +72,7 @@ import type { SyncPayload } from '../../domain/sync';
 import { prepareSyncPayloadApply, buildLocalVaultPayloadAsync, hasMeaningfulSyncData, type AiSessionSyncBaseline } from '../syncPayload';
 import {
   applyProtectedSyncPayload,
+  type RestoreBarrierScope,
   ensureVersionChangeBackup,
 } from '../localVaultBackups';
 import { getCredentialProtectionAvailability } from '../../infrastructure/services/credentialProtection';
@@ -515,8 +516,9 @@ export function AppSideEffects() {
   // on unrelated App-level state changes (which would churn the debounced
   // auto-sync useEffect dep chain).
   const handleApplySyncPayload = useCallback(
-    (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline) =>
+    (payload: SyncPayload, aiSessionBaseline?: AiSessionSyncBaseline, restoreScope?: RestoreBarrierScope) =>
       applyProtectedSyncPayload({
+        restoreScope,
         buildPreApplyPayload: () => buildCurrentSyncPayload(),
         prepareApply: () =>
           prepareSyncPayloadApply(payload, {
@@ -538,8 +540,9 @@ export function AppSideEffects() {
   );
 
   const handleApplyConvergentSyncPayload = useCallback(
-    (payload: SyncPayload, commitReplica: () => Promise<void>, aiSessionBaseline?: AiSessionSyncBaseline) =>
+    (payload: SyncPayload, commitReplica: () => Promise<void>, aiSessionBaseline?: AiSessionSyncBaseline, restoreScope?: RestoreBarrierScope) =>
       applyProtectedSyncPayload({
+        restoreScope,
         buildPreApplyPayload: () => buildCurrentSyncPayload(),
         prepareApply: async () => {
           const portable = stripSyncPayloadEncryptedCredentials(payload);

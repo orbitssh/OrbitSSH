@@ -501,7 +501,7 @@ export const zhTWAiMessages: Messages = {
   'ai.externalMcp.http.clientHost.placeholder': '172.22.0.1',
   'ai.externalMcp.http.clientHostRequired': '請填用戶端要連線的 IP。0.0.0.0 不是可連線的位址。',
   'ai.externalMcp.http.invalidClientHost': '用戶端位址必須是可連線的 IP，不能是 0.0.0.0 或 ::。',
-  'ai.externalMcp.http.warning': '監聽 127.0.0.1 以外的位址，會讓能連到這台電腦的其他裝置使用對外 MCP。請保管 bearer token，不要把這個連接埠暴露到公開網路。',
+  'ai.externalMcp.http.warning': '監聽 127.0.0.1 以外的位址會向能存取此位址的其他裝置開放對外 MCP。HTTP 未加密，bearer token、命令和結果都可能被攔截。請優先使用 localhost 或 WSL 專用虛擬網路介面卡，切勿將此連接埠暴露到公開網路。',
   'ai.externalMcp.http.url': 'URL',
   'ai.externalMcp.http.token': 'Bearer token',
   'ai.externalMcp.http.regenerate': '重新產生',

@@ -1,4 +1,5 @@
 import { editorSftpWrite, type EditorSftpWrite } from "./editorSftpBridge";
+import { fingerprintSavedEditorText } from "./editorFileVersion";
 import { editorTabStore, type EditorTabId, type EditorTabStore } from "./editorTabStore";
 import {
   createTextEditorSaveCoordinator,
@@ -28,27 +29,30 @@ export const createEditorTabSaveService = ({
     const existing = coordinators.get(id);
     if (existing) return existing;
 
+    let nextSourceHash: string | undefined;
     const coordinator = createTextEditorSaveCoordinator({
       onSave: async (content) => {
         const tab = store.getTab(id);
         if (!tab) throw new Error("Editor tab closed before save completed");
+        nextSourceHash = tab.fileVersion ? await fingerprintSavedEditorText(content, tab.fileVersion.sourceIsLocal) : undefined;
         const liveConnectionId = await write(
           tab.sessionId,
           tab.hostId,
           tab.remotePath,
           content,
-          undefined,
+          tab.fileVersion?.filenameEncoding,
           tab.sftpTabId,
+          tab.fileVersion?.sourceHash,
         );
         if (liveConnectionId !== tab.sessionId) {
-          store.remapSessionId(tab.sessionId, liveConnectionId);
+          throw new Error("Editor connection changed unexpectedly; check the remote file before retrying.");
         }
       },
       onSaveStart: () => {
         store.setSavingState(id, "saving");
       },
       onSaveSuccess: (content) => {
-        store.markSaved(id, content);
+        store.markSaved(id, content, nextSourceHash);
       },
       onSaveError: (error) => {
         store.setSavingState(id, "error", formatSaveError(error));

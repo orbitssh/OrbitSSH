@@ -623,55 +623,76 @@ function createAppLockController({
 
   async function configureAlternateWorkspace(input = {}) {
     let outcome = { ok: true };
-    await mutateSettings(async (current) => {
-      if (!canConfigureAlternateWorkspace()) {
-        outcome = { ok: false, error: "unavailable" };
-        return null;
-      }
-      const verified = await verifyCurrentPassword(current, input.currentPassword);
-      if (verified !== true) {
-        outcome = verified;
-        return null;
-      }
-      if (input.password == null) {
-        if (input.cloud?.action === "none") {
-          try {
-            await alternateWorkspace.prepareCloudAction?.(input.cloud);
-          } catch {
-            outcome = { ok: false, error: "cloud" };
-            return null;
-          }
-          if (!canConfigureAlternateWorkspace()) {
-            outcome = { ok: false, error: "unavailable" };
-            return null;
-          }
+    let cloudAttempted = false;
+    const cloudUncertain = () => {
+      // Do not log a ticket, password, endpoint, response body or raw error.
+      // The server may have applied a change that local settings did not.
+      console.warn("[OrbitSSH] Cloud protection configuration state is uncertain; local reconciliation is required.");
+      outcome = { ok: false, error: "cloud-state-uncertain" };
+      return null;
+    };
+    try {
+      await mutateSettings(async (current) => {
+        if (!canConfigureAlternateWorkspace()) {
+          outcome = { ok: false, error: "unavailable" };
+          return null;
         }
-        return { ...current, slots: blankSlots() };
-      }
-      if (typeof input.password !== "string" || input.password.length < 8 || input.password.length > 4096) {
-        outcome = { ok: false, error: "length" };
-        return null;
-      }
-      if (input.password === input.currentPassword) {
-        outcome = { ok: false, error: "password-conflict" };
-        return null;
-      }
-      let cloudTicket;
-      try {
-        cloudTicket = await alternateWorkspace.prepareCloudAction?.(input.cloud);
-      } catch {
-        outcome = { ok: false, error: "cloud" };
-        return null;
-      }
-      const slots = await createWorkspaceSlots(input.currentPassword, input.password, {
-        remove: input.removeLocal === true, cloudTicket,
+        const verified = await verifyCurrentPassword(current, input.currentPassword);
+        if (verified !== true) {
+          outcome = verified;
+          return null;
+        }
+        if (input.cloud && typeof alternateWorkspace.prepareCloudAction !== "function") {
+          outcome = { ok: false, error: "cloud" };
+          return null;
+        }
+        if (input.password == null) {
+          if (input.cloud?.action === "none") {
+            cloudAttempted = typeof alternateWorkspace.prepareCloudAction === "function";
+            try {
+              await alternateWorkspace.prepareCloudAction?.(input.cloud);
+            } catch {
+              return cloudUncertain();
+            }
+            if (!canConfigureAlternateWorkspace()) {
+              if (cloudAttempted) return cloudUncertain();
+              outcome = { ok: false, error: "unavailable" };
+              return null;
+            }
+          }
+          return { ...current, slots: blankSlots() };
+        }
+        if (typeof input.password !== "string" || input.password.length < 8 || input.password.length > 4096) {
+          outcome = { ok: false, error: "length" };
+          return null;
+        }
+        if (input.password === input.currentPassword) {
+          outcome = { ok: false, error: "password-conflict" };
+          return null;
+        }
+        let cloudTicket;
+        cloudAttempted = Boolean(input.cloud && typeof alternateWorkspace.prepareCloudAction === "function");
+        try {
+          cloudTicket = await alternateWorkspace.prepareCloudAction?.(input.cloud);
+        } catch {
+          if (cloudAttempted) return cloudUncertain();
+          outcome = { ok: false, error: "cloud" };
+          return null;
+        }
+        const slots = await createWorkspaceSlots(input.currentPassword, input.password, {
+          remove: input.removeLocal === true, cloudTicket,
+        });
+        if (!canConfigureAlternateWorkspace()) {
+          if (cloudAttempted) return cloudUncertain();
+          outcome = { ok: false, error: "unavailable" };
+          return null;
+        }
+        return { ...current, slots };
       });
-      if (!canConfigureAlternateWorkspace()) {
-        outcome = { ok: false, error: "unavailable" };
-        return null;
-      }
-      return { ...current, slots };
-    });
+    } catch (error) {
+      if (!cloudAttempted) throw error;
+      cloudUncertain();
+    }
     return outcome;
   }
 

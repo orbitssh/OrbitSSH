@@ -99,15 +99,21 @@ test("cloud ticket persists immediately on handoff write across mid-switch inter
   cancelled.cancel();
   assert.deepEqual(listPendingWorkspaceProtections(paths), []);
 
-  // 4. Corrupt .protection files are cleaned up while valid ones remain intact.
+  // 4. A corrupt record is not proof of an executed ticket. Preserve it and
+  // block sync until it can be safely recovered.
   const validId = enqueuePendingWorkspaceProtection(paths, ticketA);
   assert.ok(validId);
   const corruptFile = path.join(paths.handoffs, `${"0".repeat(48)}.protection`);
   fs.writeFileSync(corruptFile, "{bad json", { mode: 0o600 });
 
-  const pending = listPendingWorkspaceProtections(paths);
-  assert.deepEqual(pending, [{ id: validId, ticket: ticketA }]);
-  assert.equal(fs.existsSync(corruptFile), false);
+  assert.throws(() => listPendingWorkspaceProtections(paths), { code: "ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE" });
+  assert.equal(fs.readFileSync(corruptFile, "utf8"), "{bad json");
+  assert.equal(fs.existsSync(path.join(paths.handoffs, `${validId}.protection`)), true);
+  fs.writeFileSync(corruptFile, JSON.stringify({ ticket: ticketB }), { mode: 0o600 });
+  assert.deepEqual(listPendingWorkspaceProtections(paths), [
+    { id: "0".repeat(48), ticket: ticketB },
+    { id: validId, ticket: ticketA },
+  ]);
 });
 
 test("writeWorkspaceHandoff persists .protection before the handoff record and recovers orphaned handoffs", (t) => {
@@ -148,4 +154,59 @@ test("writeWorkspaceHandoff persists .protection before the handoff record and r
   removePendingWorkspaceProtection(paths, orphanId);
   assert.equal(fs.existsSync(orphanPath), false);
   assert.deepEqual(listPendingWorkspaceProtections(paths), []);
+});
+
+test("missing queue is empty but directory, ticket and orphan IO failures retain originals", (t) => {
+  const paths = fixture(t);
+  assert.deepEqual(listPendingWorkspaceProtections(paths), []);
+  const ticket = "r".repeat(43);
+  const id = enqueuePendingWorkspaceProtection(paths, ticket);
+  const file = path.join(paths.handoffs, `${id}.protection`);
+  const denied = () => Object.assign(new Error("fixture denied"), { code: "EACCES" });
+  const origList = fs.readdirSync;
+  fs.readdirSync = function(p, ...args) {
+    if (p === paths.handoffs) throw denied();
+    return origList.call(this, p, ...args);
+  };
+  try {
+    assert.throws(() => listPendingWorkspaceProtections(paths), { code: "ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE" });
+  } finally { fs.readdirSync = origList; }
+  const origOpen = fs.openSync;
+  fs.openSync = function(p, ...args) {
+    if (p === file) throw denied();
+    return origOpen.call(this, p, ...args);
+  };
+  try {
+    assert.throws(() => listPendingWorkspaceProtections(paths), { code: "ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE" });
+  } finally { fs.openSync = origOpen; }
+  assert.deepEqual(listPendingWorkspaceProtections(paths), [{ id, ticket }]);
+  const orphan = path.join(paths.handoffs, "f".repeat(48));
+  fs.writeFileSync(orphan, "{broken", { mode: 0o600 });
+  assert.throws(() => listPendingWorkspaceProtections(paths), { code: "ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE" });
+  assert.equal(fs.readFileSync(orphan, "utf8"), "{broken");
+});
+
+test("handoff retains its intact ticket if a duplicate protection record is damaged", (t) => {
+  const paths = fixture(t);
+  const ticket = "g".repeat(43);
+  const { arg, protectionId } = writeWorkspaceHandoff(paths, { cloudTicket: ticket });
+  const record = path.join(paths.handoffs, protectionId);
+  const pending = path.join(paths.handoffs, `${protectionId}.protection`);
+  fs.writeFileSync(pending, "{broken");
+  assert.throws(() => consumeWorkspaceHandoff(paths, [arg]), { code: "ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE" });
+  assert.equal(JSON.parse(fs.readFileSync(record, "utf8")).cloudTicket, ticket);
+  assert.equal(fs.readFileSync(pending, "utf8"), "{broken");
+  fs.writeFileSync(pending, JSON.stringify({ ticket }));
+  assert.equal(consumeWorkspaceHandoff(paths, [arg]).cloudTicket, ticket);
+  assert.deepEqual(listPendingWorkspaceProtections(paths), [{ id: protectionId, ticket }]);
+});
+
+test("expired legacy handoff queues its valid cloud ticket before discarding the launch", (t) => {
+  const paths = fixture(t);
+  const id = "b".repeat(48), ticket = "l".repeat(43);
+  fs.mkdirSync(paths.handoffs, { mode: 0o700 });
+  fs.writeFileSync(path.join(paths.handoffs, id), JSON.stringify({ created: 10, cloudTicket: ticket }), { mode: 0o600 });
+  assert.equal(consumeWorkspaceHandoff(paths, [`--workspace-handoff=${id}`], 6 * 60 * 1000), null);
+  assert.deepEqual(listPendingWorkspaceProtections(paths), [{ id, ticket }]);
+  assert.equal(fs.existsSync(path.join(paths.primary, "example-vault")), true);
 });

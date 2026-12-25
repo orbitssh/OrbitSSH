@@ -23,10 +23,11 @@ import {
 } from "../../../application/state/sftp/downloadLocation";
 import { reportSftpUploadResults } from "../reportSftpUploadResults";
 import { editorTabStore } from "../../../application/state/editorTabStore";
+import { fingerprintEditorBytes, fingerprintSavedEditorText } from "../../../application/state/editorFileVersion";
 import { popOutEditorTab } from "../../../application/state/editorWindowClient";
 import { toEditorTabId, activeTabStore } from "../../../application/state/activeTabStore";
 import type { TextEditorModalSnapshot } from "../../TextEditorModal";
-import type { UseSftpViewFileOpsParams, UseSftpViewFileOpsResult } from "./useSftpViewFileOps.types";
+import type { BoundTextEditorTarget, UseSftpViewFileOpsParams, UseSftpViewFileOpsResult } from "./useSftpViewFileOps.types";
 import { assertSftpFileFitsBuiltinEditor } from "../sftpEditorFileLimits";
 import type { PackedDownloadRequest } from "../../../application/state/sftp/useSftpTransfers.types";
 import { createSftpArchiveForPane } from "../../../application/state/sftp/createSftpArchive";
@@ -69,15 +70,8 @@ export const useSftpViewFileOps = ({
   } | null>(null);
 
   const [showTextEditor, setShowTextEditor] = useState(false);
-  const [textEditorTarget, setTextEditorTarget] = useState<{
-    file: SftpFileEntry;
-    side: "left" | "right";
-    fullPath: string;
-    /** Host ID at the time the file was opened, to prevent saving to wrong host.
-     * Uses hostId (not connectionId) because auto-reconnect after a transient
-     * disconnect generates a fresh connectionId for the same endpoint. */
-    hostId?: string;
-  } | null>(null);
+  const [textEditorTarget, setTextEditorTarget] = useState<BoundTextEditorTarget | null>(null);
+  const openEditorRequest = useRef(0);
   const [textEditorContent, setTextEditorContent] = useState("");
   const [loadingTextContent, setLoadingTextContent] = useState(false);
 
@@ -126,20 +120,36 @@ export const useSftpViewFileOps = ({
 
       const resolvedFullPath = fullPath ?? sftpRef.current.joinPath(pane.connection.currentPath, file.name);
 
+      const connection = pane.connection;
+      const request = ++openEditorRequest.current;
       try {
         assertSftpFileFitsBuiltinEditor(file.size);
         setLoadingTextContent(true);
-        setTextEditorTarget({ file, side, fullPath: resolvedFullPath, hostId: pane.connection.hostId });
-
-        const content = await sftpRef.current.readTextFile(side, resolvedFullPath);
-
-        setTextEditorContent(content);
+        // Read exact bytes and bind the edit to the actual connection and
+        // filename encoding, not the mutable saved host id or active pane.
+        const bytes = await sftpRef.current.readBinaryFile(side, resolvedFullPath);
+        assertSftpFileFitsBuiltinEditor(bytes.byteLength);
+        const sourceHash = await fingerprintEditorBytes(bytes);
+        if (request !== openEditorRequest.current) return;
+        const currentPane = side === "left" ? sftpRef.current.leftPane : sftpRef.current.rightPane;
+        if (currentPane.connection?.id !== connection.id || currentPane.filenameEncoding !== pane.filenameEncoding) {
+          throw new Error("SFTP connection changed while opening the file. Reopen it on the intended connection.");
+        }
+        const bound: BoundTextEditorTarget = {
+          file, side, fullPath: resolvedFullPath,
+          hostId: connection.hostId, connectionId: connection.id, sftpTabId: pane.id,
+          fileVersion: { sourceHash, sourceIsLocal: connection.isLocal === true, filenameEncoding: pane.filenameEncoding },
+        };
+        textEditorTargetRef.current = bound;
+        setTextEditorTarget(bound);
+        setTextEditorContent(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
         setShowTextEditor(true);
       } catch (e) {
+        if (request !== openEditorRequest.current) return;
         toast.error(e instanceof Error ? e.message : "Failed to load file", "SFTP");
         setTextEditorTarget(null);
       } finally {
-        setLoadingTextContent(false);
+        if (request === openEditorRequest.current) setLoadingTextContent(false);
       }
     },
     [sftpRef],
@@ -225,24 +235,16 @@ export const useSftpViewFileOps = ({
       const target = textEditorTargetRef.current;
       if (!target) return;
 
-      // Verify the SFTP connection hasn't switched to a different host.
-      // We check hostId (not connectionId) because auto-reconnect after a
-      // transient disconnect generates a fresh connectionId for the same
-      // endpoint.  The auto-connect effect in SftpSidePanel blocks
-      // host-switching while the editor is open, so a hostId mismatch here
-      // reliably indicates a genuinely different endpoint.
-      const currentPane = target.side === "left"
-        ? sftpRef.current.leftPane
-        : sftpRef.current.rightPane;
-      if (target.hostId && currentPane.connection?.hostId !== target.hostId) {
-        throw new Error("SFTP connection changed while editing — file not saved to prevent writing to wrong host");
-      }
-
-      await sftpRef.current.writeTextFile(
-        target.side,
-        target.fullPath,
-        content,
+      const nextSourceHash = await fingerprintSavedEditorText(content, target.fileVersion.sourceIsLocal);
+      await sftpRef.current.writeTextFileByConnection(
+        target.connectionId, target.hostId, target.fullPath, content,
+        target.fileVersion.filenameEncoding, target.sftpTabId, target.fileVersion.sourceHash,
       );
+      if (textEditorTargetRef.current === target) {
+        const next = { ...target, fileVersion: { ...target.fileVersion, sourceHash: nextSourceHash } };
+        textEditorTargetRef.current = next;
+        setTextEditorTarget(next);
+      }
     },
     [sftpRef],
   );
@@ -250,19 +252,16 @@ export const useSftpViewFileOps = ({
   const handlePromoteToTab = useCallback((snapshot: TextEditorModalSnapshot) => {
     const target = textEditorTargetRef.current;
     if (!target) return;
-    const pane = target.side === "left" ? sftpRef.current.leftPane : sftpRef.current.rightPane;
-    const connection = pane.connection;
-    if (!connection || !target.hostId) return;
-
     const editorId = promoteModalSnapshot({
-      sessionId: connection.id,
-      sftpTabId: pane.id,
+      sessionId: target.connectionId,
+      sftpTabId: target.sftpTabId,
       hostId: target.hostId,
       remotePath: target.fullPath,
       fileName: target.file.name,
       languageId: snapshot.languageId || getLanguageId(target.fullPath),
       content: snapshot.content,
       baselineContent: snapshot.baselineContent,
+      fileVersion: target.fileVersion,
       wordWrap: snapshot.wordWrap,
       viewState: snapshot.viewState,
     });
@@ -281,24 +280,21 @@ export const useSftpViewFileOps = ({
     setShowTextEditor(false);
     setTextEditorTarget(null);
     setTextEditorContent("");
-  }, [sftpRef]);
+  }, []);
 
   const handlePopOut = useCallback((snapshot: TextEditorModalSnapshot) => {
     const target = textEditorTargetRef.current;
     if (!target) return;
-    const pane = target.side === "left" ? sftpRef.current.leftPane : sftpRef.current.rightPane;
-    const connection = pane.connection;
-    if (!connection || !target.hostId) return;
-
     const editorId = promoteModalSnapshot({
-      sessionId: connection.id,
-      sftpTabId: pane.id,
+      sessionId: target.connectionId,
+      sftpTabId: target.sftpTabId,
       hostId: target.hostId,
       remotePath: target.fullPath,
       fileName: target.file.name,
       languageId: snapshot.languageId || getLanguageId(target.fullPath),
       content: snapshot.content,
       baselineContent: snapshot.baselineContent,
+      fileVersion: target.fileVersion,
       wordWrap: snapshot.wordWrap,
       viewState: snapshot.viewState,
     });
@@ -309,7 +305,7 @@ export const useSftpViewFileOps = ({
       setTextEditorTarget(null);
       setTextEditorContent("");
     });
-  }, [sftpRef]);
+  }, []);
 
   const onEditFileLeft = useCallback(
     (file: SftpFileEntry, fullPath?: string) => handleEditFileForSide("left", file, fullPath),

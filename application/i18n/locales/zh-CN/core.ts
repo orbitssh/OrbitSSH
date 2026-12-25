@@ -256,6 +256,7 @@ export const zhCNCoreMessages: Messages = {
   'settings.appLock.workspace.hideUnlimited': '直到管理员解除',
   'settings.appLock.workspace.cloudPurgeDescription': '联网后会删除该账号的新客户端云备份，删除后无法恢复。',
   'settings.appLock.workspace.cloudUnavailable': '云端处置未保存，请检查 OrbitSSH 云连接和订阅。',
+  'settings.appLock.workspace.cloudStateUncertain': '云端处置与本地锁定设置可能不一致。请重新解锁、配置并验证云端处置，在确认前不要依赖此功能。',
   'settings.appLock.title': '应用锁定',
   'settings.appLock.description': '在 OrbitSSH 打开、长时间无操作或手动锁定后，要求输入本地锁定密码。',
   'settings.appLock.setupTitle': '设置锁定密码',

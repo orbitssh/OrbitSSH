@@ -1623,6 +1623,7 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
   delete fastPutOptions.commitPromotion;
   delete fastPutOptions.runCancelablePreflight;
   delete fastPutOptions.allowInPlaceFallback;
+  delete fastPutOptions.requireSafeStaging;
   delete fastPutOptions.stagedPath;
   delete fastPutOptions.backupPath;
   delete fastPutOptions.preserveStageOnUploadError;
@@ -1690,6 +1691,9 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
   };
 
   if (plan.writeInPlace) {
+    if (options.requireSafeStaging) {
+      throw new Error("Cannot safely stage this remote destination; the existing file was not written.");
+    }
     return uploadDirect();
   }
 
@@ -1818,12 +1822,28 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
           ));
         assertCanPromote();
       }
-      commitPromotion();
-      backupCleanupWarning = await renameRemotePath(client, encodedStagedPath, encodedPath, encodedBackupPath, {
-        stagePath: stagedLogical,
-        backupPath: backupLogical,
-        finalPath: remotePath,
-      }, { allowBackupCleanupWarning: true });
+      if (options.requireSafeStaging) {
+        // Never move the original aside or write into it for a safe replacement.
+        const sftp = await requireSftpChannel(client);
+        assertCanPromote();
+        if (plan.destinationExisted !== true && plan.destinationExisted !== false) {
+          throw new Error("Cannot safely determine remote destination existence.");
+        }
+        commitPromotion();
+        try {
+          if (plan.destinationExisted === true) await posixRenameAsync(sftp, encodedStagedPath, encodedPath);
+          else await client.rename(encodedStagedPath, encodedPath);
+        } catch (error) {
+          throw new Error("Safe remote publication was not acknowledged. Refresh the destination before retrying.", { cause: error });
+        }
+      } else {
+        commitPromotion();
+        backupCleanupWarning = await renameRemotePath(client, encodedStagedPath, encodedPath, encodedBackupPath, {
+          stagePath: stagedLogical,
+          backupPath: backupLogical,
+          finalPath: remotePath,
+        }, { allowBackupCleanupWarning: true });
+      }
     }
     return { staged: true, ...(backupCleanupWarning ? { warning: backupCleanupWarning } : {}) };
   } catch (err) {

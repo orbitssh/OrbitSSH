@@ -104,7 +104,10 @@ function removeUnreferencedManagedKey(vault, keyId) {
     const value = stack.pop();
     if (value === keyId) return;
     if (value && typeof value === "object") {
-      for (const child of Object.values(value)) stack.push(child);
+      for (const [field, child] of Object.entries(value)) {
+        if (field === keyId) return;
+        stack.push(child);
+      }
     }
   }
   vault.keys.splice(vault.keys.indexOf(managed), 1);

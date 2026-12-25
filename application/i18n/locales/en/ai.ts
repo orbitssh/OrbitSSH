@@ -502,7 +502,7 @@ export const enAiMessages: Messages = {
   'ai.externalMcp.http.clientHost.placeholder': '172.22.0.1',
   'ai.externalMcp.http.clientHostRequired': 'Enter the IP clients should connect to. 0.0.0.0 is not a reachable address.',
   'ai.externalMcp.http.invalidClientHost': 'Client address must be a reachable IP, not 0.0.0.0 or ::.',
-  'ai.externalMcp.http.warning': 'Listening beyond 127.0.0.1 exposes External MCP to other machines that can reach this address. Keep the bearer token private and do not publish this port.',
+  'ai.externalMcp.http.warning': 'Listening beyond 127.0.0.1 exposes External MCP to other reachable devices. HTTP is not encrypted: the bearer token, commands and results may be intercepted. Prefer localhost or a private WSL virtual interface; never expose this port to the public internet.',
   'ai.externalMcp.http.url': 'URL',
   'ai.externalMcp.http.token': 'Bearer token',
   'ai.externalMcp.http.regenerate': 'Regenerate',

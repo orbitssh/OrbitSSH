@@ -501,7 +501,7 @@ export const ruAiMessages: Messages = {
   'ai.externalMcp.http.clientHost.placeholder': '172.22.0.1',
   'ai.externalMcp.http.clientHostRequired': 'Укажите IP, к которому должны подключаться клиенты. 0.0.0.0 недоступен для подключения.',
   'ai.externalMcp.http.invalidClientHost': 'Адрес клиента должен быть доступным IP, а не 0.0.0.0 или ::.',
-  'ai.externalMcp.http.warning': 'Прослушивание не только 127.0.0.1 открывает External MCP другим машинам, которые могут достичь этого адреса. Храните bearer token в секрете и не публикуйте этот порт.',
+  'ai.externalMcp.http.warning': 'Прослушивание адресов за пределами 127.0.0.1 открывает External MCP другим доступным устройствам. HTTP не шифруется: bearer token, команды и результаты могут быть перехвачены. Предпочитайте localhost или частный виртуальный интерфейс WSL; не открывайте этот порт в Интернете.',
   'ai.externalMcp.http.url': 'URL',
   'ai.externalMcp.http.token': 'Токен Bearer',
   'ai.externalMcp.http.regenerate': 'Создать заново',

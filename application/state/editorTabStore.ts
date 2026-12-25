@@ -3,6 +3,7 @@ import type * as Monaco from "monaco-editor";
 
 import { activeTabStore, fromEditorTabId, isEditorTabId } from "./activeTabStore";
 import type { EditorTabPlacement, EditorWindowTabSnapshot } from "./editorWindowTypes";
+import type { EditorFileVersion } from "./editorFileVersion";
 
 // POSIX-style normalization: collapse "/./" and duplicate slashes, not ".." (remote paths
 // may contain semantic ".." segments we don't want to resolve client-side).
@@ -30,6 +31,7 @@ export interface EditorTab {
   languageId: string;
   content: string;
   baselineContent: string;
+  fileVersion?: EditorFileVersion;
   wordWrap: boolean;
   viewState: Monaco.editor.ICodeEditorViewState | null;
   savingState: EditorSavingState;
@@ -77,7 +79,7 @@ export class EditorTabStore {
     if (fromSessionId === toSessionId) return;
     let changed = false;
     this.tabs = this.tabs.map((tab) => {
-      if (tab.sessionId !== fromSessionId) return tab;
+      if (tab.sessionId !== fromSessionId || tab.fileVersion) return tab;
       changed = true;
       return { ...tab, sessionId: toSessionId };
     });
@@ -115,6 +117,9 @@ export class EditorTabStore {
     const existing = existingById ?? this.tabs.find(
       (t) => t.sessionId === snapshot.sessionId && normalizePath(t.remotePath) === normalized,
     );
+    if (existing?.fileVersion && existing.sessionId !== snapshot.sessionId) {
+      throw new Error("Editor connection changed; refusing to rebind an existing file edit.");
+    }
     const next: Partial<EditorTab> = {
       sessionId: snapshot.sessionId,
       sftpTabId: snapshot.sftpTabId,
@@ -125,6 +130,7 @@ export class EditorTabStore {
       languageId: snapshot.languageId,
       content: placement === "window" ? "" : snapshot.content,
       baselineContent: placement === "window" ? "" : snapshot.baselineContent,
+      fileVersion: snapshot.fileVersion,
       wordWrap: snapshot.wordWrap,
       viewState: placement === "window" ? null : snapshot.viewState as EditorTab["viewState"],
       placement,
@@ -151,6 +157,7 @@ export class EditorTabStore {
       languageId: snapshot.languageId,
       content: next.content ?? "",
       baselineContent: next.baselineContent ?? "",
+      fileVersion: next.fileVersion,
       wordWrap: snapshot.wordWrap,
       viewState: (next.viewState ?? null) as EditorTab["viewState"],
       savingState: "idle",
@@ -171,14 +178,15 @@ export class EditorTabStore {
     this.patch(id, { content, viewState });
   };
 
-  markSaved = (id: EditorTabId, newBaseline: string) => {
+  markSaved = (id: EditorTabId, newBaseline: string, nextSourceHash?: string) => {
     const tab = this.getTab(id);
+    const fileVersion = nextSourceHash && tab?.fileVersion ? { ...tab.fileVersion, sourceHash: nextSourceHash } : tab?.fileVersion;
     if (tab?.placement === "window") {
-      // Only the detached renderer has the current content. Wait for its dirty report.
-      this.patch(id, { savingState: "idle", saveError: null });
+      // Only the detached renderer has the current content. Keep the confirmed version for subsequent saves.
+      this.patch(id, { fileVersion, savingState: "idle", saveError: null });
       return;
     }
-    this.patch(id, { baselineContent: newBaseline, savingState: "idle", saveError: null });
+    this.patch(id, { baselineContent: newBaseline, fileVersion, savingState: "idle", saveError: null });
   };
 
   setWordWrap = (id: EditorTabId, value: boolean) => {
@@ -259,6 +267,7 @@ export class EditorTabStore {
     languageId: string;
     content: string;
     baselineContent: string;
+    fileVersion?: EditorFileVersion;
     wordWrap: boolean;
     viewState: Monaco.editor.ICodeEditorViewState | null;
     placement?: EditorTabPlacement;
@@ -277,6 +286,7 @@ export class EditorTabStore {
       this.patch(existing.id, {
         content: snapshot.content,
         baselineContent: snapshot.baselineContent,
+        fileVersion: snapshot.fileVersion,
         wordWrap: snapshot.wordWrap,
         viewState: snapshot.viewState,
         placement: snapshot.placement ?? existing.placement ?? "tab",
@@ -296,6 +306,7 @@ export class EditorTabStore {
       languageId: snapshot.languageId,
       content: snapshot.content,
       baselineContent: snapshot.baselineContent,
+      fileVersion: snapshot.fileVersion,
       wordWrap: snapshot.wordWrap,
       viewState: snapshot.viewState,
       savingState: "idle",

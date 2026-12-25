@@ -87,6 +87,11 @@ function createExternalMcpController(options = {}) {
   let discoveryFilePath = null;
   let enabled = false;
   let redaction = { enabled: false, redactPrivateIps: false, cidrs: [], patterns: [] };
+  // Revision belongs to the main process, not to any one renderer window.
+  let privacyRevision = 0;
+  let privacyConfigured = false;
+  let privacyRequiresApply = false;
+  let privacyWriteId = null;
   let state = "disabled";
   let error = null;
   let mode = EXTERNAL_MCP_MODE_TEMPORARY;
@@ -325,6 +330,8 @@ function createExternalMcpController(options = {}) {
       error,
       http: buildHttpStatus(),
       redaction,
+      privacyRevision,
+      privacyWriteId,
     };
   }
 
@@ -551,16 +558,46 @@ function createExternalMcpController(options = {}) {
     return result;
   }
 
+  function invalidatePrivacyPolicy() {
+    getAiPrivacyService().invalidateConfiguration();
+    privacyRevision++;
+    privacyRequiresApply = true;
+    privacyWriteId = null;
+  }
+
+  function privacyConflict() {
+    return { ...buildStatus(), ok: false, privacyConflict: true, error: "AI privacy settings changed. Review and apply the current settings." };
+  }
+
   function setConfig(config = {}) {
     if (config.redaction !== undefined) {
+      // Automatic startup/enable reconciliation may initialize a policy, but
+      // cannot overwrite a newer user Apply or reopen an invalidated policy.
+      if (config.privacyExpectedRevision !== undefined && config.privacyExpectedRevision !== privacyRevision) {
+        return privacyConflict();
+      }
+      if (config.privacyInvalidateWriteId !== undefined && config.privacyInvalidateWriteId !== privacyWriteId) {
+        return privacyConflict();
+      }
+      if (config.privacyWriteId !== undefined &&
+          (typeof config.privacyWriteId !== "string" || !/^[a-f0-9-]{36}$/i.test(config.privacyWriteId))) {
+        return privacyConflict();
+      }
       let nextRedaction;
       try {
         nextRedaction = normalizeRedactionConfig(config.redaction);
       } catch {
-        if (config.redaction === null) getAiPrivacyService().invalidateConfiguration();
+        if (config.redaction === null || config.privacyReconcile === true) invalidatePrivacyPolicy();
         return { ...buildStatus(), ok: false, error: "Invalid privacy rules. Check CIDRs and regular expressions." };
       }
-      if (JSON.stringify(nextRedaction) !== JSON.stringify(redaction)) {
+      const changed = JSON.stringify(nextRedaction) !== JSON.stringify(redaction);
+      if (config.privacyReconcile === true && (privacyRequiresApply || (privacyConfigured && changed))) {
+        // An irreconcilable persisted/main mismatch is not a usable policy.
+        // Invalidate rather than quietly permitting a request under old rules.
+        if (!privacyRequiresApply) invalidatePrivacyPolicy();
+        return privacyConflict();
+      }
+      if (changed) {
         const previousRedaction = redaction;
         redaction = nextRedaction;
         try {
@@ -571,6 +608,12 @@ function createExternalMcpController(options = {}) {
         }
       }
       getAiPrivacyService().configure(nextRedaction);
+      if (!privacyConfigured || config.privacyReconcile !== true) {
+        privacyRevision++;
+        privacyWriteId = config.privacyWriteId ?? null;
+      }
+      privacyConfigured = true;
+      privacyRequiresApply = false;
     }
     const nextMode = config.mode == null ? mode : normalizeMode(config.mode);
     const nextIdleTimeoutMinutes = config.idleTimeoutMinutes == null
@@ -783,7 +826,13 @@ function createExternalMcpController(options = {}) {
       const status = setConfig(payload || {});
       if (!status.ok) return status;
       await whenHttpSettled();
-      return getStatus();
+      // Preserve the revision/id of this exact write even if another window
+      // applied settings while the HTTP listener settled.
+      return {
+        ...getStatus(),
+        privacyAppliedRevision: status.privacyRevision,
+        privacyAppliedWriteId: status.privacyWriteId,
+      };
     });
     ipcMain.handle("netcatty:external-mcp:get-universal-setup-prompt", async (event) => {
       if (!guard(event)) return { ok: false, error: "Unauthorized IPC sender" };

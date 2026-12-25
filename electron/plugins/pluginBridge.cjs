@@ -989,19 +989,47 @@ function registerPluginBridge(ipcMain, options) {
     return { applied: true, count: entries.length, entries };
   });
 
+  const syncOwner = (providerId) => {
+    const providers = extensionProviderService?.listProviders?.({ kind: "sync" });
+    const match = Array.isArray(providers) ? providers.find(entry => entry?.provider?.id === providerId || entry?.id === providerId) : null;
+    return typeof match?.pluginId === "string" ? match.pluginId : null;
+  };
+  const beginSyncUse = (event, payload, method) => {
+    const pluginId = syncOwner(payload?.providerId);
+    if (!pluginId || typeof secretStore?.beginSyncUse !== "function") return () => {};
+    return secretStore.beginSyncUse(pluginId, payload.providerId, String(event.sender.id), {
+      credentialRef: payload.credentialRef ?? (payload.credential?.kind === "secret" ? payload.credential.id : undefined),
+      operationId: payload.stagingOperationId,
+    }, method);
+  };
+  const assertStagingOperation = (operationId) => {
+    if (typeof operationId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(operationId)) {
+      throw new TypeError("Sync credential transaction ID is invalid");
+    }
+    return operationId;
+  };
   const runSyncProvider = (channel, methodName) => {
     ipcMain.handle(channel, async (event, payload) => runExtensionRequest(event, payload, async (signal) => {
       if (!extensionProviderService) throw new Error("Plugin sync Providers are unavailable");
       const method = extensionProviderService[methodName];
       if (typeof method !== "function") throw new Error(`Plugin sync method missing: ${methodName}`);
-      if (methodName === "connectSync" && typeof secretStore?.reconcileSyncStaging === "function") {
-        const providers = extensionProviderService.listProviders({ kind: "sync" });
-        const match = Array.isArray(providers) ? providers.find(entry => entry?.provider?.id === payload?.providerId || entry?.id === payload?.providerId) : null;
-        if (typeof match?.pluginId === "string") {
-          secretStore.reconcileSyncStaging(match.pluginId, payload.providerId, payload.credential, String(event.sender.id));
-        }
+      const pluginId = syncOwner(payload?.providerId);
+      const actor = String(event.sender.id);
+      const operationId = payload?.stagingOperationId;
+      if (operationId !== undefined) assertStagingOperation(operationId);
+      const isConnect = methodName === "connectSync" && pluginId;
+      if (isConnect && typeof secretStore?.reconcileSyncStaging === "function") {
+        secretStore.reconcileSyncStaging(pluginId, payload.providerId, payload.credential, actor, operationId);
       }
-      return method.call(extensionProviderService, payload ?? {}, { signal });
+      const release = beginSyncUse(event, payload, methodName);
+      try {
+        const result = await method.call(extensionProviderService, payload ?? {}, { signal });
+        if (isConnect) secretStore?.completeSyncValidation?.(pluginId, payload.providerId, actor, operationId, true);
+        return result;
+      } catch (error) {
+        if (isConnect) secretStore?.completeSyncValidation?.(pluginId, payload.providerId, actor, operationId, false);
+        throw error;
+      } finally { release(); }
     }));
   };
 
@@ -1016,8 +1044,10 @@ function registerPluginBridge(ipcMain, options) {
     if (!extensionProviderService) throw new Error("Plugin sync Providers are unavailable");
     const requestId = payload?.requestId;
     const controller = registerStreamingWriteRequest(event, requestId);
+    let release = () => {};
     try {
       await raceWithAbort(resolveManager(), controller.signal);
+      release = beginSyncUse(event, payload, "readSyncObject");
       const result = await extensionProviderService.readSyncObject(payload ?? {}, {
         signal: controller.signal,
       });
@@ -1070,7 +1100,7 @@ function registerPluginBridge(ipcMain, options) {
     } catch (error) {
       extensionRequestMap(event.sender).delete(requestId);
       throw error;
-    }
+    } finally { release(); }
   });
 
   ipcMain.handle(CHANNELS.syncReadChunk, async (event, payload) => {
@@ -1113,11 +1143,14 @@ function registerPluginBridge(ipcMain, options) {
     if (data.byteLength > extensionProviderServiceModule.MAX_SYNC_OBJECT_BYTES) {
       throw new Error("Sync writeObject payload exceeds the size limit");
     }
-    return extensionProviderService.writeSyncObject({
-      ...payload,
-      bytes: data instanceof Uint8Array ? data : new Uint8Array(data),
-      preferStream: false,
-    }, { signal });
+    const release = beginSyncUse(event, payload, "writeSyncObject");
+    try {
+      return await extensionProviderService.writeSyncObject({
+        ...payload,
+        bytes: data instanceof Uint8Array ? data : new Uint8Array(data),
+        preferStream: false,
+      }, { signal });
+    } finally { release(); }
   }));
 
   ipcMain.handle(CHANNELS.syncWriteBegin, async (event, payload) => {
@@ -1145,6 +1178,9 @@ function registerPluginBridge(ipcMain, options) {
     const transfers = syncTransferMap(event.sender);
     try {
       assertSyncTransferBudget(transfers);
+      // Begin is only a local byte transfer; commit independently checks the
+      // same credential context before the provider can write anything.
+      beginSyncUse(event, payload, "writeSyncObject")();
     } catch (error) {
       failBegin(error);
     }
@@ -1156,6 +1192,8 @@ function registerPluginBridge(ipcMain, options) {
       controller,
       providerId,
       key,
+      credentialRef: payload?.credentialRef,
+      stagingOperationId: payload?.stagingOperationId,
       expectedRevision: payload?.expectedRevision,
       deadlineMs: payload?.deadlineMs,
       byteLength,
@@ -1242,11 +1280,13 @@ function registerPluginBridge(ipcMain, options) {
     }
     const bytes = Buffer.concat(transfer.chunks);
     transfers.delete(transferId);
+    let release = () => {};
     try {
       if (transfer.signal.aborted) {
         throw new DOMException("Aborted", "AbortError");
       }
       await raceWithAbort(resolveManager(), transfer.signal);
+      release = beginSyncUse(event, transfer, "writeSyncObject");
       return await extensionProviderService.writeSyncObject({
         providerId: transfer.providerId,
         key: transfer.key,
@@ -1258,6 +1298,7 @@ function registerPluginBridge(ipcMain, options) {
     } catch (error) {
       throw error;
     } finally {
+      release();
       if (extensionRequestMap(event.sender).get(transfer.requestId) === transfer.controller
         || extensionRequestMap(event.sender).has(transfer.requestId)) {
         extensionRequestMap(event.sender).delete(transfer.requestId);
@@ -1289,11 +1330,15 @@ function registerPluginBridge(ipcMain, options) {
     if (!match || typeof match.pluginId !== "string") {
       throw new Error(`Plugin sync provider is unavailable: ${providerId}`);
     }
+    const operationId = typeof secretStore.finishSyncStaging === "function"
+      ? assertStagingOperation(payload?.operationId)
+      : payload?.operationId;
+    secretStore.assertSyncCanStage?.(match.pluginId);
     const existing = typeof secretStore.getReference === "function"
       ? secretStore.getReference(match.pluginId, key)
       : null;
     const stored = typeof secretStore.set === "function"
-      ? secretStore.set(match.pluginId, key, value, { stashPrevious: true, providerId, actor: String(event.sender.id) })
+      ? secretStore.set(match.pluginId, key, value, { stashPrevious: true, providerId, actor: String(event.sender.id), operationId, previousCredential: payload?.previousCredential })
       : null;
     if (!stored) {
       throw new Error("Plugin sync secret storage is unavailable");
@@ -1354,6 +1399,8 @@ function registerPluginBridge(ipcMain, options) {
       // No live contribution and no retained binding — nothing to delete.
       return { deleted: 0 };
     }
+    secretStore.assertSyncCanDisconnect?.(pluginId, providerId, payload?.credentialRef);
+    if (payload?.checkOnly === true) return { deleted: 0 };
     const keys = Array.isArray(payload?.keys) && payload.keys.length > 0
       ? payload.keys
       : null;
@@ -1361,7 +1408,7 @@ function registerPluginBridge(ipcMain, options) {
       // Wipe every sync-credential* key (well-known + schema writeOnly fields).
       let deleted = 0;
       if (typeof secretStore.deleteByKeyPrefix === "function") {
-        deleted = Number(secretStore.deleteByKeyPrefix(pluginId, "sync-credential")) || 0;
+        deleted = Number(secretStore.deleteByKeyPrefix(pluginId, "sync-credential", { syncDisconnect: true })) || 0;
       }
       if (typeof secretStore.unbindSyncProviderPlugin === "function") {
         secretStore.unbindSyncProviderPlugin(pluginId, providerId);
@@ -1379,7 +1426,7 @@ function registerPluginBridge(ipcMain, options) {
       if (typeof rawKey !== "string" || rawKey.length < 1) continue;
       const key = assertSecretKey(rawKey);
       try {
-        secretStore.delete(pluginId, key);
+        secretStore.delete(pluginId, key, { syncDisconnect: true });
         deleted += 1;
       } catch {
         /* ignore missing / unavailable keys */
@@ -1412,18 +1459,11 @@ function registerPluginBridge(ipcMain, options) {
     const discard = payload?.discard === true;
     if (typeof secretStore.finishSyncStaging === "function") {
       const validKeys = keys.map(assertSecretKey);
-      if (discard) {
-        // The opaque connection reference lives in renderer DOMStorage. Flush it
-        // before replacing the old SQLite credentials; on failure leave both
-        // generations recoverable rather than guessing which ref was persisted.
-        const senderSession = event.sender.session;
-        if (typeof senderSession?.flushStorageData !== "function") {
-          throw new Error("Unable to flush saved sync credential reference");
-        }
-        senderSession.flushStorageData();
-      }
-      const count = secretStore.finishSyncStaging(pluginId, providerId, validKeys, discard, String(event.sender.id), true);
-      return { restored: discard ? 0 : count, discarded: discard ? count : 0 };
+      const operationId = assertStagingOperation(payload?.operationId);
+      // The old credential remains encrypted and resolvable. DOMStorage's
+      // flushStorageData only schedules a write, not a durability barrier.
+      const count = secretStore.finishSyncStaging(pluginId, providerId, validKeys, discard, String(event.sender.id), true, operationId);
+      return { restored: discard ? 0 : count, discarded: 0, ...(discard ? { finalized: count } : {}) };
     }
     let restored = 0;
     let discarded = 0;
@@ -1459,6 +1499,7 @@ function registerPluginBridge(ipcMain, options) {
         && payload?.operation !== "validateConfiguration"
         && payload?.operation !== "probe")
       || payload?.kind === "authentication"
+      || payload?.kind === "sync"
       || (payload?.kind === "importer" && payload?.operation === "parse")) {
       throw new TypeError("Stateful Provider operations require their dedicated host workflow");
     }

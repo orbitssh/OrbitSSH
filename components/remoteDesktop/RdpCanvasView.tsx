@@ -10,7 +10,7 @@ import React, {
 import { AlertCircle, UploadCloud } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
 import { useClipboardBackend } from '../../application/state/useClipboardBackend';
-import { buildRdpClipboardItemData, nextRdpClipboardGuardState, selectRdpClipboardData, shouldPushLocalClipboardToRdp } from '../../domain/rdpClipboard';
+import { buildRdpClipboardItemData, canAutoSyncRemoteDesktopClipboard, ownsRemoteDesktopInputFocus, nextRdpClipboardGuardState, selectRdpClipboardData, shouldPushLocalClipboardToRdp } from '../../domain/rdpClipboard';
 import type { RdpServerRedirectionEvent } from '../../domain/rdpRedirection';
 import {
   computeMonitorVirtualBounds,
@@ -205,6 +205,7 @@ export interface RdpCanvasViewProps {
   onGraphicsStatus?: (status: RdpGraphicsStatus) => void;
   onAvcFallback?: () => void;
   isVisible: boolean;
+  isFocused?: boolean;
   displayMode: RemoteDesktopDisplayMode;
   highDpi?: boolean;
   mapCmdToCtrl?: boolean;
@@ -263,6 +264,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       onGraphicsStatus,
       onAvcFallback,
       isVisible,
+      isFocused = false,
       displayMode,
       highDpi = true,
       mapCmdToCtrl = false,
@@ -365,6 +367,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       viewOnly,
       clipboardSyncEnabled,
       isVisible,
+      isFocused,
       keyboardGrabActive,
       displayMode,
       highDpi,
@@ -379,6 +382,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       viewOnly,
       clipboardSyncEnabled,
       isVisible,
+      isFocused,
       keyboardGrabActive,
       displayMode,
       highDpi,
@@ -743,6 +747,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
     const syncLocalClipboardToRdp = useCallback(async (force = false) => {
       if (!shouldPushLocalClipboardToRdp({
         ...propsRef.current,
+        inputFocused: ownsRemoteDesktopInputFocus(canvasRef.current, imeInputRef.current),
         force,
         stagedLocalFileCount: uploadedFilesRef.current.length,
       })) return false;
@@ -758,6 +763,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         // A file drop or session change can happen while clipboard reads are pending.
         if (sessionRef.current !== session || !shouldPushLocalClipboardToRdp({
           ...propsRef.current,
+          inputFocused: ownsRemoteDesktopInputFocus(canvasRef.current, imeInputRef.current),
           force,
           stagedLocalFileCount: uploadedFilesRef.current.length,
         })) return false;
@@ -786,6 +792,10 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
     }, [clearLocalClipboardFiles, readClipboardImagePng]);
 
     const syncClipboardNow = useCallback(() => syncLocalClipboardToRdp(true), [syncLocalClipboardToRdp]);
+
+    useEffect(() => {
+      if (isVisible && isFocused) void syncLocalClipboardToRdp();
+    }, [isVisible, isFocused, syncLocalClipboardToRdp]);
 
     const resizeToPreset = useCallback((width: number, height: number) => {
       const session = sessionRef.current;
@@ -1377,17 +1387,21 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
               }
             }
             if (plainText !== null || pngBytes !== null) clearLocalClipboardFiles();
-            if (!propsRef.current.clipboardSyncEnabled) return;
+            const canWrite = () => !disposed && canAutoSyncRemoteDesktopClipboard({
+              ...propsRef.current,
+              inputFocused: ownsRemoteDesktopInputFocus(canvasRef.current, imeInputRef.current),
+            });
+            if (!canWrite()) return;
             lastClipboardGuardStateRef.current = nextRdpClipboardGuardState({ text: plainText, pngBytes });
             if (pngBytes && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
               const data = buildRdpClipboardItemData({ text: plainText, pngBytes });
               void navigator.clipboard.write([new ClipboardItem(data)]).catch(async () => {
-                if (plainText !== null) {
+                if (plainText !== null && canWrite()) {
                   // Some clipboards reject mixed formats; keep the PNG if possible.
                   try {
                     await navigator.clipboard.write([new ClipboardItem({ 'image/png': data['image/png'] })]);
                   } catch {
-                    await navigator.clipboard?.writeText(plainText).catch(() => {});
+                    if (canWrite()) await navigator.clipboard?.writeText(plainText).catch(() => {});
                   }
                 }
               });

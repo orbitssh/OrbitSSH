@@ -449,3 +449,45 @@ test("cleanup stops all active watchers and clears tracked temp files", async (t
   }
   await assert.rejects(fs.promises.stat(harness.localPath), { code: "ENOENT" });
 });
+
+test("failed external edit remains dirty, retries the same version, and is retained on close", async (t) => {
+  const harness = createHarness(t);
+  const sent = [];
+  let attempts = 0;
+  harness.sender.send = (channel, payload) => sent.push({ channel, payload });
+  fileWatcherBridge.init({
+    sftpClients: new Map([[harness.sftpId, {}]]),
+    electronModule: { app: { getPath: () => path.dirname(harness.localPath) } },
+    transferBridge: {
+      async startInternalTransfer(_event, payload) {
+        assert.equal(payload.requireSafeStaging, true);
+        attempts++;
+        return { error: "network disconnected" };
+      },
+    },
+  });
+  await harness.handlers.get("netcatty:filewatch:registerTempFile")(harness.event, {
+    localPath: harness.localPath, sftpId: harness.sftpId,
+  });
+  await harness.handlers.get("netcatty:filewatch:start")(harness.event, {
+    localPath: harness.localPath, remotePath: "/remote/edit.txt",
+    sftpId: harness.sftpId, encoding: "utf-8",
+  });
+  const listener = [...harness.listenersByPath.get(harness.localPath)][0];
+  const previous = fs.statSync(harness.localPath);
+  fs.writeFileSync(harness.localPath, "only unsynced edit");
+  listener(fs.statSync(harness.localPath), previous);
+  const deadline = Date.now() + 4_000;
+  while (attempts < 2 || sent.filter(event => event.channel === "netcatty:filewatch:error").length < 2) {
+    if (Date.now() >= deadline) throw new Error("Timed out waiting for retry of unchanged dirty version");
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  const recoveryPath = sent.find(event => event.channel === "netcatty:filewatch:error").payload.recoveryPath;
+  assert.notEqual(recoveryPath, harness.localPath);
+  assert.equal(fs.readFileSync(recoveryPath, "utf-8"), "only unsynced edit");
+  fileWatcherBridge.stopWatchersForSession(harness.sftpId, true);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(fs.readFileSync(harness.localPath, "utf-8"), "only unsynced edit");
+  assert.equal(fs.readFileSync(recoveryPath, "utf-8"), "only unsynced edit");
+  assert.equal(sent.some(event => event.channel === "netcatty:filewatch:synced"), false);
+});

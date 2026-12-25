@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import type { Snippet } from "./models.ts";
+import { snippetAppliesToOutputTrigger } from "./snippetTargets.ts";
 import {
   buildSnippetExportPayload,
   combineSnippetImportPayloads,
@@ -365,4 +366,54 @@ test("OrbitSSH imports old and new snippet exports and normalizes the kind", () 
     assert.equal(imported.snippets[0].command, "date");
   }
   assert.throws(() => parseSnippetImportPayload(JSON.stringify({ ...payload, kind: "unknown" })), /Unsupported/);
+});
+
+
+test("a host-bound output script never becomes an all-host trigger on roundtrip", () => {
+  const source = snippet({
+    id: "host-bound", label: "Scoped", command: "return 1", kind: "script",
+    trigger: "onOutput", triggerPattern: "fixture", targets: ["host-A"],
+  });
+  assert.equal(snippetAppliesToOutputTrigger(source, { id: "host-B" }), false);
+  const payload = buildSnippetExportPayload({ snippets: [source], snippetPackages: [] });
+  assert.deepEqual(payload.snippets[0].targetGroups, []);
+  const imported = mergeSnippetImportPayload({
+    existingSnippets: [], existingSnippetPackages: [],
+    payload: parseSnippetImportPayload(JSON.stringify(payload)),
+    conflictAction: "skip", createId: () => "imported",
+  }).snippets[0];
+  assert.equal(imported.trigger, "manual");
+  assert.equal(snippetAppliesToOutputTrigger(imported, { id: "host-A" }), false);
+  assert.equal(snippetAppliesToOutputTrigger(imported, { id: "host-B" }), false);
+});
+
+test("legacy ambiguous automation is manual, explicit all-host and group scopes remain active", () => {
+  const payload = parseSnippetImportPayload(JSON.stringify({
+    kind: "netcatty.snippets", version: 1,
+    snippets: [
+      { label: "Ambiguous output", command: "return 1", kind: "script", trigger: "onOutput", triggerPattern: "fixture" },
+      { label: "Ambiguous connect", command: "return 2", kind: "script", trigger: "onConnect", targets: ["old-id"] },
+      { label: "Explicit all", command: "return 3", kind: "script", trigger: "onOutput", targetsAllHosts: true, triggerPattern: "fixture" },
+      { label: "Explicit group", command: "return 4", kind: "script", trigger: "onConnect", targetGroups: ["prod"] },
+    ],
+  }));
+  assert.deepEqual(payload.snippets.map((item) => item.trigger), ["manual", "manual", "onOutput", "onConnect"]);
+  const imported = mergeSnippetImportPayload({
+    existingSnippets: [], existingSnippetPackages: [], payload,
+    conflictAction: "skip", createId: () => crypto.randomUUID(),
+  }).snippets;
+  assert.equal(snippetAppliesToOutputTrigger(imported[2], { id: "host-B" }), true);
+  assert.deepEqual(imported[3].targetGroups, ["prod"]);
+});
+
+test("typed merge rejects a scope-less auto trigger even without the JSON parser", () => {
+  const exported = buildSnippetExportPayload({
+    snippets: [snippet({ id: "one", label: "Unbound", command: "return 1", kind: "script", trigger: "onConnect" })],
+    snippetPackages: [],
+  });
+  const result = mergeSnippetImportPayload({
+    existingSnippets: [], existingSnippetPackages: [], payload: exported,
+    conflictAction: "skip", createId: () => "one",
+  });
+  assert.equal(result.snippets[0].trigger, "manual");
 });

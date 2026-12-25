@@ -1,5 +1,7 @@
 import { STORAGE_KEY_KNOWN_REMOTE_DESKTOP_CERTS } from '../../infrastructure/config/storageKeys';
-import type { RemoteDesktopConnectionSpec, RemoteDesktopProtocol } from '../../domain/remoteDesktop';
+import type { RemoteDesktopProtocol } from '../../domain/remoteDesktop';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
 
 // Mirrors LOCAL_STORAGE_ADAPTER_CHANGED_EVENT from infrastructure/persistence/localStorageAdapter.ts
 // without violating the component -> infrastructure/persistence lint boundary.
@@ -92,20 +94,71 @@ export function normalizeCertFingerprint(fingerprint: string): string {
   return cleaned;
 }
 
-// Legacy entries have no route metadata: the probe used the SSH gateway while
-// the live connection could store the inner host. Neither identifies a
-// tunnel reliably; do not silently promote an old pin to any new route.
-// Leave the legacy entries available for review/removal and explicitly
-// re-confirm the certificate once. The route key is not a network address.
-export function resolveRemoteDesktopCertHost(
-  spec: Pick<RemoteDesktopConnectionSpec, 'hostname' | 'hostHostname' | 'tunnelViaHostSsh'>,
-  sshPort?: number,
-  sshScope?: string,
-): string {
-  const segment = (value: string) => encodeURIComponent(value.trim().toLowerCase());
-  if (!spec.tunnelViaHostSsh) return 'route-v2/direct/' + segment(spec.hostname);
-  const gatewayPort = Number.isInteger(sshPort) && sshPort! > 0 && sshPort! <= 65535 ? sshPort! : 22;
-  return ['route-v2/ssh', segment(spec.hostHostname), gatewayPort, segment(spec.hostname), segment(sshScope || '')].join('/');
+export interface RemoteDesktopCertRoute {
+  hostname: string;
+  hostId?: string;
+  tunnelViaHostSsh?: boolean;
+  tunnelTargetHost?: string;
+  sshTunnelConfig?: unknown;
+  jumpHosts?: readonly unknown[];
+  proxy?: unknown;
+}
+
+const asRouteRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+const routeText = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+const routeHost = (value: unknown): string => routeText(value).toLowerCase();
+const routePort = (value: unknown, fallback: number): number => {
+  const port = Number(value);
+  return Number.isInteger(port) && port > 0 && port <= 65535 ? port : fallback;
+};
+
+function proxyRoute(value: unknown) {
+  const proxy = asRouteRecord(value);
+  if (!proxy || !routeText(proxy.type)) return null;
+  // Hash the command as part of the route, never store the command itself.
+  // Passwords, tokens and private keys are not part of the identity.
+  return {
+    type: routeText(proxy.type).toLowerCase(),
+    hostname: routeHost(proxy.host),
+    port: routePort(proxy.port, 0),
+    username: routeText(proxy.username),
+    command: routeText(proxy.command),
+  };
+}
+
+function jumpRoute(value: unknown) {
+  const hop = asRouteRecord(value) ?? {};
+  return {
+    id: routeText(hop.hostId),
+    hostname: routeHost(hop.hostname),
+    port: routePort(hop.port, 22),
+    username: routeText(hop.username) || 'root',
+    proxy: proxyRoute(hop.proxy),
+  };
+}
+
+// Derive the key from the ACTUAL resolved backend options shared by probe
+// and live connection, not a hostname or the unmaterialized host form.
+// v1/v2 entries lack complete route provenance, including direct entries
+// potentially created via ordinary SSH jumps/proxies. Keep them for review
+// but never silently grant their trust to a v3 route.
+export function resolveRemoteDesktopCertHost(route: RemoteDesktopCertRoute): string {
+  const companion = route.tunnelViaHostSsh ? asRouteRecord(route.sshTunnelConfig) : null;
+  const target = routeHost(companion ? (route.tunnelTargetHost || '127.0.0.1') : route.hostname);
+  const jumps = companion && Array.isArray(companion.jumpHosts)
+    ? companion.jumpHosts
+    : route.jumpHosts ?? [];
+  const identity = {
+    scope: routeText(route.hostId),
+    target,
+    companion: companion ? jumpRoute(companion) : null,
+    jumps: jumps.map(jumpRoute),
+    proxy: proxyRoute(companion?.proxy || route.proxy),
+  };
+  const hash = bytesToHex(sha256(utf8ToBytes(JSON.stringify(identity))));
+  // Keep only a readable target and the hashed route; no raw auth data.
+  return 'route-v3/' + encodeURIComponent(target) + '/' + hash;
 }
 
 export function getRemoteDesktopCertKey(

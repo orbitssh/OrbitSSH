@@ -246,6 +246,7 @@ export const enCoreMessages: Messages = {
   'settings.appLock.workspace.hideUnlimited': 'Until an administrator restores visibility',
   'settings.appLock.workspace.cloudPurgeDescription': 'Deletes this account’s cloud backup. This action needs a connection and cannot be undone.',
   'settings.appLock.workspace.cloudUnavailable': 'Cloud protection could not be configured. Check your OrbitSSH Cloud connection and subscription.',
+  'settings.appLock.workspace.cloudStateUncertain': 'Cloud protection and local lock settings may no longer agree. Unlock again, reconfigure and verify cloud protection before relying on it.',
   'settings.appLock.title': 'App Lock',
   'settings.appLock.description': 'Require a local lock password when OrbitSSH opens, after inactivity, or when you lock it manually.',
   'settings.appLock.setupTitle': 'Set a lock password',

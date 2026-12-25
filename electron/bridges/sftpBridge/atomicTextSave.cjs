@@ -65,20 +65,25 @@ async function inspect(channel, remotePath) {
 
 // Fingerprint the content as well as the attributes, because SFTP v3 mtime is
 // only second-resolution. The handle metadata and pathname are rechecked.
-async function readDigest(channel, remotePath, expected) {
+async function readDigest(channel, remotePath, expected, check) {
+  check();
   const handle = await call(channel, "open", remotePath, "r");
   try {
+    check();
     if (!snapshotsMatch(snapshot(await call(channel, "fstat", handle)), expected)) throw conflict();
     const hash = createHash("sha256");
     let offset = 0;
     while (offset < expected.size) {
+      check();
       const buffer = Buffer.alloc(Math.min(CHUNK_BYTES, expected.size - offset));
       const count = await call(channel, "read", handle, buffer, 0, buffer.length, offset);
       if (!Number.isInteger(count) || count <= 0 || count > buffer.length) throw conflict();
+      check();
       hash.update(buffer.subarray(0, count));
       offset += count;
     }
     if (!snapshotsMatch(snapshot(await call(channel, "fstat", handle)), expected)) throw conflict();
+    check();
     return hash.digest("hex");
   } finally {
     await call(channel, "close", handle);
@@ -109,7 +114,15 @@ function verifyStaged(attrs, expectedSize, original) {
   return current;
 }
 
-async function writeAtomicSftpText(channel, remotePath, encode, content) {
+async function writeAtomicSftpText(channel, remotePath, encode, content, options = {}) {
+  const check = () => {
+    if (options.signal?.aborted) throw options.signal.reason || safeSaveError("cancelled before atomic publication.");
+    if (Number.isFinite(options.deadlineAt) && Date.now() >= options.deadlineAt) throw safeSaveError("timed out before atomic publication.");
+  };
+  check();
+  if (options.expectedHash !== undefined && !/^[a-f0-9]{64}$/.test(options.expectedHash)) {
+    throw safeSaveError("invalid editor version; reopen file before saving.");
+  }
   if (!Buffer.isBuffer(content) || content.length > MAX_TEXT_BYTES) {
     throw safeSaveError("the content exceeds the 10 MB text-editor limit.");
   }
@@ -126,55 +139,71 @@ async function writeAtomicSftpText(channel, remotePath, encode, content) {
   if (!original && typeof channel.rename !== "function") {
     throw safeSaveError("this SFTP server does not support safe file creation.");
   }
-  const originalDigest = original ? await readDigest(channel, targetPath, original) : null;
+  const originalDigest = original ? await readDigest(channel, targetPath, original, check) : null;
+  check();
+  if (options.expectedHash !== undefined && originalDigest !== options.expectedHash) {
+    throw safeSaveError("the file changed since it was opened. Reload or merge your edits before saving.");
+  }
   if (!snapshotsMatch(await inspect(channel, targetPath), original)) throw conflict();
 
   let stagedCreated = false;
   let handle;
   try {
+    check();
     // EXCL means a failed or colliding open cannot truncate another path.
     handle = await call(channel, "open", stagedPath, "wx", { mode: 0o600 });
     stagedCreated = true;
+    check();
     const initialStage = snapshot(await call(channel, "fstat", handle));
     if ((initialStage.mode & MODE_MASK) !== 0o600 || initialStage.size !== 0) {
       throw safeSaveError("the server did not create a new private staging file.");
     }
     for (let offset = 0; offset < content.length;) {
+      check();
       const length = Math.min(CHUNK_BYTES, content.length - offset);
       await call(channel, "write", handle, content, offset, length, offset);
       offset += length;
     }
+    check();
     if (original) {
       const stageOwner = snapshot(await call(channel, "fstat", handle));
       // Chown before chmod because changing ownership may clear special bits.
+      check();
       if (stageOwner.uid !== original.uid || stageOwner.gid !== original.gid) {
         await call(channel, "fsetstat", handle, { uid: original.uid, gid: original.gid });
       }
+      check();
       await call(channel, "fsetstat", handle, { mode: original.mode & MODE_MASK });
     }
+    check();
     verifyStaged(await call(channel, "fstat", handle), content.length, original);
     await call(channel, "close", handle);
     handle = undefined;
+    check();
     verifyStaged(await call(channel, "lstat", stagedPath), content.length, original);
 
     if (!snapshotsMatch(await inspect(channel, targetPath), original)) throw conflict();
-    if (original && await readDigest(channel, targetPath, original) !== originalDigest) throw conflict();
+    if (original && await readDigest(channel, targetPath, original, check) !== originalDigest) throw conflict();
     if (!snapshotsMatch(await inspect(channel, targetPath), original)) throw conflict();
 
     // SFTP v3 ordinary rename must fail if the destination exists; for an
     // existing file only OpenSSH POSIX rename provides atomic replacement.
     // Neither provides compare-and-swap, so there is an unavoidable last
     // check-to-rename window for edits made independently on the server.
+    check();
+    if (typeof options.onPublicationStart === "function") options.onPublicationStart();
     try {
       if (original) await call(channel, "ext_openssh_rename", stagedPath, targetPath);
       else await call(channel, "rename", stagedPath, targetPath);
     } catch (error) {
-      if (isUnsupported(error)) {
+      if (isUnsupported(error) || error?.message === "Server does not support this extended request") {
         throw safeSaveError("the server rejected atomic publication; no unsafe fallback was attempted.", error);
       }
       throw safeSaveError("atomic publication was not acknowledged. Refresh the remote file before retrying.", error);
     }
     stagedCreated = false;
+    // Once rename is confirmed, late cancellation cannot undo publication.
+    if (typeof options.onCommitted === "function") options.onCommitted();
     return true;
   } finally {
     if (handle !== undefined) {

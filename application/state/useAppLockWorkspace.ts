@@ -12,6 +12,7 @@ const errorKey: Record<string, string> = {
   incorrect: 'settings.appLock.validation.incorrect',
   length: 'settings.appLock.workspace.length',
   cloud: 'settings.appLock.workspace.cloudUnavailable',
+  'cloud-state-uncertain': 'settings.appLock.workspace.cloudStateUncertain',
   'password-conflict': 'settings.appLock.workspace.conflict',
 };
 

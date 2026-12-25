@@ -5,7 +5,7 @@
  * by comparing the persisted opaque reference with the staged set.
  */
 
-export type PluginSyncSecretRef = { kind: 'secret'; id: string; key: string };
+export type PluginSyncSecretRef = { kind: 'secret'; id: string; key: string; stagingOperationId?: string };
 
 export interface PluginSyncConnectSecretInput {
   secretKey: string;
@@ -22,10 +22,14 @@ export interface StorePluginSyncSecretsThenConnectParams {
   secrets: readonly PluginSyncConnectSecretInput[];
   /** Reused when `secrets` is empty (edit non-secret fields / reconnect). */
   existingCredential?: PluginSyncSecretRef;
+  /** Directly read connection reference, or confirmed absent local record. */
+  previousCredential?: PluginSyncSecretRef | null;
   putSecret: (params: {
     providerId: string;
     key: string;
     value: string;
+    operationId?: string;
+    previousCredential?: PluginSyncSecretRef | null;
   }) => Promise<PluginSyncPutSecretResult>;
   deleteSecrets: (params: {
     providerId: string;
@@ -39,6 +43,7 @@ export interface StorePluginSyncSecretsThenConnectParams {
     providerId: string;
     keys: string[];
     discard?: boolean;
+    operationId?: string;
   }) => Promise<unknown>;
   connect: (credential: PluginSyncSecretRef | undefined) => Promise<void>;
 }
@@ -49,6 +54,8 @@ export async function storePluginSyncSecretsThenConnect(
   const createdKeys: string[] = [];
   const overwrittenKeys: string[] = [];
   let credential: PluginSyncSecretRef | undefined = params.existingCredential;
+  const operationId = params.restoreSecrets && params.secrets.length > 0 ? crypto.randomUUID() : undefined;
+  let connected = false;
 
   try {
     if (params.secrets.length > 0) {
@@ -58,6 +65,8 @@ export async function storePluginSyncSecretsThenConnect(
           providerId: params.providerId,
           key: secret.secretKey,
           value: secret.value,
+          ...(operationId ? { operationId } : {}),
+          ...(params.previousCredential !== undefined ? { previousCredential: params.previousCredential } : {}),
         });
         if (ref.created === false) {
           overwrittenKeys.push(secret.secretKey);
@@ -66,25 +75,31 @@ export async function storePluginSyncSecretsThenConnect(
         }
         // SyncConnectPayload.credential carries the primary (first) secret;
         // additional secrets remain addressable via secrets.get(key).
-        if (!credential) credential = ref;
+        if (!credential) credential = operationId ? { ...ref, stagingOperationId: operationId } : ref;
       }
     }
     await params.connect(credential);
+    connected = true;
     const stagedKeys = [...createdKeys, ...overwrittenKeys];
     if (stagedKeys.length > 0 && params.restoreSecrets) {
       // The saved opaque ref permits recovery after a crash or transient IPC
       // failure. Do not roll back a successfully persisted connection.
-      try {
-        await params.restoreSecrets({ providerId: params.providerId, keys: stagedKeys, discard: true });
-      } catch {
-        // Candidate ciphertext remains durable until the next reconnect.
-      }
+      // Logical finalization does not discard the old durable generation.
+      // If this IPC fails after the connection was saved, report the issue
+      // and leave both generations intact for recovery.
+      await params.restoreSecrets({ providerId: params.providerId, keys: stagedKeys, discard: true,
+        ...(operationId ? { operationId } : {}) });
     }
   } catch (error) {
+    if (connected) throw new Error('Connection saved; restart OrbitSSH to finish credential recovery', { cause: error });
     const stagedKeys = [...createdKeys, ...overwrittenKeys];
-    if (stagedKeys.length > 0 && params.restoreSecrets) {
+    // A failed IPC response can hide a successful first stage write. The
+    // exact transaction token, not the response count, authorizes rollback.
+    const rollbackKeys = operationId ? params.secrets.map(secret => secret.secretKey) : stagedKeys;
+    if (rollbackKeys.length > 0 && params.restoreSecrets) {
       try {
-        await params.restoreSecrets({ providerId: params.providerId, keys: stagedKeys });
+        await params.restoreSecrets({ providerId: params.providerId, keys: rollbackKeys,
+          ...(operationId ? { operationId } : {}) });
       } catch {
         // Committed secrets are unchanged, even if IPC cleanup failed.
       }

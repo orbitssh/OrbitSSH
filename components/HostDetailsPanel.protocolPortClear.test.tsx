@@ -54,7 +54,7 @@ test("standalone VNC port stays editable for 1-2 digit prefixes, empty clear, an
                 terminalThemeId="default"
                 terminalFontSize={14}
                 layout="inline"
-                onSave={(value) => saved.push(value)}
+                onSave={(value) => { saved.push(value); }}
                 onCancel={() => {}}
               />
             </TooltipProvider>
@@ -156,7 +156,7 @@ test("companion VNC and companion RDP port inputs can be cleared and VNC does no
                 terminalThemeId="default"
                 terminalFontSize={14}
                 layout="inline"
-                onSave={(value) => saved.push(value)}
+                onSave={(value) => { saved.push(value); }}
                 onCancel={() => {}}
               />
             </TooltipProvider>
@@ -309,7 +309,7 @@ test("host Telnet port input can be cleared for standalone and companion Telnet 
                 terminalThemeId="default"
                 terminalFontSize={14}
                 layout="inline"
-                onSave={(value) => saved.push(value)}
+                onSave={(value) => { saved.push(value); }}
                 onCancel={() => {}}
               />
             </TooltipProvider>
@@ -372,7 +372,7 @@ test("host Telnet port input can be cleared for standalone and companion Telnet 
                 terminalThemeId="default"
                 terminalFontSize={14}
                 layout="inline"
-                onSave={(value) => savedCompanion.push(value)}
+                onSave={(value) => { savedCompanion.push(value); }}
                 onCancel={() => {}}
               />
             </TooltipProvider>

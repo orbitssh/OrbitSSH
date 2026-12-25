@@ -476,7 +476,8 @@ describe('Shared AI privacy settings', () => {
       let resolveConfig: (value: unknown) => void;
       const apply = applyExternalMcpRedactionSettings(settings, {
         externalMcpSetConfig: async (config) => {
-          assert.deepEqual(config, { redaction: settings });
+          assert.deepEqual(config.redaction, settings);
+          assert.match(config.privacyWriteId!, /^[a-f0-9-]{36}$/i);
           return new Promise((resolve) => { resolveConfig = resolve; });
         },
       });
@@ -666,6 +667,59 @@ describe('Shared AI privacy settings', () => {
     } finally {
       restore();
     }
+  });
+
+  it('startup re-reads privacy after permission awaits so another window Apply cannot be overwritten', async () => {
+    const restore = installMemoryLocalStorage();
+    try {
+      let releasePermission: () => void;
+      let revision = 0;
+      let mainPolicy = readAIPrivacySettings();
+      const permission = new Promise<void>((resolve) => { releasePermission = resolve; });
+      const writes: boolean[] = [];
+      const bridge = {
+        aiMcpSetPermissionMode: async () => { await permission; },
+        externalMcpGetStatus: async () => ({ ok: true, privacyRevision: revision }),
+        externalMcpSetConfig: async (config: { redaction?: typeof settings | null; privacyWriteId?: string; privacyExpectedRevision?: number; privacyReconcile?: boolean }) => {
+          assert.ok(config.redaction);
+          if (config.privacyExpectedRevision !== undefined) assert.equal(config.privacyExpectedRevision, revision);
+          writes.push(config.redaction.enabled);
+          mainPolicy = config.redaction;
+          revision++;
+          return { ok: true, privacyRevision: revision, ...(config.privacyWriteId ? { privacyWriteId: config.privacyWriteId } : {}) };
+        },
+      };
+      const startup = syncExternalMcpStartupState(bridge);
+      await applyAIPrivacySettings(settings, bridge);
+      releasePermission!();
+      const plan = await startup;
+      assert.equal(plan.configError, undefined);
+      assert.deepEqual(writes, [true, true]);
+      assert.equal(mainPolicy.enabled, true);
+      assert.equal(readAIPrivacySettings().enabled, true);
+    } finally { restore(); }
+  });
+
+  it('a failed storage write conditionally invalidates the exact main privacy write', async () => {
+    const restore = installMemoryLocalStorage();
+    try {
+      localStorageAdapter.write(STORAGE_KEY_AI_PRIVACY, settings);
+      const originalSetItem = globalThis.localStorage.setItem;
+      globalThis.localStorage.setItem = () => { throw new DOMException("fixture quota exceeded", "QuotaExceededError"); };
+      const writes: Array<{redaction?: unknown; privacyWriteId?: string; privacyInvalidateWriteId?: string}> = [];
+      try {
+        await assert.rejects(applyAIPrivacySettings({ ...settings, enabled: false }, {
+          externalMcpSetConfig: async (config) => {
+            writes.push(config);
+            return { ok: true, privacyWriteId: config.privacyWriteId };
+          },
+        }), /could not be saved/);
+      } finally { globalThis.localStorage.setItem = originalSetItem; }
+      assert.equal(writes.length, 2);
+      assert.equal(writes[1].redaction, null);
+      assert.equal(writes[1].privacyInvalidateWriteId, writes[0].privacyWriteId);
+      assert.deepEqual(readAIPrivacySettings(), settings);
+    } finally { restore(); }
   });
 
   it('does not enable from a stale privacy snapshot changed during config sync', async () => {

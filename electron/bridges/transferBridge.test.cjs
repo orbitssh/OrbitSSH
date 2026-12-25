@@ -13217,31 +13217,17 @@ test("a transfer rejected by a committed SFTP close leaves no active transfer en
   assert.equal(transferBridge._getActiveTransferCountForTests(), 0);
 });
 
-test("same-host directory copy rejected by a committed close leaves no lease or active transfer", async (t) => {
-  const {
-    sftpTransferSessionLeaseStore,
-  } = require("./sftpTransferSessionLease.cjs");
+test("legacy same-host directory endpoint falls back without acquiring a transfer lease", async (t) => {
+  const { sftpTransferSessionLeaseStore } = require("./sftpTransferSessionLease.cjs");
   const sftpId = "same-host-directory-closing";
   sftpTransferSessionLeaseStore.resetForTests();
   const closeToken = sftpTransferSessionLeaseStore.beginHardClose(sftpId);
   assert.equal(sftpTransferSessionLeaseStore.commitHardClose(sftpId, closeToken), true);
   transferBridge.init({ sftpClients: new Map([[sftpId, {}]]) });
   t.after(() => sftpTransferSessionLeaseStore.resetForTests());
-
-  await assert.rejects(
-    transferBridge.sameHostCopyDirectory(
-      { sender: createSender() },
-      {
-        transferId: "same-host-directory-rejected",
-        sftpId,
-        sourcePath: "/source",
-        targetPath: "/target",
-        encoding: "utf-8",
-      },
-    ),
-    /closing|closed/i,
-  );
-
+  assert.deepEqual(await transferBridge.sameHostCopyDirectory({ sender: createSender() }, {
+    transferId: "same-host-directory-rejected", sftpId, sourcePath: "/source", targetPath: "/target", encoding: "utf-8",
+  }), { success: false });
   assert.equal(transferBridge._getActiveTransferCountForTests(), 0);
   assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 0);
 });
@@ -13291,7 +13277,7 @@ test("same-host directory copy skips cp when auto encoding resolves to non-UTF-8
 });
 
 for (const targetState of ["existing", "missing", "stat-error"]) {
-  test(`same-host directory copy ${targetState} target uses cp only for a fresh destination`, async (t) => {
+  test(`same-host directory copy ${targetState} target always uses safe recursive fallback`, async (t) => {
     const { sftpTransferSessionLeaseStore } = require("./sftpTransferSessionLease.cjs");
     sftpTransferSessionLeaseStore.resetForTests();
     t.after(() => sftpTransferSessionLeaseStore.resetForTests());
@@ -13343,68 +13329,14 @@ for (const targetState of ["existing", "missing", "stat-error"]) {
       sourcePath: "/source", targetPath: "/target", encoding: "utf-8",
     });
 
-    if (targetState === "missing") {
-      assert.deepEqual(result, { success: true });
-      assert.deepEqual(commands, ["cp -ra '/source/.' '/target/'"]);
-      assert.deepEqual(mkdirs, ["/target"]);
-      assert.equal(sender.sent.some(entry => entry.channel === "netcatty:transfer:complete"), true);
-    } else {
-      assert.deepEqual(result, { success: false });
-      assert.deepEqual(commands, []);
-      assert.deepEqual(mkdirs, []);
-      assert.deepEqual(sender.sent, []);
-    }
+    assert.deepEqual(result, { success: false });
+    assert.deepEqual(commands, []);
+    assert.deepEqual(mkdirs, []);
+    assert.deepEqual(sender.sent, []);
     assert.equal(transferBridge._getActiveTransferCountForTests(), 0);
     assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 0);
   });
 }
-
-test("same-host directory copy cancellation aborts cp and releases its lease", async (t) => {
-  const {
-    sftpTransferSessionLeaseStore,
-  } = require("./sftpTransferSessionLease.cjs");
-  sftpTransferSessionLeaseStore.resetForTests();
-  t.after(() => sftpTransferSessionLeaseStore.resetForTests());
-
-  const sftpId = "same-host-directory-cancel";
-  let markExecOpened;
-  const execOpened = new Promise((resolve) => { markExecOpened = resolve; });
-  const stream = new EventEmitter();
-  stream.stderr = new EventEmitter();
-  stream.close = () => {};
-  stream.end = () => {};
-  stream.destroy = () => {};
-  const client = {
-    async lstat() { throw Object.assign(new Error("ENOENT"), { code: 2 }); },
-    client: {
-      exec(_command, callback) {
-        callback(null, stream);
-        markExecOpened();
-      },
-    },
-  };
-  transferBridge.init({ sftpClients: new Map([[sftpId, client]]) });
-
-  const running = transferBridge.sameHostCopyDirectory(
-    { sender: createSender() },
-    {
-      transferId: "same-host-directory-cancelled",
-      sftpId,
-      sourcePath: "/source",
-      targetPath: "/target",
-      encoding: "utf-8",
-    },
-  );
-  await execOpened;
-  assert.equal(transferBridge._getActiveTransferCountForTests(), 1);
-  assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 1);
-
-  await transferBridge.cancelTransfer(null, { transferId: "same-host-directory-cancelled" });
-  await assert.rejects(running, /cancel/i);
-
-  assert.equal(transferBridge._getActiveTransferCountForTests(), 0);
-  assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 0);
-});
 
 test("a pre-start cancellation prevents same-host directory registration and lease acquisition", async (t) => {
   const {
@@ -13443,56 +13375,60 @@ test("a pre-start cancellation prevents same-host directory registration and lea
   assert.equal(transferBridge._getPendingCancelCountForTests(), 0);
 });
 
-test("same-host file cp cancellation releases the shared session lease", async (t) => {
-  const {
-    sftpTransferSessionLeaseStore,
-  } = require("./sftpTransferSessionLease.cjs");
+test("same-host staged file cancellation releases the shared session lease", async (t) => {
+  const { sftpTransferSessionLeaseStore } = require("./sftpTransferSessionLease.cjs");
   sftpTransferSessionLeaseStore.resetForTests();
   t.after(() => sftpTransferSessionLeaseStore.resetForTests());
 
   const sftpId = "same-host-file-cancel";
-  let markExecOpened;
-  const execOpened = new Promise((resolve) => { markExecOpened = resolve; });
-  const stream = new EventEmitter();
-  stream.stderr = new EventEmitter();
-  stream.close = () => {};
-  stream.end = () => {};
-  stream.destroy = () => {};
+  const transferId = "same-host-file-cancelled";
+  const payload = Buffer.alloc(4 * TRANSFER_CHUNK_SIZE, 97);
+  const { sftp, pendingReads, releasePending } = createPipelinedDownloadSftp(payload, {}, { stall: true });
+  let execCalls = 0;
+  let endCalls = 0;
+  sftp.end = () => { endCalls += 1; };
   const client = {
-    lstat: async () => ({ isSymbolicLink: false }),
+    __netcattySudoMode: true,
+    sftp,
+    stat: async () => ({ size: payload.length, mtimeMs: 1000, mtime: 1 }),
     client: {
-      exec(_command, callback) {
-        callback(null, stream);
-        markExecOpened();
-      },
+      exec() { execCalls += 1; throw new Error("same-host copy must not invoke cp"); },
     },
   };
   transferBridge.init({ sftpClients: new Map([[sftpId, client]]) });
-  const transferId = "same-host-file-cancelled";
-  const running = transferBridge.startTransfer(
-    { sender: createSender() },
-    {
-      transferId,
-      sourcePath: "/source/file.bin",
-      targetPath: "/target/file.bin",
-      sourceType: "sftp",
-      targetType: "sftp",
-      sourceSftpId: sftpId,
-      targetSftpId: sftpId,
-      totalBytes: 1,
-      sameHost: true,
-      skipAdmission: true,
-    },
-  );
-  await execOpened;
-  assert.equal(transferBridge._getActiveTransferCountForTests(), 1);
-  assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 1);
-
-  await transferBridge.cancelTransfer(null, { transferId });
-  const result = await running;
-  assert.equal(result.error, "Transfer cancelled");
-  assert.equal(transferBridge._getActiveTransferCountForTests(), 0);
-  assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 0);
+  const localStage = tempDirBridge.getTransferTempFilePath(transferId, "file.bin");
+  t.after(async () => fs.promises.rm(localStage, { force: true }));
+  const sender = createSender();
+  const running = transferBridge.startTransfer({ sender }, {
+    transferId, sourcePath: "/source/file.bin", targetPath: "/target/file.bin",
+    sourceType: "sftp", targetType: "sftp", sourceSftpId: sftpId, targetSftpId: sftpId,
+    totalBytes: payload.length, sameHost: true, resumable: false, skipAdmission: true,
+  });
+  let settled = false;
+  void running.then(() => { settled = true; }, () => { settled = true; });
+  let timer;
+  try {
+    const reachedRead = await waitUntil(() => pendingReads.length > 0 || settled, 3000);
+    assert.ok(reachedRead && pendingReads.length > 0, "staged download did not enter its READ phase");
+    assert.equal(transferBridge._getActiveTransferCountForTests(), 1);
+    assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 1);
+    await transferBridge.cancelTransfer(null, { transferId });
+    const result = await Promise.race([
+      running,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("staged copy cancellation timed out")), 5000); }),
+    ]);
+    assert.match(result.error || "", /cancel/i);
+    assert.equal(execCalls, 0);
+    assert.equal(endCalls, 0, "shared sudo SFTP transport must not be ended");
+    assert.equal(transferBridge._getActiveTransferCountForTests(), 0);
+    assert.equal(sftpTransferSessionLeaseStore.getLeaseCount(sftpId), 0);
+    assert.ok(sender.sent.some(entry => entry.channel === "netcatty:transfer:cancelled"));
+    assert.ok(!sender.sent.some(entry => entry.channel === "netcatty:transfer:complete"));
+  } finally {
+    clearTimeout(timer);
+    if (!settled) await transferBridge.cancelTransfer(null, { transferId });
+    releasePending();
+  }
 });
 
 test("local promotion restores concurrent replacement moved into the backup", async (t) => {
@@ -15258,14 +15194,15 @@ test("pending channel-open skips the fastPut reopen and uses the shared channel"
   assert.deepEqual(remoteFiles.get(targetPath), payload);
 });
 
-test("same-host file cp restores existing destination mode", async () => {
+test("same-host file copy failure never invokes remote cp on an existing destination", async () => {
   const commands = [];
   const chmods = [];
   let targetMode = 0o100600;
   let downloads = 0;
   let uploads = 0;
   const sourceSftp = createFastSftp({
-    open() { downloads++; throw new Error("unexpected download"); },
+    open() { downloads++; throw new Error("synthetic download failure"); },
+    read() { throw new Error("must not read after failed open"); },
   });
   const sourceClient = {
     sftp: sourceSftp,
@@ -15303,11 +15240,11 @@ test("same-host file cp restores existing destination mode", async () => {
     totalBytes: 64,
     sameHost: true, resumable: false,
   });
-  assert.equal(result.error, undefined, result.error);
-  assert.deepEqual(commands, ["cp -a '/source/payload.bin' '/target/payload.bin'"]);
-  assert.deepEqual(chmods, [["/target/payload.bin", 0o600]]);
-  assert.equal(targetMode, 0o600);
-  assert.equal(downloads, 0);
+  assert.ok(result.error, "failed download must be reported");
+  assert.deepEqual(commands, [], "never issue cp into the final path");
+  assert.deepEqual(chmods, []);
+  assert.equal(targetMode, 0o100600);
+  assert.ok(downloads >= 1);
   assert.equal(uploads, 0);
 });
 
@@ -15383,7 +15320,7 @@ for (const sourceState of ["symlink", "lstat-error"]) {
 }
 
 for (const cpResult of [0, 127, 1, "exec-error"]) {
-  test(`fresh same-host file cp result ${cpResult} preserves copy/fallback behavior (#4207)`, async (t) => {
+  test(`same-host file copy ignores legacy cp result ${cpResult} and uses a staged transfer`, async (t) => {
     const transferId = `same-host-cp-${crypto.randomUUID()}`;
     const payload = Buffer.from("same-host ordinary SFTP copy");
     const commands = [];
@@ -15449,17 +15386,10 @@ for (const cpResult of [0, 127, 1, "exec-error"]) {
       sameHost: true, resumable: false,
     });
     assert.equal(result.error, undefined, result.error);
-    assert.deepEqual(commands, ["cp -a '/source/payload.bin' '/target/payload.bin'"]);
+    assert.deepEqual(commands, [], "remote cp must never write the final path");
     assert.equal(sender.sent.some(entry => entry.channel === "netcatty:transfer:complete"), true);
-    if (cpResult === 0) {
-      assert.deepEqual(chmods, [], "fresh cp must not restore destination permissions");
-      assert.equal(reads, 0, "successful cp must not download the source");
-      assert.equal(remote.length, 0, "successful cp must not upload through SFTP");
-      assert.equal(fs.existsSync(localStage), false);
-    } else {
-      assert.ok(reads > 0, "cp failure must fall back to SFTP download");
-      assert.deepEqual(remote, payload, "fallback must upload the downloaded contents");
-      assert.equal(promoted, true);
-    }
+    assert.ok(reads > 0);
+    assert.deepEqual(remote, payload);
+    assert.equal(promoted, true);
   });
 }

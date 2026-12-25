@@ -82,6 +82,29 @@ function createWorkspaceProtectionCoordinator({
   let onlinePollTimer = null;
   let attemptIndex = 0;
   let hasKnownPending = true;
+  let queueReadFailed = false;
+
+  // The on-disk queue is authoritative. Unknown/read-failed is distinct from
+  // empty; all async timer/startup paths must remain safe and retryable.
+  function readQueue() {
+    try {
+      const entries = store.list();
+      if (!Array.isArray(entries)) throw new Error("Invalid queue");
+      queueReadFailed = false;
+      return entries;
+    } catch {
+      queueReadFailed = true;
+      hasKnownPending = true;
+      return null;
+    }
+  }
+
+  function throwPending() {
+    if (queueReadFailed) {
+      throw new Error("ORBIT_BACKUP_PROTECTION_PENDING: Cannot read or verify the local backup protection queue. Restore access or recover the original queue from a trusted backup; do not delete pending tickets. Sync has been blocked. / 无法读取或验证本地备份保护队列，请恢复访问权限或从可信备份恢复原队列，不要删除待执行凭据，云同步已阻止。");
+    }
+    throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
+  }
 
   function clearTimers() {
     if (retryTimer !== null) {
@@ -124,7 +147,7 @@ function createWorkspaceProtectionCoordinator({
   }
 
   function flush() {
-    if (disposed) return Promise.resolve(store.list().length === 0);
+    if (disposed) return Promise.resolve(readQueue()?.length === 0);
     if (inFlight) {
       rerunRequested = true;
       return inFlight;
@@ -137,7 +160,11 @@ function createWorkspaceProtectionCoordinator({
         while (!disposed) {
           rerunRequested = false;
           clearTimers();
-          const entries = store.list();
+          const entries = readQueue();
+          if (!entries) {
+            scheduleNextRetry();
+            return false;
+          }
           if (entries.length === 0) {
             hasKnownPending = false;
             attemptIndex = 0;
@@ -151,7 +178,11 @@ function createWorkspaceProtectionCoordinator({
               store.remove(entry.id);
             }
           }
-          const remaining = store.list();
+          const remaining = readQueue();
+          if (!remaining) {
+            scheduleNextRetry();
+            return false;
+          }
           if (remaining.length === 0) {
             hasKnownPending = false;
             attemptIndex = 0;
@@ -164,7 +195,7 @@ function createWorkspaceProtectionCoordinator({
             return false;
           }
         }
-        return store.list().length === 0;
+        return readQueue()?.length === 0;
       } finally {
         inFlight = null;
       }
@@ -174,7 +205,8 @@ function createWorkspaceProtectionCoordinator({
   }
 
   function nudge() {
-    if (disposed || (!hasKnownPending && store.list().length === 0)) return Promise.resolve(true);
+    if (disposed) return Promise.resolve(readQueue()?.length === 0);
+    if (!hasKnownPending && readQueue()?.length === 0) return Promise.resolve(true);
     hasKnownPending = true;
     attemptIndex = 0;
     return flush();
@@ -182,26 +214,25 @@ function createWorkspaceProtectionCoordinator({
 
   async function ensureCleared() {
     if (disposed) {
-      if (store.list().length > 0) throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
+      if (readQueue()?.length !== 0) throwPending();
       return;
     }
-    if (!hasKnownPending && store.list().length === 0) return;
+    if (!hasKnownPending && readQueue()?.length === 0) return;
     hasKnownPending = true;
     attemptIndex = 0;
     for (;;) {
       const cleared = await flush();
-      if (!cleared) {
-        throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
-      }
+      if (!cleared) throwPending();
       // A new handoff can arrive while the preceding promise resolves.
       // The sync barrier must verify the actual queue before allowing a push.
-      if (store.list().length === 0) return;
-      if (disposed) throw new Error("ORBIT_BACKUP_PROTECTION_PENDING");
+      const entries = readQueue();
+      if (entries?.length === 0) return;
+      if (!entries || disposed) throwPending();
     }
   }
 
   function hasPending() {
-    const pending = store.list().length > 0;
+    const pending = readQueue()?.length !== 0;
     hasKnownPending = pending;
     return pending;
   }

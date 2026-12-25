@@ -591,3 +591,68 @@ test("getPlaintext reads only the calling plugin's own encrypted secrets and nev
   assert.equal(store.getPlaintext("com.example.db", "conn:pg:password"), undefined);
   database.close();
 });
+
+
+test("first-time staged credential is immediately usable without deleting durable generations", context => {
+  const database = createDatabase(context);
+  const store = new PluginSecretStore({ database, safeStorage: fakeSafeStorage() });
+  const plugin = "com.first"; const providerId = "com.first.sync";
+  const operationId = "11111111-1111-4111-8111-111111111111";
+  const candidate = store.set(plugin, "sync-credential", "first-fixture", { stashPrevious: true, providerId, actor: "1", operationId });
+  assert.equal(store.getReference(plugin, "sync-credential"), undefined);
+  store.reconcileSyncStaging(plugin, providerId, candidate, "1", operationId);
+  store.completeSyncValidation(plugin, providerId, "1", operationId, true);
+  store.finishSyncStaging(plugin, providerId, ["sync-credential"], true, "1", true, operationId);
+  const release = store.beginSyncUse(plugin, providerId, "1", { credentialRef: candidate.id, operationId }, "writeSyncObject");
+  assert.equal(store.getPlaintext(plugin, "sync-credential"), "first-fixture");
+  release();
+  assert.equal(database.getSecretByKey(plugin, "sync-credential"), null);
+  // Reconstructing the store within this main process is not proof of disk durability.
+  const reloaded = new PluginSecretStore({ database, safeStorage: fakeSafeStorage() });
+  assert.throws(() => reloaded.delete(plugin, "sync-credential"), /pending/);
+  assert.throws(() => reloaded.assertSyncCanDisconnect(plugin, "com.first.other", candidate.id), /different sync provider/);
+  reloaded.reconcileSyncStaging(plugin, providerId, candidate, "2");
+  assert.equal(database.listStagedSyncSecrets(plugin).length, 1);
+  assert.equal(reloaded.getPlaintext(plugin, "sync-credential"), "first-fixture");
+  database.close();
+});
+
+test("a fresh main process reconciles both durable old and new references as coherent batches", context => {
+  const { spawnSync } = require("node:child_process");
+  const childCode = `
+    const assert = require('node:assert/strict');
+    const {PluginDatabase} = require(${JSON.stringify(require.resolve("./database.cjs"))});
+    const {PluginSecretStore} = require(${JSON.stringify(require.resolve("./secretStore.cjs"))});
+    const db = new PluginDatabase(process.argv[1]);
+    const safeStorage = (${fakeSafeStorage.toString()})();
+    const store = new PluginSecretStore({database:db,safeStorage});
+    const {plugin,providerId,ref,expected,otherRef} = JSON.parse(process.argv[2]);
+    store.reconcileSyncStaging(plugin,providerId,ref,"fresh");
+    assert.equal(db.listStagedSyncSecrets(plugin).length,0);
+    assert.equal(store.resolve(plugin,ref),expected);
+    assert.equal(store.getPlaintext(plugin,"sync-credential:token"),expected+"-token");
+    assert.throws(()=>store.resolve(plugin,otherRef),/not found/);
+    db.close();
+  `;
+  for (const keepNew of [false, true]) {
+    const database = createDatabase(context);
+    const store = new PluginSecretStore({ database, safeStorage: fakeSafeStorage() });
+    const plugin = "com.restart"; const providerId = "com.restart.sync";
+    const op = { stashPrevious: true, providerId, actor: "1", operationId: "22222222-2222-4222-8222-222222222222" };
+    const old = store.set(plugin, "sync-credential", "old");
+    store.set(plugin, "sync-credential:token", "old-token");
+    const candidate = store.set(plugin, "sync-credential", "new", op);
+    store.set(plugin, "sync-credential:token", "new-token", op);
+    store.reconcileSyncStaging(plugin, providerId, candidate, "1", op.operationId);
+    store.completeSyncValidation(plugin, providerId, "1", op.operationId, true);
+    store.finishSyncStaging(plugin, providerId, ["sync-credential"], true, "1", true, op.operationId);
+    assert.equal(store.resolve(plugin, old), "old");
+    assert.equal(store.resolve(plugin, candidate), "new");
+    const file = database.databasePath;
+    database.close();
+    const child = spawnSync(process.execPath, ["-e", childCode, file, JSON.stringify({
+      plugin, providerId, ref: keepNew ? candidate : old, otherRef: keepNew ? old : candidate, expected: keepNew ? "new" : "old",
+    })], { encoding: "utf8" });
+    assert.equal(child.status, 0, child.stderr || child.stdout);
+  }
+});

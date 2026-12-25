@@ -3906,6 +3906,7 @@ const TerminalComponent: React.FC<TerminalProps> = ({
     passwordPromptActiveRef,
     broadcastPasswordBypassRef,
     isLocalConnection,
+    shellType,
     supportsRemoteImagePaste,
     autoUploadClipboardImageOnPasteRef,
     multilinePasteConfirmRef,
@@ -4510,6 +4511,7 @@ const TerminalComponent: React.FC<TerminalProps> = ({
 
   useTerminalFilePaste({
     isLocalConnection,
+    shellType,
     status,
     termRef,
     sessionRef,

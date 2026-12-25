@@ -405,9 +405,23 @@ export function buildRemoteDesktopStartPayload(args: {
     extraKnownCertFingerprints,
   } = args;
 
+  const jumpHosts = buildSshJumpHostConfigs(chainHosts, keys, identities);
+  const proxy = toBridgeProxy(host, identities);
+  const sshTunnelConfig = spec.tunnelViaHostSsh
+    ? buildCompanionSshTunnelConfig(host, chainHosts, keys, identities, knownHosts)
+    : undefined;
+  const route = {
+    hostname: spec.hostname,
+    hostId: host.id,
+    proxy,
+    jumpHosts: jumpHosts.length > 0 ? jumpHosts : undefined,
+    tunnelViaHostSsh: spec.tunnelViaHostSsh,
+    tunnelTargetHost: spec.tunnelViaHostSsh ? spec.tunnelTargetHost : undefined,
+    sshTunnelConfig,
+  };
   const baseFingerprints = getKnownRemoteDesktopFingerprints(
     spec.protocol,
-    resolveRemoteDesktopCertHost(spec, host.port, host.id),
+    resolveRemoteDesktopCertHost(route),
     spec.port,
   );
   const fingerprintSet = new Set<string>(baseFingerprints.map((fp) => fp.trim().toUpperCase()).filter(Boolean));
@@ -419,8 +433,6 @@ export function buildRemoteDesktopStartPayload(args: {
     }
   }
   const knownCertFingerprints = Array.from(fingerprintSet);
-  const jumpHosts = buildSshJumpHostConfigs(chainHosts, keys, identities);
-  const proxy = toBridgeProxy(host, identities);
 
   return {
     sessionId,
@@ -443,12 +455,10 @@ export function buildRemoteDesktopStartPayload(args: {
     knownCertFingerprints,
     expectedCertFingerprint: baseFingerprints[0],
     proxy,
-    jumpHosts: jumpHosts.length > 0 ? jumpHosts : undefined,
-    tunnelViaHostSsh: spec.tunnelViaHostSsh,
-    tunnelTargetHost: spec.tunnelViaHostSsh ? spec.tunnelTargetHost : undefined,
-    sshTunnelConfig: spec.tunnelViaHostSsh
-      ? buildCompanionSshTunnelConfig(host, chainHosts, keys, identities, knownHosts)
-      : undefined,
+    jumpHosts: route.jumpHosts,
+    tunnelViaHostSsh: route.tunnelViaHostSsh,
+    tunnelTargetHost: route.tunnelTargetHost,
+    sshTunnelConfig,
     knownHosts: knownHosts ? (knownHosts as unknown as Array<Record<string, unknown>>) : undefined,
   };
 }

@@ -306,6 +306,15 @@ export function handleGlobalHotkeyKeyDownImpl(getCtx: AppContextGetter, e: Keybo
       }
     }
 
+    // The connection-test overlay owns keyboard input. Its standard dialog
+    // close action above handles Cmd/Ctrl+W, while Escape and Tab are left to
+    // Radix. In particular don't switch/create background sessions while the
+    // user is answering a credential or host-key prompt.
+    if (typeof document !== "undefined"
+      && document.querySelector?.('[data-host-connection-test-modal="true"][data-state="open"]')) {
+      return;
+    }
+
     const isFormElement = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable || isPluginViewEditingTarget(target);
     const isMonacoElement =
       target instanceof HTMLElement &&

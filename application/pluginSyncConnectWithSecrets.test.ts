@@ -134,16 +134,52 @@ describe('storePluginSyncSecretsThenConnect', () => {
     assert.deepEqual(deletedKeys, []);
     assert.deepEqual(restoredKeys, [['sync-credential']]);
   });
-  it('commits all staged keys together only after connectivity and persistence succeed', async () => {
+  it('logically finalizes one immutable staged batch only after connectivity and persistence succeed', async () => {
     const steps: string[] = [];
+    let operation: string | undefined;
     await storePluginSyncSecretsThenConnect({
       providerId: 'com.example.sync',
       secrets: [{ secretKey: 'first', value: 'new' }, { secretKey: 'second', value: 'new' }],
-      putSecret: async ({key}) => { steps.push(`stage:${key}`); return { kind: 'secret', id: `ref-${key}`, key, created: key === 'first' }; },
+      putSecret: async ({key, operationId}) => {
+        if (!operation) operation = operationId;
+        assert.ok(operation);
+        assert.equal(operationId, operation);
+        steps.push(`stage:${key}`);
+        return { kind: 'secret', id: `ref-${key}`, key, created: key === 'first' };
+      },
       deleteSecrets: async () => { throw new Error('must not delete'); },
-      connect: async () => { steps.push('connect and persist'); },
-      restoreSecrets: async ({keys, discard}) => { assert.equal(discard, true); steps.push(`commit:${keys.join(',')}`); },
+      connect: async (credential) => {
+        assert.equal(credential?.stagingOperationId, operation);
+        steps.push('connect and persist');
+      },
+      restoreSecrets: async ({keys, discard, operationId}) => {
+        assert.equal(operationId, operation);
+        assert.equal(discard, true);
+        steps.push(`commit:${keys.join(',')}`);
+      },
     });
     assert.deepEqual(steps, ['stage:first', 'stage:second', 'connect and persist', 'commit:first,second']);
+  });
+  it('never aborts a saved candidate when logical finalization IPC fails', async () => {
+    let finalized = 0;
+    let rolledBack = 0;
+    let op: string | undefined;
+    await assert.rejects(() => storePluginSyncSecretsThenConnect({
+      providerId: 'com.example.sync',
+      secrets: [{ secretKey: 'sync-credential', value: 'fixture' }],
+      putSecret: async ({ key, operationId }) => {
+        op = operationId;
+        return { kind: 'secret', id: 'ref-a', key };
+      },
+      deleteSecrets: async () => assert.fail("must not delete saved credentials"),
+      connect: async (credential) => assert.equal(credential?.stagingOperationId, op),
+      restoreSecrets: async ({discard,operationId}) => {
+        assert.equal(operationId, op);
+        if (discard) { finalized++; throw new Error("lost IPC response"); }
+        rolledBack++;
+      },
+    }), /Connection saved; restart OrbitSSH/);
+    assert.equal(finalized, 1);
+    assert.equal(rolledBack, 0);
   });
 });

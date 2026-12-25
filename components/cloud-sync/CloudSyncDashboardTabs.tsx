@@ -9,7 +9,7 @@ import type {
 import { isOrbitCloudConnection } from '../../domain/orbitCloudBackup';
 import { openOrbitCloudAccount, type useOrbitCloudAccount } from '../../application/state/useOrbitCloudAccount';
 import type { WebDAVConfig } from '../../domain/sync';
-import { isBuiltinCloudProvider } from '../../domain/sync';
+import { isBuiltinCloudProvider, normalizeDurablePluginSyncCredentialRef, providerConnectionStorageKey } from '../../domain/sync';
 import { isPluginCloudProviderId } from '../../domain/cloudProviderIds';
 import { planPluginSyncConnect, hasPluginProviderStoredConfig } from '../../domain/pluginSyncConnect';
 import { planPluginSyncCredential, syncConfigurationSchemaWithoutSecretRequirements } from '../../domain/pluginSyncCredential';
@@ -199,10 +199,20 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
         const { putPluginSyncSecret, deletePluginSyncSecrets, restorePluginSyncSecrets } = await import(
           '../../infrastructure/services/adapters/pluginSyncIpcHost'
         );
+        // Read the connection from shared DOMStorage, not a possibly stale
+        // React provider snapshot. After a fresh main process start the host
+        // can safely reconcile an earlier interrupted first configuration.
+        const rawSaved = globalThis.localStorage.getItem(providerConnectionStorageKey(providerId as CloudProvider));
+        const savedConnection = rawSaved === null ? null : JSON.parse(rawSaved);
+        const savedRef = normalizeDurablePluginSyncCredentialRef(savedConnection?.credential);
+        const previousCredential = savedRef?.kind === 'secret' && typeof savedRef.key === 'string'
+          ? { kind: 'secret' as const, id: savedRef.id, key: savedRef.key }
+          : savedConnection?.credential == null ? null : undefined;
         // Stage encrypted candidates while keeping the previous committed
         // credentials intact. Promote only after validation and persistence.
         await storePluginSyncSecretsThenConnect({
           providerId,
+          previousCredential,
           secrets: credentialPlan.secrets.map((secret) => ({
             secretKey: secret.secretKey,
             value: secret.value,
@@ -229,7 +239,7 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      toast.error(message, t('cloudSync.connect.plugin.failedTitle'));
+      toast.error(/restart OrbitSSH/i.test(message) ? t('cloudSync.pluginConfig.restartCredentialUpdate') : message, t('cloudSync.connect.plugin.failedTitle'));
       return false;
     } finally {
       setPluginConnectBusy(null);
@@ -530,7 +540,13 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
                                 onConnect={() => {
                                   void handlePluginConnect(providerId);
                                 }}
-                                onDisconnect={() => sync.disconnectProvider(providerId as CloudProvider)}
+                                onDisconnect={async () => {
+                                    try { await sync.disconnectProvider(providerId as CloudProvider); }
+                                    catch (error) {
+                                        const message = error instanceof Error ? error.message : String(error);
+                                        toast.error(/restart OrbitSSH/i.test(message) ? t('cloudSync.pluginConfig.restartCredentialUpdate') : message, t('cloudSync.sync.errorTitle'));
+                                    }
+                                }}
                                 onSync={() => handleSync(providerId as CloudProvider)}
                             />
                         );

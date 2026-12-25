@@ -216,10 +216,13 @@ test('route-aware certificate pins keep legacy entries without trusting their am
   trustKnownRemoteDesktopCert('rdp', 'gateway.example', 3389, { fingerprintSha256: 'aa:bb' });
   trustKnownRemoteDesktopCert('rdp', '10.0.0.10', 3389, { fingerprintSha256: 'cc:dd' });
   const tunnel = (hostname: string, gateway = 'gateway.example', port = 22, scope = 'saved-a') =>
-    resolveRemoteDesktopCertHost({ hostname, hostHostname: gateway, tunnelViaHostSsh: true }, port, scope);
+    resolveRemoteDesktopCertHost({
+      hostname, hostId: scope, tunnelViaHostSsh: true, tunnelTargetHost: hostname,
+      sshTunnelConfig: { hostname: gateway, port, hostId: scope },
+    });
   const a = tunnel('10.0.0.10');
   const b = tunnel('10.0.0.11');
-  const direct = resolveRemoteDesktopCertHost({ hostname: '10.0.0.10', hostHostname: '10.0.0.10', tunnelViaHostSsh: false });
+  const direct = resolveRemoteDesktopCertHost({ hostname: '10.0.0.10', hostId: 'direct-a' });
   assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', a, 3389), []);
   assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', direct, 3389), []);
   assert.notEqual(a, b);
@@ -254,4 +257,31 @@ test('certificate trust and removal report failed persistence without announcing
   } finally {
     mockLocalStorage.setItem = original;
   }
+});
+
+test('certificate pins scope ordinary jump/proxy routes and never fall back to v2 direct aliases', () => {
+  memoryStorage.clear();
+  const base = { hostname: '10.0.0.10', hostId: 'desktop-a' };
+  const a = { hostname: 'gateway-a', port: 22, hostId: 'jump-a', username: 'ops' };
+  const b = { hostname: 'gateway-b', port: 22, hostId: 'jump-b', username: 'ops' };
+  const direct = resolveRemoteDesktopCertHost(base);
+  const routeA = resolveRemoteDesktopCertHost({ ...base, jumpHosts: [a] });
+  const routeB = resolveRemoteDesktopCertHost({ ...base, jumpHosts: [b] });
+  const proxy = { type: 'socks5', host: 'proxy.example', port: 1080, username: 'proxy-user', password: 'dummy' };
+  const viaProxy = resolveRemoteDesktopCertHost({ ...base, proxy });
+  assert.equal(new Set([direct, routeA, routeB, viaProxy]).size, 4);
+  assert.notEqual(routeA, resolveRemoteDesktopCertHost({ ...base, jumpHosts: [a, b] }));
+  assert.notEqual(routeA, resolveRemoteDesktopCertHost({ ...base, jumpHosts: [{ ...a, hostname: 'changed' }] }));
+  assert.notEqual(routeA, resolveRemoteDesktopCertHost({ ...base, jumpHosts: [{ ...a, proxy }] }));
+  assert.notEqual(viaProxy, resolveRemoteDesktopCertHost({ ...base, proxy: { ...proxy, host: 'other.proxy' } }));
+  assert.equal(viaProxy, resolveRemoteDesktopCertHost({ ...base, proxy: { ...proxy, password: 'rotated' } }));
+  assert.notEqual(direct, resolveRemoteDesktopCertHost({ ...base, hostId: 'desktop-b' }));
+  const command = resolveRemoteDesktopCertHost({ ...base, proxy: { type: 'command', command: 'connect dummy-route' } });
+  assert.ok(!command.includes('dummy-route'));
+  assert.notEqual(command, resolveRemoteDesktopCertHost({ ...base, proxy: { type: 'command', command: 'connect other-route' } }));
+  trustKnownRemoteDesktopCert('rdp', 'route-v2/direct/10.0.0.10', 3389, { fingerprintSha256: 'aa:bb' });
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', routeA, 3389), []);
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', direct, 3389), []);
+  trustKnownRemoteDesktopCert('rdp', routeA, 3389, { fingerprintSha256: 'cc:dd' });
+  assert.deepEqual(getKnownRemoteDesktopFingerprints('rdp', routeB, 3389), []);
 });

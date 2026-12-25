@@ -1092,9 +1092,61 @@ test("clearing cloud protection verifies the password and preserves local slots 
   const clear = { currentPassword, password: null, cloud: { action: "none", token: "fixture" } };
   assert.equal((await controller.configureAlternateWorkspace({ ...clear, currentPassword: "wrong" })).ok, false);
   assert.equal(requests, 0);
-  assert.deepEqual(await controller.configureAlternateWorkspace(clear), { ok: false, error: "cloud" });
+  assert.deepEqual(await controller.configureAlternateWorkspace(clear), { ok: false, error: "cloud-state-uncertain" });
   assert.deepEqual(settingsStore.getSnapshot().slots, before);
   assert.deepEqual(await controller.configureAlternateWorkspace(clear), { ok: true });
   assert.equal(requests, 2);
   assert.notDeepEqual(settingsStore.getSnapshot().slots, before);
+});
+
+
+test("cloud configuration reports uncertain state if the app locks after server preparation", async () => {
+  let controller;
+  const harness = await createControllerHarness({
+    alternateWorkspace: {
+      async activate() {},
+      async prepareCloudAction(input) {
+        if (input) {
+          controller.setLocked("manual");
+          return "fixture-ticket-do-not-log";
+        }
+      },
+    },
+  });
+  controller = harness.controller;
+  const currentPassword = "primary-for-cloud-state";
+  await controller.requestPasswordChange({ nextPassword: currentPassword });
+  harness.runtimeBridge.unlock();
+  await controller.configureAlternateWorkspace({ currentPassword, password: "first-alternate" });
+  const before = harness.settingsStore.getSnapshot().slots;
+  const result = await controller.configureAlternateWorkspace({
+    currentPassword, password: "new-alternate", cloud: { action: "hide", hideHours: 24, token: "fixture" },
+  });
+  assert.deepEqual(result, { ok: false, error: "cloud-state-uncertain" });
+  assert.deepEqual(harness.settingsStore.getSnapshot().slots, before);
+});
+
+test("cloud configuration reports uncertain state if local slot persistence fails", async () => {
+  const harness = await createControllerHarness({
+    alternateWorkspace: {
+      async activate() {},
+      async prepareCloudAction(input) { if (input) return "fixture-ticket-do-not-log"; },
+    },
+  });
+  const currentPassword = "primary-save-failure";
+  await harness.controller.requestPasswordChange({ nextPassword: currentPassword });
+  harness.runtimeBridge.unlock();
+  await harness.controller.configureAlternateWorkspace({ currentPassword, password: "first-alternate" });
+  const before = harness.settingsStore.getSnapshot().slots;
+  const saved = harness.settingsStore.save;
+  harness.settingsStore.save = async () => { throw new Error("fixture disk failure"); };
+  try {
+    const result = await harness.controller.configureAlternateWorkspace({
+      currentPassword, password: "new-alternate", cloud: { action: "purge", token: "fixture" },
+    });
+    assert.deepEqual(result, { ok: false, error: "cloud-state-uncertain" });
+    assert.deepEqual(harness.settingsStore.getSnapshot().slots, before);
+  } finally {
+    harness.settingsStore.save = saved;
+  }
 });

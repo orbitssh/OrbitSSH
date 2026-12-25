@@ -65,6 +65,7 @@ export interface SftpExternalOperationsResult {
     content: string,
     filenameEncoding?: SftpFilenameEncoding,
     sftpTabId?: string,
+    expectedHash?: string,
   ) => Promise<string>;
   downloadToTempAndOpen: (
     side: "left" | "right",

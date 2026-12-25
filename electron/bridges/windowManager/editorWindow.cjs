@@ -54,6 +54,16 @@ function sanitizeEditorSnapshot(payload) {
       : "plaintext",
     content,
     baselineContent,
+    ...(payload.fileVersion &&
+      typeof payload.fileVersion.sourceHash === "string" &&
+      /^[a-f0-9]{64}$/.test(payload.fileVersion.sourceHash) &&
+      typeof payload.fileVersion.sourceIsLocal === "boolean"
+        ? { fileVersion: {
+            sourceHash: payload.fileVersion.sourceHash,
+            sourceIsLocal: payload.fileVersion.sourceIsLocal,
+            filenameEncoding: typeof payload.fileVersion.filenameEncoding === "string"
+              ? payload.fileVersion.filenameEncoding : undefined,
+          } } : {}),
     wordWrap: payload.wordWrap === true,
     viewState: payload.viewState && typeof payload.viewState === "object" ? payload.viewState : null,
   };

@@ -1062,17 +1062,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
 
     let cancelled = false;
     let startedBackend = false;
-    const attemptSessionId = `${sessionId}:${connectAttempt}:${++attemptNonceRef.current}`;
+    const attemptSessionId = `${sessionId}:${connectAttempt}:${++attemptNonceRef.current}:${crypto.randomUUID()}`;
     activeBackendSessionIdRef.current = attemptSessionId;
-    activeCertRouteRef.current = {
-      sessionId: attemptSessionId,
-      protocol: spec.protocol,
-      host: resolveRemoteDesktopCertHost(spec, host.port, host.id),
-      port: spec.port,
-      label: spec.tunnelViaHostSsh
-        ? `${spec.hostHostname}:${host.port || 22} → ${spec.hostname}:${spec.port}`
-        : undefined,
-    };
     const currentRedirection = activeRedirectionRef.current;
     setGraphics('pending');
     setWsUrl(null);
@@ -1122,6 +1113,16 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         ? [currentRedirection.targetCertFingerprint]
         : undefined,
     });
+
+    activeCertRouteRef.current = {
+      sessionId: attemptSessionId,
+      protocol: payload.protocol,
+      host: resolveRemoteDesktopCertHost(payload),
+      port: spec.port,
+      label: spec.tunnelViaHostSsh
+        ? `${spec.hostHostname}:${host.port || 22} → ${spec.hostname}:${spec.port}`
+        : (chainHosts?.length ? chainHosts.map((hop) => hop.hostname).concat(spec.hostname).join(' → ') : undefined),
+    };
 
     // Defer backend start by a macrotask so React StrictMode's immediate
     // mount->cleanup->remount pass cancels cleanly before creating a session
@@ -1270,13 +1271,36 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         credentials,
       });
       const res = await rdBridge.openSystemClient(opts);
+      const offerTunnelStop = (tunnelId: string, message: string, failed = false) => {
+        const options = {
+          duration: 0,
+          actionLabel: tr(t, 'remoteDesktop.systemClient.closeTunnel', 'Close SSH tunnel'),
+          onClick: () => {
+            void rdBridge.stopSystemTunnel(tunnelId).then((result) => {
+              if (result?.ok || result?.success) {
+                toast.success(tr(t, 'remoteDesktop.systemClient.tunnelClosed', 'SSH tunnel closed'));
+              } else {
+                offerTunnelStop(tunnelId, tr(t, 'remoteDesktop.systemClient.tunnelCloseFailed', 'Unable to close the SSH tunnel. Try again.'), true);
+              }
+            }).catch(() => {
+              offerTunnelStop(tunnelId, tr(t, 'remoteDesktop.systemClient.tunnelCloseFailed', 'Unable to close the SSH tunnel. Try again.'), true);
+            });
+          },
+        };
+        if (failed) toast.error(message, options);
+        else toast.info(message, options);
+      };
       if (!res?.ok) {
-        toast.error(res?.error || 'Failed to launch system remote desktop client');
+        const message = res?.error || 'Failed to launch system remote desktop client';
+        if (res?.tunnelId) offerTunnelStop(res.tunnelId, message, true);
+        else toast.error(message);
+      } else if (res.tunnelId) {
+        offerTunnelStop(res.tunnelId, tr(t, 'remoteDesktop.systemClient.tunnelOpen', 'External client SSH tunnel is open. Close it when you are done.'));
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to launch system client');
     }
-  }, [chainHosts, credentials, host, identities, keys, knownHosts, protocol]);
+  }, [chainHosts, credentials, host, identities, keys, knownHosts, protocol, t]);
 
   const handleToggleFullscreen = useCallback(() => {
     const root = paneRootRef.current;
@@ -2097,6 +2121,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             ref={canvasHandleRef}
             wsUrl={wsUrl}
             isVisible={isVisible}
+            isFocused={isFocused}
             displayMode={displayMode}
             viewOnly={viewOnly}
             clipboardSyncEnabled={clipboardSyncEnabled}
@@ -2135,6 +2160,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             onGraphicsStatus={setGraphics}
             onAvcFallback={avcMode === 'off' ? undefined : handleAvcFallback}
             isVisible={isVisible}
+            isFocused={isFocused}
             displayMode={displayMode}
             highDpi={highDpi}
             mapCmdToCtrl={mapCmdToCtrl}

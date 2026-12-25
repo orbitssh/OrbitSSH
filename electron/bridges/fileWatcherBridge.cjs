@@ -21,6 +21,8 @@ const TEMP_FILE_CLEANUP_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000];
 
 // Debounce map to prevent multiple rapid syncs
 const debounceTimers = new Map();
+// Never unlink an edit whose version has not been acknowledged by the server.
+const retainedUnsyncedPaths = new Set();
 
 // Map of sftpId -> Map<localPath, Set<webContentsId>> to track temp files even without watching
 // This allows cleanup when SFTP session closes, regardless of auto-sync setting
@@ -170,17 +172,17 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
   
   console.log(`[FileWatcher] Starting watch: ${localPath} -> ${remotePath}`);
   
-  // Get initial file stats
+  // Acknowledged local version (the bytes initially downloaded).
   let lastModified;
   let lastSize;
+  let acknowledgedVersion;
   try {
     const stat = await fs.promises.stat(localPath);
     lastModified = stat.mtimeMs;
     lastSize = stat.size;
-    console.log(`[FileWatcher] Initial file stats: mtime=${lastModified}, size=${lastSize}`);
+    acknowledgedVersion = localVersion(stat);
   } catch (err) {
     pendingWatchStarts.delete(pendingStart);
-    console.error(`[FileWatcher] Failed to stat file ${localPath}:`, err.message);
     throw new Error(`Cannot watch file: ${err.message}`);
   }
 
@@ -218,11 +220,17 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
     }
     
     // Check if file was actually modified
-    if (curr.mtimeMs <= prev.mtimeMs && curr.size === prev.size) {
+    if (localVersion(curr) === localVersion(prev)) {
       console.log(`[FileWatcher] File unchanged, skipping`);
       return;
     }
     
+    const info = activeWatchers.get(watchId);
+    if (info) {
+      info.dirty = true;
+      info.retryCount = 0;
+      retainedUnsyncedPaths.add(localPath);
+    }
     // Debounce rapid changes (e.g., multiple saves in quick succession)
     const existingTimer = debounceTimers.get(watchId);
     if (existingTimer) {
@@ -247,6 +255,12 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
       encoding,
       lastModified,
       lastSize,
+      acknowledgedVersion,
+      dirty: false,
+      retryCount: 0,
+      retryTimer: null,
+      recoveryVersion: null,
+      recoveryPath: null,
       listener,
       watchKey,
       owners: new Map(ownerId == null ? [] : [[ownerId, event.sender]]),
@@ -279,10 +293,47 @@ function notifyWatchOwners(watchInfo, channel, payload) {
   }
 }
 
+function localVersion(stat) {
+  return JSON.stringify([stat.mtimeMs, stat.size, stat.ctimeMs ?? null, stat.ino ?? null, stat.dev ?? null]);
+}
+
+async function preserveRecoveryCopy(watchInfo, stat) {
+  retainedUnsyncedPaths.add(watchInfo.localPath);
+  try {
+    stat ??= await fs.promises.stat(watchInfo.localPath);
+    const version = localVersion(stat);
+    if (watchInfo.recoveryVersion === version && watchInfo.recoveryPath) return watchInfo.recoveryPath;
+    const userData = electronModule?.app?.getPath?.("userData");
+    if (!userData) return watchInfo.localPath;
+    const directory = path.join(userData, "external-editor-recovery");
+    await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
+    const directoryStat = await fs.promises.lstat(directory);
+    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) throw new Error("Invalid recovery directory");
+    if (process.platform !== "win32") await fs.promises.chmod(directory, 0o700);
+    const file = path.join(directory, crypto.randomUUID() + "-" + path.basename(watchInfo.localPath).slice(-100));
+    await fs.promises.copyFile(watchInfo.localPath, file, fs.constants.COPYFILE_EXCL);
+    if (process.platform !== "win32") await fs.promises.chmod(file, 0o600);
+    watchInfo.recoveryVersion = version;
+    watchInfo.recoveryPath = file;
+    return file;
+  } catch {
+    // Even if persistent recovery is unavailable, do not delete the source
+    // temp file. Surface the location so the user can save a separate copy.
+    return watchInfo.localPath;
+  }
+}
+
+function releaseCleanProtection(watchInfo) {
+  if (![...activeWatchers.values()].some(info =>
+    info !== watchInfo && info.localPath === watchInfo.localPath && info.dirty)) {
+    retainedUnsyncedPaths.delete(watchInfo.localPath);
+  }
+}
+
 async function syncFileChangeOnce(watchId, watchInfo) {
   if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
   
-  const { localPath, remotePath, sftpId, encoding, lastModified: previousModified, lastSize: previousSize } = watchInfo;
+  const { localPath, remotePath, sftpId, encoding } = watchInfo;
 
   // Extract file name once for notifications and logging
   const fileName = path.basename(remotePath);
@@ -291,15 +342,13 @@ async function syncFileChangeOnce(watchId, watchInfo) {
   
   // Check if file was actually modified (compare mtime and size).
   const stat = await fs.promises.stat(localPath);
-  if (stat.mtimeMs <= previousModified && stat.size === previousSize) {
-    console.log(`[FileWatcher] File unchanged (mtime and size same), skipping sync`);
-    return;
-  }
+  const version = localVersion(stat);
+  if (!watchInfo.dirty && version === watchInfo.acknowledgedVersion) return;
 
-  // Record the observed version before the upload. A save that lands while the
-  // stream is running triggers another watcher tick and is serialized below.
-  watchInfo.lastModified = stat.mtimeMs;
-  watchInfo.lastSize = stat.size;
+  // Observation is not acknowledgement. Keep the version dirty until the
+  // transfer reports success and the current local file is still that version.
+  watchInfo.dirty = true;
+  retainedUnsyncedPaths.add(localPath);
 
   if (!sftpClients?.has(sftpId)) throw new Error("SFTP session not found or expired");
   if (!transferBridge?.startInternalTransfer) throw new Error("Transfer runtime not initialized");
@@ -320,6 +369,7 @@ async function syncFileChangeOnce(watchId, watchInfo) {
       targetEncoding: encoding,
       totalBytes: stat.size,
       resumable: false,
+      requireSafeStaging: true,
       sourceIsOwnedTemp: false,
     });
     if (result?.cancelled || /cancel/i.test(result?.error || "")) {
@@ -332,6 +382,17 @@ async function syncFileChangeOnce(watchId, watchInfo) {
   }
 
   if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
+  watchInfo.acknowledgedVersion = version;
+  watchInfo.lastModified = stat.mtimeMs;
+  watchInfo.lastSize = stat.size;
+  const current = await fs.promises.stat(localPath);
+  if (localVersion(current) !== version || watchInfo.syncRequested) {
+    watchInfo.syncRequested = true;
+    return;
+  }
+  watchInfo.dirty = false;
+  watchInfo.retryCount = 0;
+  releaseCleanProtection(watchInfo);
   console.log(`[FileWatcher] Sync complete: ${remotePath}`);
   showSystemNotification("OrbitSSH", warning || `File synced to remote: ${fileName}`);
   notifyWatchOwners(watchInfo, "netcatty:filewatch:synced", {
@@ -347,6 +408,10 @@ async function handleFileChange(watchId) {
   const watchInfo = activeWatchers.get(watchId);
   if (!watchInfo || watchInfo.stopped) return;
   watchInfo.syncRequested = true;
+  if (watchInfo.retryTimer) {
+    clearTimeout(watchInfo.retryTimer);
+    watchInfo.retryTimer = null;
+  }
   if (watchInfo.syncPromise) return watchInfo.syncPromise;
 
   const syncPromise = (async () => {
@@ -363,22 +428,37 @@ async function handleFileChange(watchId) {
         // flashing a stale failure for the superseded version.
         if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) break;
         if (watchInfo.syncRequested) continue;
+        const recoveryPath = await preserveRecoveryCopy(watchInfo);
+        if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) break;
         const message = err?.message || String(err);
         console.error(`[FileWatcher] Sync failed for ${watchInfo.localPath}:`, message);
         showSystemNotification(
           "OrbitSSH",
-          `Failed to sync ${path.basename(watchInfo.remotePath)}: ${message}`,
+          `Failed to sync ${path.basename(watchInfo.remotePath)}: ${message}. Unsynced copy retained at ${recoveryPath}`,
         );
         notifyWatchOwners(watchInfo, "netcatty:filewatch:error", {
           watchId,
           localPath: watchInfo.localPath,
           remotePath: watchInfo.remotePath,
-          error: message,
+          error: `${message}. Unsynced copy retained at ${recoveryPath}`,
+          recoveryPath,
         });
+        const delays = [1000, 5000, 15000];
+        const delay = delays[watchInfo.retryCount++];
+        if (delay !== undefined && sftpClients?.has(watchInfo.sftpId) && !watchInfo.syncRequested) {
+          watchInfo.retryTimer = setTimeout(() => {
+            watchInfo.retryTimer = null;
+            void handleFileChange(watchId);
+          }, delay);
+          watchInfo.retryTimer.unref?.();
+        }
       }
     }
   })().finally(() => {
-    if (watchInfo.syncPromise === syncPromise) watchInfo.syncPromise = null;
+    if (watchInfo.syncPromise === syncPromise) {
+      watchInfo.syncPromise = null;
+      if (watchInfo.syncRequested && !watchInfo.stopped) void handleFileChange(watchId);
+    }
   });
   watchInfo.syncPromise = syncPromise;
   return syncPromise;
@@ -400,6 +480,9 @@ function stopWatching(event, {
   }
   
   const ownerId = getOwnerId(event?.sender, webContentsId);
+  // Protect before releasing temp registrations: a pending debounce or an
+  // unobserved final save may not yet have reached the transfer loop.
+  if (cleanupTempFile) retainedUnsyncedPaths.add(watchInfo.localPath);
   let tempFileCleanupQueued = false;
   if (force) {
     notifyWatchOwners(watchInfo, "netcatty:filewatch:stopped", {
@@ -431,7 +514,10 @@ function stopWatching(event, {
 
   console.log(`[FileWatcher] Stopping watch: ${watchInfo.localPath}`);
   watchInfo.stopped = true;
+  const hadPendingEdit = watchInfo.dirty || watchInfo.syncRequested || !!watchInfo.activeTransferId || debounceTimers.has(watchId);
   watchInfo.syncRequested = false;
+  if (watchInfo.retryTimer) clearTimeout(watchInfo.retryTimer);
+  watchInfo.retryTimer = null;
   const activeTransferId = watchInfo.activeTransferId;
   watchInfo.activeTransferId = null;
   if (activeTransferId && transferBridge?.cancelTransfer) {
@@ -479,6 +565,21 @@ function stopWatching(event, {
     activeWatchIdsByKey.delete(watchInfo.watchKey);
   }
   
+  if (cleanupTempFile) {
+    void (async () => {
+      try {
+        const stat = await fs.promises.stat(watchInfo.localPath);
+        if (hadPendingEdit || localVersion(stat) !== watchInfo.acknowledgedVersion) {
+          const recovery = await preserveRecoveryCopy(watchInfo, stat);
+          showSystemNotification("OrbitSSH", `Unsynced external editor copy retained at ${recovery}`);
+          return;
+        }
+        if ([...activeWatchers.values()].some(info => info.localPath === watchInfo.localPath)) return;
+        releaseCleanProtection(watchInfo);
+        await cleanupTempFileAsync(watchInfo.localPath);
+      } catch { /* Keep the protected local file when its version is uncertain. */ }
+    })();
+  }
   return { success: true };
 }
 
@@ -487,6 +588,7 @@ function stopWatching(event, {
  */
 async function cleanupTempFileAsync(filePath) {
   for (let attempt = 0; ; attempt += 1) {
+    if (retainedUnsyncedPaths.has(filePath)) return false;
     try {
       await fs.promises.unlink(filePath);
       console.log(`[FileWatcher] Temp file cleaned up: ${filePath}`);

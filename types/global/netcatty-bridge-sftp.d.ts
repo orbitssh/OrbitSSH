@@ -9,7 +9,7 @@ declare global {
     realpathSftp?(sftpId: string, path: string, encoding?: SftpFilenameEncoding): Promise<string>;
     readSftp(sftpId: string, path: string, encoding?: SftpFilenameEncoding): Promise<string>;
     readSftpBinary?(sftpId: string, path: string, encoding?: SftpFilenameEncoding): Promise<ArrayBuffer>;
-    writeSftp(sftpId: string, path: string, content: string, encoding?: SftpFilenameEncoding): Promise<void>;
+    writeSftp(sftpId: string, path: string, content: string, encoding?: SftpFilenameEncoding, expectedHash?: string): Promise<void>;
     writeSftpBinary?(sftpId: string, path: string, content: ArrayBuffer, encoding?: SftpFilenameEncoding): Promise<void>;
     closeSftp(sftpId: string): Promise<void | { success?: boolean; deferred?: boolean; leaseCount?: number }>;
     retainSftpTransferSession?(sftpId: string, leaseId: string, options?: { cancelOnOwnerGone?: boolean }): Promise<{ success: boolean; reason?: string }>;
@@ -209,7 +209,7 @@ declare global {
     // Local filesystem operations
     listLocalDir?(path: string): Promise<RemoteFile[]>;
     readLocalFile?(path: string, options?: { maxBytes?: number }): Promise<ArrayBuffer>;
-    writeLocalFile?(path: string, content: ArrayBuffer): Promise<void>;
+    writeLocalFile?(path: string, content: ArrayBuffer, expectedHash?: string): Promise<void>;
     deleteLocalFile?(path: string, expectedType?: SftpStatResult["type"]): Promise<void>;
     renameLocalFile?(oldPath: string, newPath: string): Promise<void>;
     extractLocalArchive?(path: string): Promise<{ success: boolean }>;

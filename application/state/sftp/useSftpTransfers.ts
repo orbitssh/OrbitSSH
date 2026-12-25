@@ -1488,24 +1488,8 @@ export const useSftpTransfers = ({
       const sourceConnectionId = options?.sourceConnectionId ?? sourcePane.connection.id;
       const batchId = crypto.randomUUID();
       const usesLegacyScp = sourcePane.connection.fileProtocol === "scp" || targetPane.connection.fileProtocol === "scp";
-      const sourceCacheKey = connectionCacheKeyMapRef.current.get(sourcePane.connection.id);
-      const targetCacheKey = connectionCacheKeyMapRef.current.get(targetPane.connection.id);
-      const encodingSafeForExec = [sourcePane.filenameEncoding, targetPane.filenameEncoding]
-        .every((encoding) => !encoding || encoding === "utf-8" || encoding === "auto");
-      // Select the existing non-resumable cp route only for newly created copies.
-      // Resume/recovery keeps its saved strategy and checkpoints. If cp fails,
-      // recursive/download+upload fallback also remains non-resumable.
-      // Match processTransferBody's pinned route guard so panes on the same
-      // cache key with differing pinned jump chains or proxies stay resumable
-      // cross-host transfers instead of being marked non-pausable same-host cp.
-      const sameHostPinnedChains = chainIdentity(connectHosts.sourceChain) === chainIdentity(connectHosts.targetChain);
-      const sameHostPinnedProxies = proxyIdentity(connectHosts.source?.proxyConfig) === proxyIdentity(connectHosts.target?.proxyConfig);
-      const useSameHostCopy = !usesLegacyScp
-        && !sourcePane.connection.isLocal && !targetPane.connection.isLocal
-        && !!sourceCacheKey && sourceCacheKey === targetCacheKey
-        && sameHostPinnedChains && sameHostPinnedProxies
-        && encodingSafeForExec;
-
+      // Same-host copies use the same staged path as cross-host transfers;
+      // remote cp wrote directly into the final pathname on failure.
       const newTasks: TransferTask[] = [];
       const skippedResults: TransferResult[] = [];
 
@@ -1739,10 +1723,10 @@ export const useSftpTransfers = ({
           sourceLastModified,
           preflightStatSkipped: preflightSkippedNames.has(file.name),
           origin: "manual",
-          resumable: !usesLegacyScp && !useSameHostCopy,
+          resumable: !usesLegacyScp,
           pauseUnavailableReason: usesLegacyScp
             ? "This server uses legacy SCP; cancel and retry from the beginning instead"
-            : useSameHostCopy ? "Same-host copies cannot be paused; cancel and retry from the beginning instead" : undefined,
+            : undefined,
           phase: file.isDirectory ? "scanning" : "transferring",
         });
       }

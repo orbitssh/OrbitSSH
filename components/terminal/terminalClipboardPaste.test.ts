@@ -947,3 +947,60 @@ test("without the bypass, a paste confirmed at a sensitive prompt still broadcas
     dispose();
   }
 });
+
+
+test("local file paths are shell-quoted literally, without submitting a command", async () => {
+  const writes: string[] = [];
+  await handleTerminalClipboardPaste({
+    bridge: { readClipboardFiles: async () => [
+      { path: "/tmp/report&notes.txt", name: "report&notes.txt", isDirectory: false },
+      { path: "/tmp/report $year.txt", name: "report $year.txt", isDirectory: false },
+    ] },
+    isLocalConnection: true,
+    shellType: "posix",
+    readClipboardText: async () => assert.fail("must not fall through"),
+    sessionId: "session-1",
+    terminalBackend: { writeToSession: (_, data) => writes.push(data) },
+    term: { paste: () => assert.fail("must use local file branch"), scrollToBottom: () => {} },
+  });
+  assert.deepEqual(writes, ["'/tmp/report&notes.txt' '/tmp/report $year.txt'"]);
+});
+
+test("PowerShell filenames with dollar and single quote are not interpolated", async () => {
+  const writes: string[] = [];
+  await handleTerminalClipboardPaste({
+    bridge: { readClipboardFiles: async () => [
+      { path: "C:\\Users\\alice\\$report's notes.txt", name: "$report's notes.txt", isDirectory: false },
+    ] },
+    isLocalConnection: true, shellType: "powershell",
+    readClipboardText: async () => assert.fail("must not fall through"),
+    sessionId: "session-1",
+    terminalBackend: { writeToSession: (_, data) => writes.push(data) },
+    term: { paste: () => assert.fail("must use local file branch"), scrollToBottom: () => {} },
+  });
+  assert.deepEqual(writes, ["'C:\\Users\\alice\\$report''s notes.txt'"]);
+});
+
+test("unrepresentable local file paths are rejected as a whole without text fallback", async () => {
+  for (const [shellType, path] of [
+    ["posix", "/tmp/line\nbreak.txt"],
+    ["posix", "/tmp/line\rbreak.txt"],
+    ["posix", "/tmp/escape\u001bname"],
+    ["cmd", "C:\\Users\\alice\\%report%.txt"],
+  ] as const) {
+    let rejected = 0;
+    await handleTerminalClipboardPaste({
+      bridge: { readClipboardFiles: async () => [
+        { path: "/tmp/safe.txt", name: "safe.txt", isDirectory: false },
+        { path, name: "unsafe", isDirectory: false },
+      ] },
+      isLocalConnection: true, shellType,
+      onClipboardFilePasteRejected: () => { rejected++; },
+      readClipboardText: async () => assert.fail("unsafe file path must not fall through to text"),
+      sessionId: "session-1",
+      terminalBackend: { writeToSession: () => assert.fail("must reject entire clipboard selection") },
+      term: { paste: () => assert.fail("must not inject path"), scrollToBottom: () => {} },
+    });
+    assert.equal(rejected, 1);
+  }
+});

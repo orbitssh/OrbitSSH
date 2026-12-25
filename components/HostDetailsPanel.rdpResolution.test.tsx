@@ -37,7 +37,7 @@ for (const kind of ["standalone", "companion", "new"] as const) {
               initialProtocol="rdp"
               availableKeys={[]} identities={[]} groups={[]}
               terminalThemeId="default" terminalFontSize={14} layout="inline"
-              onSave={(value) => saved.push(value)} onCancel={() => {}}
+              onSave={(value) => { saved.push(value); }} onCancel={() => {}}
             />
           </TooltipProvider></I18nProvider>,
         );

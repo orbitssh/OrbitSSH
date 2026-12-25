@@ -1,3 +1,5 @@
+import type { EditorFileVersion } from "./editorFileVersion";
+
 export type EditorTabPlacement = "tab" | "window";
 
 export interface EditorWindowTabSnapshot {
@@ -11,6 +13,7 @@ export interface EditorWindowTabSnapshot {
   languageId: string;
   content: string;
   baselineContent: string;
+  fileVersion?: EditorFileVersion;
   wordWrap: boolean;
   viewState: unknown;
 }

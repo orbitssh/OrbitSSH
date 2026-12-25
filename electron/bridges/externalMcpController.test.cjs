@@ -116,6 +116,39 @@ describe("externalMcpController", () => {
     assert.ok(!result.error.includes("bad-value"));
   });
 
+  it("rejects a stale startup privacy write and holds mismatched persisted policies closed", () => {
+    const { controller } = createController();
+    const privacy = require("../shared/aiPrivacyService.cjs");
+    const initial = controller.getStatus().privacyRevision;
+    const protectedPolicy = { enabled: true, redactPrivateIps: true };
+    const writeId = "11111111-1111-4111-8111-111111111111";
+    const applied = controller.setConfig({ redaction: protectedPolicy, privacyWriteId: writeId });
+    assert.equal(applied.ok, true);
+    assert.equal(privacy.isEnabled(), true);
+    const stale = controller.setConfig({
+      redaction: { enabled: false }, privacyReconcile: true, privacyExpectedRevision: initial,
+    });
+    assert.equal(stale.ok, false);
+    assert.equal(stale.privacyConflict, true);
+    assert.equal(privacy.isEnabled(), true);
+    // An actual current-revision mismatch cannot silently fall back to an old policy.
+    const mismatch = controller.setConfig({
+      redaction: { enabled: false }, privacyReconcile: true, privacyExpectedRevision: applied.privacyRevision,
+    });
+    assert.equal(mismatch.ok, false);
+    assert.throws(() => privacy.isEnabled(), /Invalid AI privacy configuration/);
+    assert.equal(controller.setConfig({ redaction: protectedPolicy, privacyReconcile: true }).ok, false);
+    // Explicit user Apply is the recovery path, not a stale automatic retry.
+    const newId = "22222222-2222-4222-8222-222222222222";
+    assert.equal(controller.setConfig({ redaction: protectedPolicy, privacyWriteId: newId }).ok, true);
+    assert.equal(controller.setConfig({ redaction: null, privacyInvalidateWriteId: writeId }).ok, false);
+    assert.equal(privacy.isEnabled(), true);
+    assert.equal(controller.setConfig({ redaction: null, privacyInvalidateWriteId: newId }).ok, false);
+    assert.throws(() => privacy.isEnabled(), /Invalid AI privacy configuration/);
+    // Avoid leaking a global invalid-state fixture to subsequent unit cases.
+    controller.setConfig({ redaction: { enabled: false } });
+  });
+
   it("retries discovery persistence after a failed privacy change", async () => {
     let fail = false;
     let saved;

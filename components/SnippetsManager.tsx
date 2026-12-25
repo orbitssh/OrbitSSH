@@ -310,6 +310,11 @@ export const SnippetImportDialogContent: React.FC<SnippetImportDialogContentProp
                 conflicts: pendingImport.conflicts,
               })}
             </div>
+            {pendingImport.payload.snippets.some((item) => item.kind === "script") && (
+              <p className="text-xs text-amber-600 dark:text-amber-400">
+                {t("snippets.import.modal.automationScopeNotice")}
+              </p>
+            )}
           </div>
         ) : (
           <div className="text-sm text-muted-foreground">

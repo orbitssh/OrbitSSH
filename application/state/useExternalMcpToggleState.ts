@@ -270,19 +270,72 @@ function configResponseError(
   return unverifiedMessage;
 }
 
+// Chromium Web Locks coordinate separate app/settings windows on the same
+// origin. Main additionally checks revisions and refuses stale reconciliation
+// so unsupported locks/recreated renderers cannot silently weaken the policy.
+async function withPrivacyConfigLock<T>(operation: () => Promise<T>): Promise<T> {
+  const locks = globalThis.navigator?.locks;
+  return locks?.request
+    ? await locks.request('orbitssh-shared-ai-privacy', operation)
+    : await operation();
+}
+
+function privacyRevisionFromResult(result: unknown, applied = false): number | undefined {
+  if (!result || typeof result !== 'object') return undefined;
+  const record = result as Record<string, unknown>;
+  const revision = applied ? record.privacyAppliedRevision ?? record.privacyRevision : record.privacyRevision;
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : undefined;
+}
+
+async function currentPrivacyRevision(bridge?: ExternalMcpBridge): Promise<number | undefined> {
+  try {
+    return privacyRevisionFromResult(await bridge?.externalMcpGetStatus?.());
+  } catch {
+    return undefined;
+  }
+}
+
+function expectedPrivacyRevision(revision: number | undefined): Pick<ExternalMcpConfig, 'privacyExpectedRevision'> {
+  return revision === undefined ? {} : { privacyExpectedRevision: revision };
+}
+
+async function invalidateStoredPrivacy(bridge: ExternalMcpBridge | undefined, revision: number | undefined): Promise<void> {
+  // A conditional invalidation never destroys a newer explicit Apply.
+  try {
+    await bridge?.externalMcpSetConfig?.({ redaction: null, ...expectedPrivacyRevision(revision) });
+  } catch { /* The recovery message still needs to reach the user. */ }
+}
+
 /** Validate in the main process before committing any privacy preference. */
 export async function applyAIPrivacySettings(
   settings: AIPrivacySettings,
   bridge: ExternalMcpBridge | undefined = netcattyBridge.get(),
 ): Promise<void> {
-  const result = await bridge?.externalMcpSetConfig?.({ redaction: settings });
-  const error = configResponseError(result, 'AI privacy settings could not be verified. Try applying them again.');
-  if (error) throw new Error(error);
-  if (!localStorageAdapter.write(STORAGE_KEY_AI_PRIVACY, settings)) {
-    throw new Error('AI privacy settings could not be saved. Apply them again before restarting.');
-  }
-  externalMcpConfigError = null;
-  emitAIStateChanged(STORAGE_KEY_AI_PRIVACY);
+  return withPrivacyConfigLock(async () => {
+    const writeId = crypto.randomUUID();
+    try {
+      const result = await bridge?.externalMcpSetConfig?.({ redaction: settings, privacyWriteId: writeId });
+      const error = configResponseError(result, 'AI privacy settings could not be verified. Try applying them again.');
+      if (error) throw new Error(error);
+      if (result && typeof result === 'object' && 'privacyWriteId' in result && result.privacyWriteId !== writeId) {
+        throw new Error('AI privacy settings changed in another window. Apply them again.');
+      }
+      if (!localStorageAdapter.write(STORAGE_KEY_AI_PRIVACY, settings)) {
+        throw new Error('AI privacy settings could not be saved. Apply them again before restarting.');
+      }
+      externalMcpConfigError = null;
+      emitAIStateChanged(STORAGE_KEY_AI_PRIVACY);
+    } catch (error) {
+      // If the main write succeeded but the reply/storage write failed, an
+      // explicit retry must resolve the ambiguity; do not leave a weaker
+      // in-memory policy running under a UI which still shows the old policy.
+      // The write ID makes this a no-op for rejected drafts or later writers.
+      try {
+        await bridge?.externalMcpSetConfig?.({ redaction: null, privacyInvalidateWriteId: writeId });
+      } catch { /* Original error remains actionable. */ }
+      throw error;
+    }
+  });
 }
 
 function readAIPrivacyState() {
@@ -360,6 +413,10 @@ type ExternalMcpConfig = {
   sessionIdleTimeoutMinutes?: number;
   /** null invalidates shared privacy when persisted settings cannot be read safely. */
   redaction?: AIPrivacySettings | null;
+  privacyReconcile?: boolean;
+  privacyExpectedRevision?: number;
+  privacyWriteId?: string;
+  privacyInvalidateWriteId?: string;
   httpEnabled?: boolean;
   httpPort?: number;
   httpAllowCustomBind?: boolean;
@@ -376,6 +433,7 @@ type ExternalMcpBridge = {
     enabled?: boolean;
     state?: string;
     error?: string | null;
+    privacyRevision?: number;
   } | undefined>;
 };
 
@@ -678,23 +736,25 @@ export function readExternalMcpStartupSyncPlan(): ExternalMcpStartupSyncPlan {
 export async function syncExternalMcpConfig(
   bridge: ExternalMcpBridge | undefined = netcattyBridge.get(),
 ): Promise<void> {
-  const plan = readExternalMcpStartupSyncPlan();
-  if (plan.configError) {
-    // A corrupt saved policy must block all managed agents, not only External MCP.
-    // Keep the original recovery error even if notifying the main process fails.
-    try {
-      await bridge?.externalMcpSetConfig?.({ redaction: null });
-    } catch {
-      // The saved policy still needs user repair regardless of bridge availability.
+  return withPrivacyConfigLock(async () => {
+    const revision = await currentPrivacyRevision(bridge);
+    const plan = readExternalMcpStartupSyncPlan();
+    if (plan.configError) {
+      // A corrupt persisted policy must block all managed agents.
+      await invalidateStoredPrivacy(bridge, revision);
+      throw new Error(plan.configError);
     }
-    throw new Error(plan.configError);
-  }
-  const result = await bridge?.externalMcpSetConfig?.(plan.config);
-  const error = configResponseError(result);
-  if (error) throw new Error(error);
-  if (JSON.stringify(readAIPrivacySettings()) !== JSON.stringify(plan.config.redaction)) {
-    throw new Error('AI privacy settings changed. Try enabling the bridge again.');
-  }
+    const result = await bridge?.externalMcpSetConfig?.({
+      ...plan.config, privacyReconcile: true, ...expectedPrivacyRevision(revision),
+    });
+    const error = configResponseError(result);
+    if (error) throw new Error(error);
+    const latest = readExternalMcpStartupSyncPlan();
+    if (latest.configError || JSON.stringify(latest.config.redaction) !== JSON.stringify(plan.config.redaction)) {
+      await invalidateStoredPrivacy(bridge, privacyRevisionFromResult(result, true));
+      throw new Error(latest.configError || 'AI privacy settings changed. Try enabling the bridge again.');
+    }
+  });
 }
 
 /**
@@ -708,7 +768,6 @@ export async function syncExternalMcpStartupState(
   // Snapshot once for config push; re-read after awaits so a concurrent top-bar
   // toggle during boot wins over a stale enable/disable decision.
   const startupGeneration = externalMcpEnableGeneration;
-  const initialPlan = readExternalMcpStartupSyncPlan();
   try {
     // External MCP discovery is written while enabling, so restore the saved
     // permission first instead of exposing the main-process default (confirm).
@@ -716,19 +775,33 @@ export async function syncExternalMcpStartupState(
   } catch {
     // Permission sync is best-effort; the main process keeps its safe default.
   }
-  let configError = initialPlan.configError;
-  try {
-    if (configError) {
-      // Explicit invalidation is distinct from a rejected draft Apply, which keeps
-      // the previous working policy. Never replace corrupt saved data with defaults.
-      await Promise.resolve(bridge?.externalMcpSetConfig?.({ redaction: null }));
-    } else {
-      const result = await Promise.resolve(bridge?.externalMcpSetConfig?.(initialPlan.config));
-      configError = configResponseError(result) ?? undefined;
+  // Read policy only after the awaited permission sync and inside the
+  // cross-window config lock, never push a pre-await stale snapshot.
+  const { initialPlan, configError: syncError } = await withPrivacyConfigLock(async () => {
+    const revision = await currentPrivacyRevision(bridge);
+    const initialPlan = readExternalMcpStartupSyncPlan();
+    let configError = initialPlan.configError;
+    let result: unknown;
+    try {
+      if (configError) {
+        await invalidateStoredPrivacy(bridge, revision);
+      } else {
+        result = await Promise.resolve(bridge?.externalMcpSetConfig?.({
+          ...initialPlan.config, privacyReconcile: true, ...expectedPrivacyRevision(revision),
+        }));
+        configError = configResponseError(result) ?? undefined;
+      }
+    } catch (error) {
+      configError ??= error instanceof Error ? error.message : String(error);
     }
-  } catch (error) {
-    configError ??= error instanceof Error ? error.message : String(error);
-  }
+    const current = readExternalMcpStartupSyncPlan();
+    if (!configError && (current.configError || JSON.stringify(current.config.redaction) !== JSON.stringify(initialPlan.config.redaction))) {
+      await invalidateStoredPrivacy(bridge, privacyRevisionFromResult(result, true));
+      configError = current.configError || 'AI privacy settings changed during startup. Enable the bridge again.';
+    }
+    return { initialPlan, configError };
+  });
+  let configError = syncError;
 
   // A user toggle during config await invalidates this startup apply.
   if (externalMcpEnableGeneration !== startupGeneration) {

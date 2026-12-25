@@ -33,19 +33,39 @@ export function nextRdpClipboardGuardState({ text, pngBytes }: {
   };
 }
 
+export interface RemoteDesktopClipboardOwnership {
+  clipboardSyncEnabled: boolean;
+  isVisible: boolean;
+  isFocused: boolean;
+  inputFocused: boolean;
+}
+
+export function ownsRemoteDesktopInputFocus(canvas: HTMLElement | null, input: HTMLElement | null): boolean {
+  const doc = canvas?.ownerDocument ?? input?.ownerDocument;
+  return Boolean(doc?.hasFocus() && doc.activeElement && (doc.activeElement === canvas || doc.activeElement === input));
+}
+
+// The system clipboard is shared by all remote sessions. Hidden panes,
+// inactive split panes and unfocused windows must not read or replace it.
+export function canAutoSyncRemoteDesktopClipboard(ownership: RemoteDesktopClipboardOwnership): boolean {
+  return ownership.clipboardSyncEnabled
+    && ownership.isVisible
+    && ownership.isFocused
+    && ownership.inputFocused;
+}
+
 export function shouldPushLocalClipboardToRdp({
-  clipboardSyncEnabled,
   viewOnly,
   force = false,
   stagedLocalFileCount,
-}: {
-  clipboardSyncEnabled: boolean;
+  ...ownership
+}: RemoteDesktopClipboardOwnership & {
   viewOnly: boolean;
   force?: boolean;
   stagedLocalFileCount: number;
 }): boolean {
   if (viewOnly) return false;
-  if (!force && (!clipboardSyncEnabled || stagedLocalFileCount > 0)) return false;
+  if (!force && (!canAutoSyncRemoteDesktopClipboard(ownership) || stagedLocalFileCount > 0)) return false;
   return true;
 }
 

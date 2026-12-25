@@ -150,6 +150,9 @@ function persistPendingProtection(paths, id, ticket) {
     fsyncDirectory(paths.handoffs);
   } catch (error) {
     if (error?.code !== "EEXIST") throw error;
+    // Existence alone does not prove the queue contains this ticket. Keep
+    // any still-intact handoff record if its duplicate cannot be verified.
+    if (readPendingProtectionTicket(filePath) !== ticket) throw protectionQueueUnavailable();
   }
   return id;
 }
@@ -159,31 +162,69 @@ function enqueuePendingWorkspaceProtection(paths, ticket) {
   return persistPendingProtection(paths, randomBytes(24).toString("hex"), ticket);
 }
 
+function protectionQueueUnavailable() {
+  // Never include ticket contents or handoff paths in the sync error.
+  const error = new Error("ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE");
+  error.code = "ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE";
+  return error;
+}
+
+function readPendingProtectionTicket(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const stat = fs.fstatSync(fd);
+    if (!isOwnedRegularFile(stat, 1024)) throw protectionQueueUnavailable();
+    const parsed = JSON.parse(fs.readFileSync(fd, "utf8"));
+    if (!validTicket(parsed?.ticket)) throw protectionQueueUnavailable();
+    return parsed.ticket;
+  } catch {
+    // Even if a read or parse fails, keep the original ticket bytes intact.
+    throw protectionQueueUnavailable();
+  } finally {
+    if (fd != null) fs.closeSync(fd);
+  }
+}
+
 function promoteOrphanedHandoffProtection(paths, id) {
   const filePath = path.join(paths.handoffs, id);
   let fd;
   try {
     fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
     const stat = fs.fstatSync(fd);
-    if (!isOwnedRegularFile(stat, 8192)) return;
+    if (!isOwnedRegularFile(stat, 8192)) throw protectionQueueUnavailable();
     const parsed = JSON.parse(fs.readFileSync(fd, "utf8"));
-    if (validTicket(parsed?.cloudTicket)) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)
+        || !Number.isSafeInteger(parsed.created)
+        || (parsed.cloudTicket != null && !validTicket(parsed.cloudTicket))) {
+      throw protectionQueueUnavailable();
+    }
+    if (validTicket(parsed.cloudTicket)) {
       persistPendingProtection(paths, id, parsed.cloudTicket);
     }
   } catch {
-    // Ignore unreadable or non-JSON handoff records.
+    // A damaged legacy handoff may be the only copy of an awaiting ticket.
+    // Do not skip or destroy it. The coordinator will hold and retry the barrier.
+    throw protectionQueueUnavailable();
   } finally {
     if (fd != null) fs.closeSync(fd);
   }
 }
 
 function listPendingWorkspaceProtections(paths) {
-  let entries;
+  // The first run normally has no queue directory. Once it exists, any
+  // failure reading the queue is an unknown state, not an empty queue.
   try {
     checkDirectory(paths.handoffs);
+  } catch (error) {
+    if (error?.code === "ENOENT") return [];
+    throw protectionQueueUnavailable();
+  }
+  let entries;
+  try {
     entries = fs.readdirSync(paths.handoffs).sort();
   } catch {
-    return [];
+    throw protectionQueueUnavailable();
   }
   // Defense-in-depth: if an orphaned handoff record exists without a sibling
   // .protection file (e.g. legacy crash), promote its cloudTicket before listing.
@@ -198,7 +239,7 @@ function listPendingWorkspaceProtections(paths) {
     try {
       entries = fs.readdirSync(paths.handoffs).sort();
     } catch {
-      return [];
+      throw protectionQueueUnavailable();
     }
   }
   const pending = [];
@@ -207,26 +248,7 @@ function listPendingWorkspaceProtections(paths) {
     if (!match) continue;
     const id = match[1];
     const filePath = path.join(paths.handoffs, entry);
-    let fd;
-    let ownedRegular = false;
-    try {
-      fd = fs.openSync(filePath, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-      const stat = fs.fstatSync(fd);
-      if (!isOwnedRegularFile(stat, 1024)) continue;
-      ownedRegular = true;
-      const parsed = JSON.parse(fs.readFileSync(fd, "utf8"));
-      if (validTicket(parsed?.ticket)) {
-        pending.push({ id, ticket: parsed.ticket });
-      } else {
-        try { fs.unlinkSync(filePath); } catch { /* ignore */ }
-      }
-    } catch {
-      if (ownedRegular) {
-        try { fs.unlinkSync(filePath); } catch { /* ignore */ }
-      }
-    } finally {
-      if (fd != null) fs.closeSync(fd);
-    }
+    pending.push({ id, ticket: readPendingProtectionTicket(filePath) });
   }
   return pending;
 }
@@ -260,15 +282,21 @@ function consumeWorkspaceHandoff(paths, args, now = Date.now()) {
   } finally {
     if (fd != null) fs.closeSync(fd);
   }
-  if (!Number.isSafeInteger(record?.created) || record.created > now || now - record.created > MAX_AGE_MS) {
+  // A malformed record may contain the only intact recovery material.
+  // Never unlink it merely because it cannot launch an alternate workspace.
+  if (!Number.isSafeInteger(record?.created) || record.created > now
+      || (record.cloudTicket != null && !validTicket(record.cloudTicket))) return null;
+  const cloudTicket = validTicket(record.cloudTicket) ? record.cloudTicket : undefined;
+  if (now - record.created > MAX_AGE_MS) {
+    // A timed-out relaunch does not cancel already-triggered cloud protection.
+    // This also covers a legacy orphan without a write-ahead protection file.
+    if (cloudTicket) persistPendingProtection(paths, id, cloudTicket);
     try { fs.unlinkSync(recordPath); } catch { /* already gone */ }
     return null;
   }
   if (record.replacement && (record.replacement.enabled !== true || !record.replacement.passwordVerifier)) {
-    try { fs.unlinkSync(recordPath); } catch { /* already gone */ }
     throw new Error("Invalid workspace replacement");
   }
-  const cloudTicket = validTicket(record.cloudTicket) ? record.cloudTicket : undefined;
   // Persist the pending cloud protection ticket durably BEFORE unlinking the
   // handoff record so a crash, force-quit, or offline trigger cannot lose it.
   const protectionId = cloudTicket ? persistPendingProtection(paths, id, cloudTicket) : undefined;

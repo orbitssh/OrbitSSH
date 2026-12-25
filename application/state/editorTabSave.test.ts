@@ -176,32 +176,47 @@ test("hidden panel stays interactive while browse reconnects before session rema
   assert.equal(browseSessions.get("conn_new"), "sftp_1");
 });
 
-test("editor tab save remaps stale session ids returned by the SFTP writer", async () => {
+test("a versioned editor remains pinned to its actual connection after pane reconnection", async () => {
   const store = new EditorTabStore();
-  store._debugInsert(makeTab({ sessionId: "conn_old", sftpTabId: "pane_1" }));
-  const seenConnectionIds: string[] = [];
+  store._debugInsert(makeTab({
+    sessionId: "conn_old", sftpTabId: "pane_1",
+    fileVersion: { sourceHash: "a".repeat(64), sourceIsLocal: false, filenameEncoding: "utf-8" },
+  }));
+  store.remapSessionId("conn_old", "conn_new");
+  assert.equal(store.getTab("edt_1")?.sessionId, "conn_old");
   const service = createEditorTabSaveService({
     store,
-    write: async (connectionId, _hostId, _remotePath, content, _encoding, sftpTabId) => {
-      seenConnectionIds.push(connectionId);
-      assert.equal(sftpTabId, "pane_1");
-      if (content === "next") {
-        assert.equal(connectionId, "conn_old");
-        store.remapSessionId("conn_old", "conn_new");
-        return "conn_new";
-      }
-      assert.equal(connectionId, "conn_new");
-      assert.equal(content, "next2");
-      return "conn_new";
+    write: async (connectionId, _hostId, _path, _content, encoding, tabId, hash) => {
+      assert.equal(connectionId, "conn_old");
+      assert.equal(tabId, "pane_1");
+      assert.equal(hash, "a".repeat(64));
+      assert.equal(encoding, "utf-8");
+      throw new Error("SFTP connection is no longer available; reopen the file");
     },
   });
+  assert.equal(await service.saveTab("edt_1"), false);
+  assert.equal(store.getTab("edt_1")?.sessionId, "conn_old");
+  assert.equal(store.getTab("edt_1")?.baselineContent, "old");
+  assert.equal(store.isDirty("edt_1"), true);
+});
 
+test("successful save advances the verified byte version only after acknowledgement", async () => {
+  const store = new EditorTabStore();
+  store._debugInsert(makeTab({ fileVersion: { sourceHash: "a".repeat(64), sourceIsLocal: false } }));
+  const hashes: (string | undefined)[] = [];
+  const service = createEditorTabSaveService({
+    store,
+    write: async (connectionId, _hostId, _path, _content, _encoding, _tabId, hash) => {
+      hashes.push(hash);
+      return connectionId;
+    },
+  });
+  assert.equal(await service.saveTab("edt_1", "new\r\n"), true);
+  const after = store.getTab("edt_1")?.fileVersion?.sourceHash;
+  assert.equal(after?.length, 64);
+  assert.notEqual(after, "a".repeat(64));
   assert.equal(await service.saveTab("edt_1", "next"), true);
-  assert.equal(store.getTab("edt_1")?.sessionId, "conn_new");
-
-  store.updateContent("edt_1", "next2", null);
-  assert.equal(await service.saveTab("edt_1"), true);
-  assert.deepEqual(seenConnectionIds, ["conn_old", "conn_new"]);
+  assert.deepEqual(hashes, ["a".repeat(64), after]);
 });
 
 test("closing an SFTP pane prompts for dirty editors after reconnect id churn", async () => {

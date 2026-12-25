@@ -477,3 +477,33 @@ test("the sync barrier rechecks a ticket that appeared as an empty worker comple
   assert.equal(calls, 1);
   assert.deepEqual(entries, []);
 });
+
+test("unreadable protection queue holds the barrier and retries without activating or deleting any ticket", async (t) => {
+  let unreadable = true;
+  let activations = 0;
+  let entries = [{ id: "fixture", ticket: TICKET_A }];
+  const timers = createFakeTimers();
+  const coordinator = createWorkspaceProtectionCoordinator({
+    store: {
+      list() {
+        if (unreadable) throw new Error("ORBIT_BACKUP_PROTECTION_QUEUE_UNAVAILABLE");
+        return entries;
+      },
+      remove(id) { entries = entries.filter(entry => entry.id !== id); },
+    },
+    service: { async activate(ticket) { assert.equal(ticket, TICKET_A); activations++; return true; } },
+    ...timers,
+  });
+  t.after(() => coordinator.dispose());
+  assert.equal(await coordinator.flush(), false);
+  assert.equal(coordinator.hasPending(), true);
+  assert.ok(timers.count() > 0);
+  await assert.rejects(coordinator.ensureCleared(), /Cannot read or verify the local backup protection queue/);
+  assert.equal(activations, 0);
+  assert.equal(entries.length, 1);
+  unreadable = false;
+  assert.equal(await coordinator.nudge(), true);
+  assert.equal(activations, 1);
+  assert.deepEqual(entries, []);
+  await coordinator.ensureCleared();
+});

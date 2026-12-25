@@ -13,6 +13,17 @@ const { EXTERNAL_MCP_CHAT_SESSION_ID } = require("../../cli/externalMcpDiscovery
 
 const TOKEN = "test-bearer-token";
 
+function initializeMessage(name) {
+  return {
+    jsonrpc: "2.0", id: 1, method: "initialize",
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name, version: "1.0.0" },
+    },
+  };
+}
+
 function postJson(url, { token, host, origin, body, sessionId, accept }) {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
@@ -369,6 +380,112 @@ describe("external MCP streamable HTTP server", () => {
     });
     assert.equal(result.status, 413);
     assert.match(result.body, /Payload too large/);
+  });
+
+  it("times out incomplete authorized body uploads and accepts a later request", async () => {
+    active = await startServer({ bodyReadTimeoutMs: 100 });
+    const socket = net.connect(active.port, "127.0.0.1");
+    const response = new Promise((resolve, reject) => {
+      let data = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk) => { data += chunk; });
+      socket.once("end", () => resolve(data));
+      socket.once("error", reject);
+    });
+    const timeout = setTimeout(() => socket.destroy(new Error("upload was not timed out")), 2000);
+    try {
+      await new Promise((resolve) => socket.once("connect", resolve));
+      socket.write(`POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:${active.port}\r\nAuthorization: Bearer ${TOKEN}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{`);
+      const result = await response;
+      assert.match(result, /HTTP\/1\.1 408/);
+      assert.match(result, /Request body timed out/);
+      assert.equal(active.calls.length, 0);
+    } finally {
+      clearTimeout(timeout);
+      socket.destroy();
+    }
+    const initialized = await postJson(active.url, {
+      token: TOKEN, body: initializeMessage("after-timeout"),
+    });
+    assert.equal(initialized.status, 200);
+  });
+
+  it("rejects oversized JSON-RPC batch, tool arguments and nesting before dispatch", async () => {
+    active = await startServer();
+    const initialized = await postJson(active.url, {
+      token: TOKEN, body: initializeMessage("budget-test"),
+    });
+    assert.equal(initialized.status, 200);
+    const send = (body) => postJson(active.url, {
+      token: TOKEN, sessionId: initialized.sessionId, body,
+    });
+    const call = (args) => ({
+      jsonrpc: "2.0", id: 8, method: "tools/call",
+      params: { name: "terminal_execute", arguments: args },
+    });
+    const batch = await send(Array.from({ length: 101 }, (_, id) => ({
+      jsonrpc: "2.0", id: id + 100, method: "tools/list", params: {},
+    })));
+    assert.equal(batch.status, 400);
+    assert.match(batch.body, /Batch must not exceed 100/);
+    const elements = await send(call({ sessionId: "s", command: "pwd", extra: Array(10_001).fill(0) }));
+    assert.equal(elements.status, 400);
+    assert.match(elements.body, /Tool arguments must not exceed 10000/);
+    let nested = {};
+    for (let i = 0; i < 70; i += 1) nested = { nested };
+    const depth = await send(call({ sessionId: "s", command: "pwd", extra: nested }));
+    assert.equal(depth.status, 400);
+    assert.match(depth.body, /nesting depth/);
+    assert.equal(active.calls.length, 0);
+    const valid = await send(call({ sessionId: "s", command: "pwd" }));
+    assert.equal(valid.status, 200);
+    assert.match(valid.body, /from-handler/);
+    assert.equal(active.calls.filter(({ method }) => method === "netcatty/exec").length, 1);
+  });
+
+  it("reserves session slots for concurrent handshakes and frees them on DELETE", async () => {
+    const attached = [];
+    active = await startServer({
+      maxSessions: 2,
+      attachExternalClient(client) { attached.push(client); return () => client.destroy(); },
+    });
+    const results = await Promise.all(Array.from({ length: 4 }, (_, index) => postJson(active.url, {
+      token: TOKEN, body: initializeMessage(`capacity-${index}`),
+    })));
+    const admitted = results.filter(({ status }) => status === 200);
+    assert.equal(admitted.length, 2);
+    assert.equal(results.filter(({ status }) => status === 429).length, 2);
+    assert.equal(attached.length, 2);
+    const removed = await requestSession(active.url, "DELETE", admitted[0].sessionId);
+    assert.equal(removed.status, 200);
+    const successor = await postJson(active.url, {
+      token: TOKEN, body: initializeMessage("after-delete"),
+    });
+    assert.equal(successor.status, 200);
+    assert.equal(attached.length, 3);
+    assert.equal(attached.filter((client) => client.destroyed).length, 1);
+  });
+
+  it("does not apply the body deadline to long-running accepted RPC calls", async () => {
+    active = await startServer({
+      bodyReadTimeoutMs: 100,
+      dispatchRpc: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        return { ok: true, stdout: "long-call-finished", stderr: "", exitCode: 0 };
+      },
+    });
+    const initialized = await postJson(active.url, {
+      token: TOKEN, body: initializeMessage("long-call-test"),
+    });
+    assert.equal(initialized.status, 200);
+    const result = await postJson(active.url, {
+      token: TOKEN, sessionId: initialized.sessionId,
+      body: { jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+        name: "terminal_execute", arguments: { sessionId: "s", command: "pwd" },
+      } },
+    });
+    assert.equal(result.status, 200);
+    assert.match(result.body, /long-call-finished/);
   });
 
   it("stop finishes while a client holds an incomplete request", async () => {

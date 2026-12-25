@@ -552,6 +552,9 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
   // Host panel state (local to hosts section)
   const [isHostPanelOpen, setIsHostPanelOpen] = useState(false);
   const [editingHost, setEditingHost] = useState<Host | null>(null);
+  // Capture edit intent when the editor opens: a draft/duplicate is a new
+  // record, while deletion of an existing record must never change its mode.
+  const [existingHostEditorId, setExistingHostEditorId] = useState<string | null>(null);
   const [newHostProtocol, setNewHostProtocol] = useState<"ssh" | "rdp" | "vnc">("ssh");
   const [newHostGroupPath, setNewHostGroupPath] = useState<string | null>(null);
   // Local shell (CMD) host panel state — a vault host entry with protocol 'local'
@@ -580,6 +583,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
     } else {
       setIsLocalShellHostPanelOpen(false);
       setEditingLocalShellHost(null);
+      setExistingHostEditorId(null);
       setEditingHost(deepLinkHostDraft);
       setIsHostPanelOpen(true);
     }
@@ -866,6 +870,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
     }
     setIsLocalShellHostPanelOpen(false);
     setEditingLocalShellHost(null);
+    setExistingHostEditorId(host.id);
     setEditingHost(host);
     setIsHostPanelOpen(true);
   }, []);
@@ -901,6 +906,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
       }
       setEditingLocalShellHost(null);
       setIsLocalShellHostPanelOpen(false);
+      setExistingHostEditorId(null);
       setEditingHost(duplicatedHost);
       setIsHostPanelOpen(true);
     },
@@ -1685,6 +1691,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
           Edit2,
           editingGroupPath,
           editingHost,
+          existingHostEditorId,
           editingHostGroupDefaults,
           FileCode,
           FileSymlink,

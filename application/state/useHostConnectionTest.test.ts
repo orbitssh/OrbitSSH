@@ -201,7 +201,7 @@ test("remote desktop host connection test routes to remoteDesktop.testConnection
   assert.equal(current().state.status, "connected");
   assert.equal(current().state.activeProtocol, "rdp");
   assert.equal(current().state.probeResult?.rttMs, 14);
-  assert.equal(current().state.probeCertHost, 'route-v2/direct/' + encodeURIComponent(rdpHost.hostname.toLowerCase()));
+  assert.match(current().state.probeCertHost ?? '', /^route-v3\/win\.example\.test\/[0-9a-f]{64}$/);
   assert.equal(current().state.probeResult?.cert?.trustStatus, "first-seen");
 
   await act(async () => {
@@ -266,4 +266,53 @@ test("connection test inherits sshDebugLogsEnabled from terminalSettingsStore", 
   });
 
   assert.equal(capturedOptions?.sshDebugLogEnabled, true);
+});
+
+
+test("unmount cancels an in-flight connection test and late completion is harmless", async (t) => {
+  const actEnvironment = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean };
+  const previousActEnvironment = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
+  const previousWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  actEnvironment.IS_REACT_ACT_ENVIRONMENT = true;
+  const started: string[] = [];
+  const cancelled: string[] = [];
+  let resolveProbe: (value: object) => void = () => {};
+  let api: HookApi | null = null;
+  let renderer: ReactTestRenderer | null = null;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true, writable: true,
+    value: { netcatty: {
+      testConnection: ({ sessionId }: { sessionId: string }) => {
+        started.push(sessionId);
+        return new Promise((resolve) => { resolveProbe = resolve; });
+      },
+      cancelTestConnection: async (sessionId: string) => {
+        cancelled.push(sessionId);
+        return { success: true };
+      },
+      onChainProgress: () => () => {},
+      onHostKeyVerification: () => () => {},
+      respondHostKeyVerification: async () => ({ success: true }),
+    } },
+  });
+  t.after(async () => {
+    if (renderer) await act(async () => { renderer?.unmount(); });
+    if (previousWindowDescriptor) Object.defineProperty(globalThis, "window", previousWindowDescriptor);
+    else delete (globalThis as { window?: unknown }).window;
+    actEnvironment.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+  });
+  const Probe = () => {
+    api = useHostConnectionTest({ host: targetHost, hosts: [targetHost], keys: [] });
+    return null;
+  };
+  await act(async () => { renderer = create(React.createElement(Probe)); });
+  await act(async () => { void api!.startTest(); });
+  assert.equal(api!.state.status, "connecting");
+  await act(async () => { renderer!.unmount(); renderer = null; });
+  assert.deepEqual(cancelled, started);
+  await act(async () => {
+    resolveProbe({ sessionId: started[0], testResult: "connected" });
+    await Promise.resolve();
+  });
+  assert.deepEqual(cancelled, started);
 });

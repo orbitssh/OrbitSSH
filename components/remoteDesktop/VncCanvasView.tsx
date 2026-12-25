@@ -18,6 +18,8 @@ import {
   type RemoteDesktopProviderFrame,
 } from '../../infrastructure/remoteDesktop/remoteDesktopSnapshotRegistry';
 import { cn } from '../../lib/utils';
+import { canAutoSyncRemoteDesktopClipboard, ownsRemoteDesktopInputFocus } from '../../domain/rdpClipboard';
+import { pressVncOwnedButton, reconcileVncOwnedButtons, releaseVncOwnedButton } from './vncPointerButtons';
 import {
   domCodeToQemuKeycode,
   domCodeToVncKeysym,
@@ -88,6 +90,7 @@ export interface VncCapabilities {
 export interface VncCanvasViewProps {
   wsUrl: string;
   isVisible: boolean;
+  isFocused?: boolean;
   displayMode: RemoteDesktopDisplayMode;
   viewOnly: boolean;
   clipboardSyncEnabled: boolean;
@@ -198,6 +201,7 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
     {
       wsUrl,
       isVisible,
+      isFocused = false,
       displayMode,
       viewOnly,
       clipboardSyncEnabled,
@@ -286,6 +290,7 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
       showRemoteCursor,
       mapCmdToCtrl,
       isVisible,
+      isFocused,
       keyboardGrabActive,
     });
     propsRef.current = {
@@ -294,6 +299,7 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
       showRemoteCursor,
       mapCmdToCtrl,
       isVisible,
+      isFocused,
       keyboardGrabActive,
     };
 
@@ -424,7 +430,10 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
 
     // Sync local clipboard to VNC server on focus or manual request
     const syncLocalClipboardToServer = useCallback(async (force = false) => {
-      const canSync = () => (force || propsRef.current.clipboardSyncEnabled) && !propsRef.current.viewOnly;
+      const canSync = () => !propsRef.current.viewOnly && (force || canAutoSyncRemoteDesktopClipboard({
+        ...propsRef.current,
+        inputFocused: ownsRemoteDesktopInputFocus(canvasRef.current, imeInputRef.current),
+      }));
       const ws = wsRef.current;
       if (!canSync() || !ws || ws.readyState !== WebSocket.OPEN) return false;
       try {
@@ -438,6 +447,10 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
     }, []);
 
     const syncClipboardNow = useCallback(() => syncLocalClipboardToServer(true), [syncLocalClipboardToServer]);
+
+    useEffect(() => {
+      if (isVisible && isFocused) void syncLocalClipboardToServer();
+    }, [isVisible, isFocused, syncLocalClipboardToServer]);
 
     const requestRefresh = useCallback(() => {
       sendBinary(buildRefreshFrame(false));
@@ -1074,7 +1087,10 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
           }
 
           case S2C.CLIPBOARD: {
-            if (!propsRef.current.clipboardSyncEnabled) break;
+            if (!canAutoSyncRemoteDesktopClipboard({
+              ...propsRef.current,
+              inputFocused: ownsRemoteDesktopInputFocus(canvasRef.current, imeInputRef.current),
+            })) break;
             const text = textDecoder.decode(bytes.subarray(1));
             lastRemoteClipboardRef.current = text;
             void navigator.clipboard?.writeText(text).catch(() => {});
@@ -1130,6 +1146,9 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
       ws.onclose = (ev) => {
         if (disposed) return;
         wsRef.current = null;
+        releaseAllInputs();
+        pendingPointerRef.current = null;
+        lastSentPointerRef.current = null;
         callbacksRef.current.onDisconnected(ev.reason || undefined);
       };
       };
@@ -1142,7 +1161,14 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
         cursorCache.clear();
         cursorCanvasRef.current = null;
         if (wsRef.current === ws) {
+          releaseAllInputs();
           wsRef.current = null;
+        }
+        pendingPointerRef.current = null;
+        lastSentPointerRef.current = null;
+        if (pointerRafRef.current !== null) {
+          window.cancelAnimationFrame(pointerRafRef.current);
+          pointerRafRef.current = null;
         }
         if (ws) {
           try {
@@ -1150,7 +1176,7 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
           } catch { /* ignore */ }
         }
       };
-    }, [getCanvasContext, resizeBackingCanvas, wsUrl]);
+    }, [getCanvasContext, releaseAllInputs, resizeBackingCanvas, wsUrl]);
 
     // Keep cached canvas DOMRect in sync so high-frequency pointer moves avoid forced layout reads
     useEffect(() => {
@@ -1239,27 +1265,12 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
       sendBinary(buildPointerFrame(pending.x, pending.y, buttons));
     }, [sendBinary]);
 
-    const updateButtonBit = (button: number, down: boolean) => {
-      let bit = 0;
-      if (button === 0) bit = 1;
-      else if (button === 1) bit = 2;
-      else if (button === 2) bit = 4;
-      if (!bit) return;
-      if (down) buttonsMaskRef.current |= bit;
-      else buttonsMaskRef.current &= ~bit;
-    };
-
     const handleMouseMove = useCallback(
       (e: React.MouseEvent<HTMLCanvasElement>) => {
         if (propsRef.current.viewOnly) return;
-        // Reconcile button mask against actual DOM `e.buttons` in case release occurred outside canvas
-        const domMask =
-          ((e.buttons & 1) ? 1 : 0)
-          | ((e.buttons & 4) ? 2 : 0)
-          | ((e.buttons & 2) ? 4 : 0);
-        if (buttonsMaskRef.current !== domMask) {
-          buttonsMaskRef.current = domMask;
-        }
+        // Reconcile missed releases only. Local chrome drags entering the
+        // canvas must not create a remote down event.
+        buttonsMaskRef.current = reconcileVncOwnedButtons(buttonsMaskRef.current, e.buttons);
         const pos = mapPointerCoords(e.clientX, e.clientY);
         lastPointerPosRef.current = pos;
         pendingPointerRef.current = pos;
@@ -1270,18 +1281,25 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
       [flushPendingPointerMove, mapPointerCoords],
     );
 
-    // Release stuck mouse buttons if the user drags outside the canvas and releases
+    // A drag can end on the floating toolbar/outside the canvas. Release
+    // only the owned button that actually went up; leave other held buttons.
     useEffect(() => {
-      const onWindowMouseUp = () => {
-        if (buttonsMaskRef.current === 0) return;
-        buttonsMaskRef.current = 0;
+      const canvas = canvasRef.current;
+      const ownerWindow = canvas?.ownerDocument.defaultView;
+      if (!canvas || !ownerWindow) return undefined;
+      const onWindowMouseUp = (event: MouseEvent) => {
+        if (event.composedPath().includes(canvas)) return;
+        const next = releaseVncOwnedButton(buttonsMaskRef.current, event.button);
+        if (next === buttonsMaskRef.current) return;
+        flushPendingPointerMove();
+        buttonsMaskRef.current = next;
         const { x, y } = lastPointerPosRef.current;
-        lastSentPointerRef.current = { x, y, buttons: 0 };
-        sendBinary(buildPointerFrame(x, y, 0));
+        lastSentPointerRef.current = { x, y, buttons: next };
+        sendBinary(buildPointerFrame(x, y, next));
       };
-      window.addEventListener('mouseup', onWindowMouseUp);
-      return () => window.removeEventListener('mouseup', onWindowMouseUp);
-    }, [sendBinary]);
+      ownerWindow.addEventListener('mouseup', onWindowMouseUp, true);
+      return () => ownerWindow.removeEventListener('mouseup', onWindowMouseUp, true);
+    }, [flushPendingPointerMove, sendBinary]);
 
     const handleMouseDown = useCallback(
       (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1295,7 +1313,7 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
         pendingPointerRef.current = null;
         const pos = mapPointerCoords(e.clientX, e.clientY, true);
         lastPointerPosRef.current = pos;
-        updateButtonBit(e.button, true);
+        buttonsMaskRef.current = pressVncOwnedButton(buttonsMaskRef.current, e.button);
         lastSentPointerRef.current = { x: pos.x, y: pos.y, buttons: buttonsMaskRef.current };
         sendBinary(buildPointerFrame(pos.x, pos.y, buttonsMaskRef.current));
       },
@@ -1304,16 +1322,17 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
 
     const handleMouseUp = useCallback(
       (e: React.MouseEvent<HTMLCanvasElement>) => {
-        if (propsRef.current.viewOnly) return;
+        const next = releaseVncOwnedButton(buttonsMaskRef.current, e.button);
+        if (next === buttonsMaskRef.current) return;
         e.preventDefault();
         if (pointerRafRef.current !== null) {
           window.cancelAnimationFrame(pointerRafRef.current);
           pointerRafRef.current = null;
         }
         pendingPointerRef.current = null;
-        const pos = mapPointerCoords(e.clientX, e.clientY);
+        const pos = mapPointerCoords(e.clientX, e.clientY, true);
         lastPointerPosRef.current = pos;
-        updateButtonBit(e.button, false);
+        buttonsMaskRef.current = next;
         lastSentPointerRef.current = { x: pos.x, y: pos.y, buttons: buttonsMaskRef.current };
         sendBinary(buildPointerFrame(pos.x, pos.y, buttonsMaskRef.current));
       },

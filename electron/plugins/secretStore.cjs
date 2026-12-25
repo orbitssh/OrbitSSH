@@ -5,6 +5,10 @@ const { randomBytes } = require("node:crypto");
 const { PluginRpcError, RPC_ERRORS } = require("./rpcRouter.cjs");
 
 const MAX_SECRET_BYTES = 64 * 1024;
+// Renderer reloads and plugin host reinitialization are not proof of a
+// browser-storage disk commit. Keep both generations until a fresh main
+// process observes the persisted reference. References are random 192-bit IDs.
+const stagedThisProcess = new Set();
 
 function assertSecretKey(key) {
   if (typeof key !== "string" || key.length < 1 || key.length > 256 || key.includes("\0")) {
@@ -34,6 +38,7 @@ class PluginSecretStore {
   // Only the live validator sees candidate keys by name. Encrypted staged rows
   // remain durable and the committed credential survives process termination.
   #activeStaging = new Map();
+  #syncUses = new Map();
 
   constructor(options) {
     this.database = options.database;
@@ -52,12 +57,18 @@ class PluginSecretStore {
   abandonSyncStaging(pluginId, providerId, actor) {
     const owner = this.#owner(pluginId);
     const active = this.#activeStaging.get(owner);
-    if (active?.providerId === providerId && active?.actor === actor) this.#activeStaging.delete(owner);
+    if (active?.providerId === providerId && active?.actor === actor) {
+      if (active.operationId) {
+        active.actor = null;
+        if (active.phase !== "finalized") active.phase = "abandoned";
+      } else this.#activeStaging.delete(owner);
+    }
   }
 
   #visibleRecord(pluginId, key) {
     const active = this.#activeStaging.get(this.#owner(pluginId));
-    const staged = active ? this.database.getStagedSyncSecretByKey(pluginId, key) : null;
+    const visible = active && (!active.operationId || ["validating", "validated", "finalized"].includes(active.phase));
+    const staged = visible ? this.database.getStagedSyncSecretByKey(pluginId, key) : null;
     if (staged && staged.providerId === active?.providerId) return staged;
     return this.database.getSecretByKey(pluginId, key);
   }
@@ -102,10 +113,32 @@ class PluginSecretStore {
     const providerId = options.providerId ?? "";
     const actor = options.actor ?? "";
     const stage = options.stashPrevious === true;
-    const active = this.#activeStaging.get(owner);
-    const pending = this.database.listStagedSyncSecrets(pluginId);
+    const operationId = options.operationId ?? "";
+    let active = this.#activeStaging.get(owner);
+    let pending = this.database.listStagedSyncSecrets(pluginId);
     if (stage) {
-      if (active && (active.providerId !== providerId || active.actor !== actor)) {
+      if (operationId) {
+        if (this.#syncUses.get(owner)) throw new PluginRpcError(RPC_ERRORS.unavailable, "Wait for the active plugin sync to finish before editing credentials");
+        if (!active && pending.length && !pending.some(record => stagedThisProcess.has(record.secretRef))
+            && pending.every(record => record.providerId === providerId)) {
+          // A new main process can choose the generation using the directly
+          // loaded connection reference. Explicitly absent first-connection
+          // state can also discard an unsaved batch (no committed keys).
+          if (options.previousCredential?.kind === "secret") {
+            this.reconcileSyncStaging(pluginId, providerId, options.previousCredential, actor);
+          } else if (options.previousCredential === null && pending.every(record => !this.database.getSecretByKey(pluginId, record.key))) {
+            this.database.finishStagedSyncSecrets(pluginId, providerId, pending.map(record => record.key), false);
+          }
+          active = this.#activeStaging.get(owner);
+          pending = this.database.listStagedSyncSecrets(pluginId);
+        }
+        if (active && (active.providerId !== providerId || active.actor !== actor || active.operationId !== operationId || active.phase !== "staging")) {
+          throw new PluginRpcError(RPC_ERRORS.unavailable, ["finalized", "validated", "abandoned"].includes(active.phase)
+            ? "Restart OrbitSSH to confirm the previously saved credentials before editing again"
+            : "Another sync credential change is in progress");
+        }
+        if (pending.some(record => record.key === key)) throw new PluginRpcError(RPC_ERRORS.unavailable, "Duplicate staged sync credential key");
+      } else if (active && (active.operationId || active.providerId !== providerId || active.actor !== actor)) {
         throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
       }
       if (!active && pending.length) {
@@ -122,7 +155,10 @@ class PluginSecretStore {
     const record = { pluginId, key, secretRef, ciphertext };
     if (stage) {
       this.database.stageSyncSecret(record, providerId);
-      this.#activeStaging.set(owner, { providerId, actor });
+      if (operationId) {
+        stagedThisProcess.add(secretRef);
+        if (!active) this.#activeStaging.set(owner, { providerId, actor, operationId, primaryRef: secretRef, phase: "staging" });
+      } else this.#activeStaging.set(owner, { providerId, actor });
     } else {
       this.database.upsertSecret(record);
     }
@@ -132,45 +168,145 @@ class PluginSecretStore {
   // The renderer saved this opaque ref only after connectivity succeeded. On a
   // restart (or window reset), an old persisted ref discards candidates and a
   // new persisted ref promotes them transactionally. Never guess on mismatch.
-  reconcileSyncStaging(pluginId, providerId, credential, actor = "") {
+  reconcileSyncStaging(pluginId, providerId, credential, actor = "", operationId = "") {
     const owner = this.#owner(pluginId);
     const active = this.#activeStaging.get(owner);
     const staged = this.database.listStagedSyncSecrets(pluginId);
-    if (!staged.length) return;
-    if (active) {
-      if (active.providerId !== providerId || active.actor !== actor || !staged.some(row => row.secretRef === credential?.id && row.key === credential?.key)) {
-        throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
-      }
+    if (!staged.length) {
+      if (operationId) throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential transaction is no longer active");
       return;
     }
     if (staged.some(row => row.providerId !== providerId)) {
       throw new PluginRpcError(RPC_ERRORS.unavailable, "A different sync provider has pending credentials");
     }
+    const isNew = credential?.kind === "secret" && staged.some(row => row.secretRef === credential.id && row.key === credential.key);
+    if (active) {
+      if (!active.operationId) {
+        if (active.providerId !== providerId || active.actor !== actor || !isNew) {
+          throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
+        }
+        return;
+      }
+      if (active.providerId !== providerId || !isNew || (active.primaryRef && active.primaryRef !== credential.id)) {
+        throw new PluginRpcError(RPC_ERRORS.unavailable, active.phase === "abandoned" || active.phase === "finalized"
+          ? "Restart OrbitSSH or reconnect with the saved sync credential"
+          : "Another sync credential change is in progress");
+      }
+      if (active.phase === "finalized") return;
+      if (operationId && active.operationId === operationId && active.actor === actor && active.phase === "staging") {
+        active.phase = "validating";
+        return;
+      }
+      // Reconnecting a saved candidate after a lost finalization response or
+      // renderer reset is safe without deleting either generation.
+      if (!operationId && ["validated", "abandoned"].includes(active.phase)) {
+        active.phase = "finalized";
+        active.primaryRef = credential.id;
+        return;
+      }
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
+    }
     if (credential?.kind !== "secret") {
-      // No durable reference establishes that a previous first-time connect
-      // succeeded. Keep the staged bytes; an explicit disconnect can clear them.
       throw new PluginRpcError(RPC_ERRORS.unavailable, "Reconnect the saved sync provider or disconnect to clear pending credentials");
     }
-    const isNew = staged.some(row => row.secretRef === credential.id && row.key === credential.key);
     const current = this.database.getSecretByRef(pluginId, credential.id);
     if (!isNew && current?.key !== credential.key) {
       throw new PluginRpcError(RPC_ERRORS.unavailable, "Saved sync credential does not match pending credentials");
     }
+    if (staged.some(row => stagedThisProcess.has(row.secretRef))) {
+      if (!isNew) throw new PluginRpcError(RPC_ERRORS.unavailable, "Restart OrbitSSH to recover the saved sync credentials");
+      this.#activeStaging.set(owner, { providerId, actor: null, operationId: "recovered", primaryRef: credential.id, phase: "finalized" });
+      return;
+    }
+    // This batch predates the entire current main process. The renderer's
+    // recovered DOMStorage reference is now a valid choice between durable
+    // old and candidate ciphertext, not merely an in-memory write.
     this.database.finishStagedSyncSecrets(pluginId, providerId, staged.map(row => row.key), isNew);
   }
 
-  finishSyncStaging(pluginId, providerId, keys, commit, actor = "", wholeBatch = false) {
+  completeSyncValidation(pluginId, providerId, actor, operationId, succeeded) {
+    const active = this.#activeStaging.get(this.#owner(pluginId));
+    if (active?.providerId === providerId && active.actor === actor &&
+        active.operationId === operationId && active.phase === "validating") {
+      active.phase = succeeded ? "validated" : "failed";
+    }
+  }
+
+  beginSyncUse(pluginId, providerId, actor, context = {}, method = "") {
     const owner = this.#owner(pluginId);
     const active = this.#activeStaging.get(owner);
-    if (active && (active.providerId !== providerId || active.actor !== actor)) {
+    const pending = this.database.listStagedSyncSecrets(pluginId);
+    if (pending.length && !active) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Reconnect the saved sync provider before using pending credentials");
+    }
+    if (!active && context.credentialRef && !this.database.getSecretByRef(pluginId, context.credentialRef)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Saved sync credential reference is no longer current");
+    }
+    if (active?.operationId) {
+      const exactCandidate = active.providerId === providerId && active.primaryRef === context.credentialRef;
+      const validator = exactCandidate && active.actor === actor && active.operationId === context.operationId;
+      if (active.phase === "finalized") {
+        if (!exactCandidate) throw new PluginRpcError(RPC_ERRORS.unavailable, "Reconnect with the saved sync credential before using this provider");
+      } else if (!validator || !["connectSync", "getSyncCapabilities", "getSyncAccount", "disconnectSync"].includes(method)
+          || !["validating", "validated", "failed"].includes(active.phase)) {
+        throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential validation is in progress");
+      }
+    }
+    this.#syncUses.set(owner, (this.#syncUses.get(owner) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.#syncUses.get(owner) ?? 1) - 1;
+      if (left > 0) this.#syncUses.set(owner, left);
+      else this.#syncUses.delete(owner);
+    };
+  }
+
+  assertSyncCanStage(pluginId) {
+    if (this.#syncUses.get(this.#owner(pluginId))) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Wait for the active plugin sync to finish before editing credentials");
+    }
+  }
+
+  assertSyncCanDisconnect(pluginId, providerId, credentialRef) {
+    const owner = this.#owner(pluginId);
+    const active = this.#activeStaging.get(owner);
+    if (this.#syncUses.get(owner)) throw new PluginRpcError(RPC_ERRORS.unavailable, "Wait for the active plugin sync to finish before disconnecting");
+    if (this.database.listStagedSyncSecrets(pluginId).some(record => record.providerId !== providerId)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "A different sync provider has pending credentials");
+    }
+    if (active?.operationId && (active.providerId !== providerId || active.phase !== "finalized" || active.primaryRef !== credentialRef)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Complete or restart the pending sync credential change before disconnecting");
+    }
+  }
+
+  finishSyncStaging(pluginId, providerId, keys, commit, actor = "", wholeBatch = false, operationId = "") {
+    const owner = this.#owner(pluginId);
+    const active = this.#activeStaging.get(owner);
+    if (active && (active.providerId !== providerId || active.actor !== actor || (active.operationId ?? "") !== operationId)) {
       throw new PluginRpcError(RPC_ERRORS.unavailable, "Another sync credential change is in progress");
     }
-    // A commit requires the live validation owner; restart recovery is done
-    // against the persisted reference, never on a stale renderer's assertion.
     if (!active) throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential validation is no longer active");
-    const completeKeys = wholeBatch ? this.database.listStagedSyncSecrets(pluginId)
-      .filter(record => record.providerId === providerId).map(record => record.key) : keys;
+    const staged = this.database.listStagedSyncSecrets(pluginId).filter(record => record.providerId === providerId);
+    const completeKeys = wholeBatch ? staged.map(record => record.key) : keys;
+    if (operationId) {
+      if (commit) {
+        if (!["validated", "finalized"].includes(active.phase)) {
+          throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credentials have not finished validation");
+        }
+        // DOMStorage flush is asynchronous and cannot certify crash durability.
+        // Logical finalization selects the candidate for this process but keeps
+        // both encrypted generations intact for startup reconciliation.
+        active.phase = "finalized";
+        return staged.length;
+      }
+      if (!["staging", "failed"].includes(active.phase) || this.#syncUses.get(owner)) {
+        throw new PluginRpcError(RPC_ERRORS.unavailable, "Saved sync credential may still be referenced; restart OrbitSSH to recover it safely");
+      }
+    }
     const count = this.database.finishStagedSyncSecrets(pluginId, providerId, completeKeys, commit);
+    for (const record of staged) if (completeKeys.includes(record.key)) stagedThisProcess.delete(record.secretRef);
     if (!this.database.listStagedSyncSecrets(pluginId).length) this.#activeStaging.delete(owner);
     return count;
   }
@@ -180,7 +316,7 @@ class PluginSecretStore {
     const pending = this.database.getStagedSyncSecretByKey(pluginId, key);
     if (!pending) return false;
     const active = this.#activeStaging.get(this.#owner(pluginId));
-    return this.finishSyncStaging(pluginId, pending.providerId, [key], false, active?.actor ?? "") > 0;
+    return this.finishSyncStaging(pluginId, pending.providerId, [key], false, active?.actor ?? "", false, active?.operationId ?? "") > 0;
   }
 
   clearOverwriteStash(pluginId, key) {
@@ -188,18 +324,33 @@ class PluginSecretStore {
     const pending = this.database.getStagedSyncSecretByKey(pluginId, key);
     if (!pending) return;
     const active = this.#activeStaging.get(this.#owner(pluginId));
-    this.finishSyncStaging(pluginId, pending.providerId, [key], true, active?.actor ?? "");
+    this.finishSyncStaging(pluginId, pending.providerId, [key], true, active?.actor ?? "", false, active?.operationId ?? "");
   }
 
-  delete(pluginId, key) {
+  delete(pluginId, key, options = {}) {
     assertSecretKey(key);
+    const active = this.#activeStaging.get(this.#owner(pluginId));
+    const staged = this.database.getStagedSyncSecretByKey(pluginId, key);
+    if (staged && !options.syncDisconnect && (!active || active.operationId)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential change is pending");
+    }
     this.database.deleteSecret(pluginId, key);
+    if (staged) stagedThisProcess.delete(staged.secretRef);
     if (!this.database.listStagedSyncSecrets(pluginId).length) this.clearPluginMemory(pluginId);
   }
 
-  deleteByKeyPrefix(pluginId, prefix) {
+  deleteByKeyPrefix(pluginId, prefix, options = {}) {
     assertSecretKey(prefix);
-    const deleted = this.database.deleteSecretsByKeyPrefix(pluginId, prefix);
+    const active = this.#activeStaging.get(this.#owner(pluginId));
+    const staged = this.database.listStagedSyncSecrets(pluginId).filter(record => record.key === prefix || record.key.startsWith(`${prefix}:`));
+    if (staged.length && !options.syncDisconnect && (!active || active.operationId)) {
+      throw new PluginRpcError(RPC_ERRORS.unavailable, "Sync credential change is pending");
+    }
+    const wipe = () => this.database.deleteSecretsByKeyPrefix(pluginId, prefix);
+    const deleted = options.syncDisconnect && typeof this.database.transaction === "function"
+      ? this.database.transaction(wipe)
+      : wipe();
+    for (const record of staged) stagedThisProcess.delete(record.secretRef);
     if (!this.database.listStagedSyncSecrets(pluginId).length) this.clearPluginMemory(pluginId);
     return deleted;
   }
