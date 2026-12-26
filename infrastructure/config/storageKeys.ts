@@ -396,6 +396,9 @@ export const STORAGE_KEY_REMOTE_DESKTOP_RECORDING_RETENTION_DAYS = 'netcatty_rem
 // Remote Desktop AI Computer Use audit log (device-local)
 export const STORAGE_KEY_REMOTE_DESKTOP_AI_AUDIT = 'netcatty_remote_desktop_ai_audit_v1';
 
+// RDP graphics preference per host (device-local, not part of the host/vault model)
+export const STORAGE_KEY_RDP_GRAPHICS_MODE_PREFIX = 'orbitssh_rdp_graphics_mode_v1:';
+
 // Remote Desktop RDPDR local shared folders per host (device-local, never synced to cloud/iOS)
 export const STORAGE_KEY_REMOTE_DESKTOP_SHARED_FOLDERS = 'netcatty_remote_desktop_shared_folders_v1';
 

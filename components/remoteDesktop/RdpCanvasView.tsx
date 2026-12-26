@@ -39,7 +39,8 @@ import {
 } from '../../infrastructure/remoteDesktop/remoteDesktopSnapshotRegistry';
 import { cn } from '../../lib/utils';
 import { toast } from '../ui/toast';
-import { isGraphicsStatus, probeRdpAvc, RdpAvcDecoder, type RdpGraphicsStatus } from './rdpAvc';
+import type { RdpAvcMode } from '../../domain/rdpGraphics';
+import { isGraphicsStatus, planRdpAvc, RdpAvcDecoder, type RdpGraphicsStatus } from './rdpAvc';
 import { sampleRdpPaintRate } from './rdpPaintRate';
 import { ClipboardRequestTracker } from './clipboardRequestTracker';
 import { RdpAudioPlayer, type RdpAudioMessage } from './rdpAudioPlayer';
@@ -201,7 +202,7 @@ export interface RdpCanvasViewProps {
   domain: string;
   rdpConfig: NormalizedRdpConfig;
   autoFallbackStage: RdpAutoFallbackStage;
-  avcMode?: 'auto' | '420' | 'off';
+  avcMode?: RdpAvcMode;
   onGraphicsStatus?: (status: RdpGraphicsStatus) => void;
   onAvcFallback?: () => void;
   isVisible: boolean;
@@ -260,7 +261,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
       domain,
       rdpConfig,
       autoFallbackStage,
-      avcMode = 'auto',
+      avcMode = 'standard',
       onGraphicsStatus,
       onAvcFallback,
       isVisible,
@@ -1198,11 +1199,11 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
         // Even dimensions help EGFX / H.264 / ClearCodec alignment
         const alignedW = initW - (initW % 2);
         const alignedH = initH - (initH % 2);
-        const acceleration = avcMode === 'off' ? null : await probeRdpAvc(alignedW, alignedH);
+        const graphicsPlan = await planRdpAvc(avcMode, alignedW, alignedH);
         if (disposed) return;
-        avcEnabled.current = !!acceleration;
-        if (acceleration) avc = new RdpAvcDecoder(acceleration);
-        else onGraphicsStatus?.(avcMode === 'off' ? 'fallback' : 'noDecoder');
+        avcEnabled.current = !!graphicsPlan.acceleration;
+        if (graphicsPlan.acceleration) avc = new RdpAvcDecoder(graphicsPlan.acceleration);
+        else onGraphicsStatus?.(graphicsPlan.status);
         canvas.width = alignedW;
         canvas.height = alignedH;
         setRemoteSize({ width: alignedW, height: alignedH });
@@ -1265,7 +1266,7 @@ export const RdpCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Rd
             cursorStyleHandler.handleCursorStyle(cursorKind, cursorData, hotspotX, hotspotY);
           });
 
-        if (avc) builder.extension(new mod.Extension(avcMode === 'auto' ? 'avc444_decoder' : 'avc420_decoder', avc.decode));
+        if (avc && graphicsPlan.extension) builder.extension(new mod.Extension(graphicsPlan.extension, avc.decode));
         if (cleanDomain) {
           builder.serverDomain(cleanDomain);
         }

@@ -123,6 +123,8 @@ import {
   RemoteDesktopSnipOverlay,
   type RemoteDesktopSnipRect,
 } from './RemoteDesktopSnipOverlay';
+import { beginRdpGraphics, retryRdpGraphics, type RdpGraphicsAttempt, type RdpGraphicsPreference } from '../../domain/rdpGraphics';
+import { loadRdpGraphicsPreference, saveRdpGraphicsPreference } from '../../infrastructure/remoteDesktop/rdpGraphicsPreference';
 import { graphicsLabels, type RdpGraphicsStatus } from './rdpAvc';
 import { RemoteDesktopToolbar } from './RemoteDesktopToolbar';
 import { useRemoteDesktopRecorder } from './useRemoteDesktopRecorder';
@@ -288,7 +290,17 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   const [wsUrl, setWsUrl] = useState<string | null>(null);
   const [connectAttempt, setConnectAttempt] = useState(0);
-  const [avcMode, setAvcMode] = useState<'auto' | '420' | 'off'>('auto');
+  const [graphicsAttempt, setGraphicsAttempt] = useState(() =>
+    beginRdpGraphics(isRdp ? loadRdpGraphicsPreference(host.id) : 'clarity'));
+  const graphicsAttemptRef = useRef(graphicsAttempt);
+  const updateGraphicsAttempt = useCallback((next: RdpGraphicsAttempt) => {
+    graphicsAttemptRef.current = next;
+    setGraphicsAttempt(next);
+  }, []);
+  const resetGraphicsAttempt = useCallback(() => {
+    updateGraphicsAttempt(beginRdpGraphics(graphicsAttemptRef.current.preference));
+  }, [updateGraphicsAttempt]);
+  const avcMode = graphicsAttempt.mode;
   const [graphics, setGraphics] = useState<RdpGraphicsStatus>('pending');
   const graphicsDetail = [
     tr(t, 'remoteDesktop.graphics.' + graphics, graphicsLabels[graphics]),
@@ -527,6 +539,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
 
   const updateStatus = useCallback(
     (next: 'connecting' | 'connected' | 'disconnected') => {
+      statusRef.current = next;
       setStatus(next);
       onStatusChange?.(sessionId, next);
     },
@@ -1213,6 +1226,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const handleAuthSubmit = useCallback(
     (nextCreds: { username: string; password: string; domain: string }) => {
       clearActiveRedirection();
+      resetGraphicsAttempt();
       setCredentials(nextCreds);
       setAuthErrorMessage(null);
       setNeedsAuthPrompt(false);
@@ -1220,7 +1234,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
       setAutoFallbackStage('none');
       setConnectAttempt((n) => n + 1);
     },
-    [clearActiveRedirection],
+    [clearActiveRedirection, resetGraphicsAttempt],
   );
 
   const handleAuthCancel = useCallback(() => {
@@ -1233,14 +1247,17 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
 
   const handleReconnect = useCallback(() => {
     clearActiveRedirection();
+    resetGraphicsAttempt();
+    setWsUrl(null);
     setDisconnectError(null);
     setAutoFallbackStage('none');
     setConnectionIntent('active');
     setConnectAttempt((n) => n + 1);
-  }, [clearActiveRedirection]);
+  }, [clearActiveRedirection, resetGraphicsAttempt]);
 
   const handleDisconnect = useCallback(() => {
     clearActiveRedirection();
+    resetGraphicsAttempt();
     releaseKeyboardGrab();
     if (statusRef.current === 'connected') {
       void captureUnrecordedSessionThumbnail();
@@ -1255,7 +1272,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
     setWsUrl(null);
     updateStatus('disconnected');
     onCloseSession?.(sessionId);
-  }, [appendSessionEvent, captureUnrecordedSessionThumbnail, clearActiveRedirection, onCloseSession, releaseKeyboardGrab, sessionId, updateStatus]);
+  }, [appendSessionEvent, captureUnrecordedSessionThumbnail, clearActiveRedirection, onCloseSession, releaseKeyboardGrab, resetGraphicsAttempt, sessionId, updateStatus]);
 
   const handleOpenSystemClient = useCallback(async () => {
     const rdBridge = getRemoteDesktopBridge();
@@ -1425,10 +1442,24 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   // The loopback token is single-use. Retry each less demanding graphics mode at most once, retaining
   // the current security mode, certificate checks and redirection target.
   const handleAvcFallback = useCallback(() => {
+    if (graphicsAttemptRef.current !== graphicsAttempt || statusRef.current === 'disconnected') return;
+    const next = retryRdpGraphics(graphicsAttempt);
+    if (!next) return;
+    updateGraphicsAttempt(next);
+    updateStatus('connecting');
     setWsUrl(null);
-    setAvcMode((mode) => mode === 'auto' ? '420' : 'off');
     setConnectAttempt((n) => n + 1);
-  }, []);
+  }, [graphicsAttempt, updateGraphicsAttempt, updateStatus]);
+
+  const handleGraphicsPreference = useCallback((next: RdpGraphicsPreference) => {
+    if (!isRdp || statusRef.current === 'connecting' || graphicsAttemptRef.current.preference === next) return;
+    updateGraphicsAttempt(beginRdpGraphics(next));
+    saveRdpGraphicsPreference(host.id, next);
+    if (statusRef.current !== 'connected' || !wsUrl || needsAuthPrompt || connectionIntent !== 'active') return;
+    updateStatus('connecting');
+    setWsUrl(null);
+    setConnectAttempt((n) => n + 1);
+  }, [connectionIntent, host.id, isRdp, needsAuthPrompt, updateGraphicsAttempt, updateStatus, wsUrl]);
 
   const handleNegotiationFallback = useCallback((nextStage: Exclude<RdpAutoFallbackStage, 'none'>) => {
     // Clear wsUrl synchronously so RdpCanvasView unmounts immediately and never
@@ -1998,6 +2029,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         status={status}
         statusDetail={stageMessage}
         graphicsDetail={isRdp && status === 'connected' ? graphicsDetail : undefined}
+        graphicsPreference={graphicsAttempt.preference}
+        onChangeGraphicsPreference={isRdp ? handleGraphicsPreference : undefined}
         tunneled={tunneled}
         encrypted={encrypted}
         legacySecurityBadge={isRdp ? formatStandardRdpSecurityBadge(rdpSecurityInfo) : null}
@@ -2158,7 +2191,7 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
             autoFallbackStage={autoFallbackStage}
             avcMode={avcMode}
             onGraphicsStatus={setGraphics}
-            onAvcFallback={avcMode === 'off' ? undefined : handleAvcFallback}
+            onAvcFallback={avcMode === 'auto' || avcMode === '420' ? handleAvcFallback : undefined}
             isVisible={isVisible}
             isFocused={isFocused}
             displayMode={displayMode}

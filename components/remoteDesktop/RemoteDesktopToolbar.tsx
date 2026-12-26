@@ -97,6 +97,7 @@ import {
   type RemoteDesktopQualityPreset,
   type RemoteDesktopStatsEvent,
 } from './remoteDesktopHelpers';
+import type { RdpGraphicsPreference } from '../../domain/rdpGraphics';
 import type { RemoteDesktopSpecialKeyId } from './vncKeymap';
 
 export interface RemoteDesktopToolbarProps {
@@ -106,6 +107,8 @@ export interface RemoteDesktopToolbarProps {
   status: 'connecting' | 'connected' | 'disconnected';
   statusDetail?: string;
   graphicsDetail?: string;
+  graphicsPreference?: RdpGraphicsPreference;
+  onChangeGraphicsPreference?: (value: RdpGraphicsPreference) => void;
   tunneled?: boolean;
   encrypted?: boolean;
   legacySecurityBadge?: string | null;
@@ -640,6 +643,8 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
   status,
   statusDetail,
   graphicsDetail,
+  graphicsPreference = 'clarity',
+  onChangeGraphicsPreference,
   tunneled,
   encrypted,
   legacySecurityBadge,
@@ -944,6 +949,26 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
   const activeDisplayLabel = activeDisplayOption
     ? tr(t, activeDisplayOption.labelKey, activeDisplayOption.fallback)
     : tr(t, 'remoteDesktop.display.fit', 'Fit to Pane');
+
+  const graphicsPreferenceControl = isRdp && onChangeGraphicsPreference && (
+    <label className="block space-y-1 rounded-md border-t border-border/60 px-1 pt-2">
+      <span className="block text-xs font-medium">{tr(t, 'remoteDesktop.graphics.modeLabel', 'RDP graphics')}</span>
+      <select
+        className="h-7 w-full rounded border border-input bg-background px-1.5 text-xs text-foreground"
+        aria-label={tr(t, 'remoteDesktop.graphics.modeLabel', 'RDP graphics')}
+        value={graphicsPreference}
+        disabled={status === 'connecting'}
+        onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (value === 'clarity' || value === 'accelerated') onChangeGraphicsPreference(value);
+        }}
+      >
+        <option value="clarity">{tr(t, 'remoteDesktop.graphics.modeClarity', 'Clarity first')}</option>
+        <option value="accelerated">{tr(t, 'remoteDesktop.graphics.modeAccelerated', 'H.264 acceleration')}</option>
+      </select>
+      <span className="block text-[10px] text-muted-foreground">{tr(t, 'remoteDesktop.graphics.modeHint', 'Changing mode reconnects this session.')}</span>
+    </label>
+  );
 
   const barContent = (
     <div
@@ -1875,6 +1900,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
             </Button>
           </PopoverTrigger>
           <PopoverContent align="end" className="w-64 space-y-3 p-3 text-xs">
+            {graphicsPreferenceControl}
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <Eye size={13} className="text-amber-500" />
@@ -2228,6 +2254,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-60 space-y-1.5 p-2 text-xs">
+              {graphicsPreferenceControl}
               <div className="flex items-center justify-between rounded-md px-2 py-1">
                 <span className="inline-flex items-center gap-2 font-medium">
                   <Keyboard size={13} className="text-muted-foreground" />

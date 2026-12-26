@@ -1,3 +1,5 @@
+import type { RdpAvcMode } from '../../domain/rdpGraphics';
+
 // MS-RDPEGFX AVC420 is Annex B. Accept older peers' four-byte NAL lengths too.
 export function parseAvcAccessUnit(input: Uint8Array) {
   if (!input.length || input.length > 32 * 1024 * 1024) throw new Error('Invalid AVC packet size');
@@ -177,6 +179,16 @@ export async function probeRdpAvc(width: number, height: number): Promise<Hardwa
   return null;
 }
 
+// Returning no decoder extension is intentional: keep normal EGFX/bitmap
+// negotiation intact. This never changes the RDP transport or its security.
+export async function planRdpAvc(mode: RdpAvcMode, width: number, height: number, probe = probeRdpAvc) {
+  if (mode === 'standard') return { status: 'clarity' } as const;
+  if (mode === 'off') return { status: 'fallback' } as const;
+  const acceleration = await probe(width, height);
+  if (!acceleration) return { status: 'noDecoder' } as const;
+  return { acceleration, extension: mode === 'auto' ? 'avc444_decoder' : 'avc420_decoder' } as const;
+}
+
 export class RdpAvcDecoder {
   private surfaces = new Map<number, SurfaceDecoder>();
   private disposed = false;
@@ -234,6 +246,7 @@ export class RdpAvcDecoder {
 
 
 export const graphicsLabels = {
+  clarity: 'Standard graphics · H.264 off',
   classic: 'Standard RDP · No graphics channel',
   pending: 'Waiting for graphics capabilities',
   nonAvc: 'Server selected non-AVC graphics',
