@@ -314,6 +314,11 @@ jobs:
           ORBITSSH_MAC_TEST_BUILD: '1'
         run: npm run ${{ matrix.pack_script }}
 
+      - name: Check team unlock alignment in Electron
+        if: startsWith(github.ref, 'refs/heads/preview/v')
+        timeout-minutes: 2
+        run: npm run test:team-unlock-layout
+
       - name: Build signed macOS release package
         if: |
           matrix.name == 'macos' && startsWith(github.ref, 'refs/tags/v')

@@ -4,7 +4,7 @@
   "description": "OrbitSSH is a modern SSH manager and terminal app with host grouping, SFTP, keychain, port forwarding, and a rich UI.",
   "homepage": "https://github.com/orbitssh/OrbitSSH",
   "private": true,
-  "version": "0.0.20-beta.1",
+  "version": "0.0.21-beta.1",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -75,6 +75,7 @@
     "test:ssh-mfa-models": "node --test electron/bridges/sshMfaModels.live.test.cjs",
     "test:ssh-mfa-models:live": "SSH_MFA_LIVE=1 node --test electron/bridges/sshMfaModels.live.test.cjs",
     "test:local-file-drag:electron": "electron scripts/local-file-drag.live.test.cjs",
+    "test:team-unlock-layout": "electron scripts/team-unlock-layout.live.test.cjs",
     "test:tray-panel-layout": "electron scripts/tray-panel-layout.live.test.cjs",
     "test:plugin-global-agent-layout": "electron scripts/plugin-global-agent-layout.live.test.cjs",
     "test:xterm-image-resize": "electron scripts/xterm-image-resize.live.test.cjs",

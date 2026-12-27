@@ -1,5 +1,9 @@
 # Changelog
 
+## OrbitSSH 0.0.21-beta.1 — 2026-12-27
+
+- 修复团队解锁按钮和密码框的错位，窄面板下按钮自动移至说明下方。
+
 ## OrbitSSH 0.0.20-beta.1 — 2026-12-27
 
 - 增加 GitHub 测试版构建，提供 Apple 芯片、Intel Mac 和 Windows x64 安装包，附带 SHA-256 校验文件。
