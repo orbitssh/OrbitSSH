@@ -436,3 +436,83 @@ test("an in-flight sync keeps the restore operation lock until remote write fini
     Object.assign(manager, originals);
   }
 });
+
+test("Orbit cloud reconciles a saved edit, coalesces local changes and applies remote hints without echo", async () => {
+  const manager = getCloudSyncManager();
+  const state = manager.getState();
+  const snapshot = { ...state, securityState: "UNLOCKED" as const, syncState: "IDLE" as const, autoSyncEnabled: true,
+    providers: { ...state.providers, webdav: { provider: "webdav" as const, status: "connected" as const,
+      config: { endpoint: "https://orbitssh.com/api/sync/desktop/v1/vault", authType: "token", token: "test-orbit-live" } } } };
+  let notify: ((event: string) => void) | undefined;
+  const previous = Object.getOwnPropertyDescriptor(window, "netcatty");
+  Object.defineProperty(window, "netcatty", { configurable: true, value: {
+    orbitCloudAccount: async () => ({ plan: "pro", planExpiresAt: null }),
+    orbitWatch: (_: string, fn: typeof notify) => { notify = fn; return () => { notify = undefined; }; },
+  } });
+  const uploads: SyncPayload[] = [];
+  let remote: SyncPayload | undefined;
+  let base: SyncPayload | null = null;
+  let missing = false;
+  let checks = 0;
+  const mocks = {
+    getState: () => snapshot,
+    loadSyncBase: async () => base,
+    inspectProviderRemote: async () => {
+      checks++;
+      return remote ? { remoteChanged: true, remoteFile: {}, payload: remote }
+        : { remoteChanged: false, remoteFile: null, payload: null, remoteMissing: missing };
+    },
+    commitRemoteInspection: async () => { base = remote!; remote = undefined; },
+    syncAllProviders: async (payload: SyncPayload) => {
+      base = structuredClone(payload);
+      uploads.push(base);
+      return new Map<CloudProvider, SyncResult>([["webdav", { provider: "webdav", success: true, action: "upload" }]]);
+    },
+    setPendingLocalSync: (value: boolean) => { snapshot.pendingLocalSync = value; },
+    setAvailablePluginSyncProviders: () => {},
+  };
+  const originals = Object.fromEntries(Object.keys(mocks).map(key => [key, manager[key as keyof typeof mocks]]));
+  Object.assign(manager, mocks);
+  let setGroups: React.Dispatch<React.SetStateAction<string[]>>;
+  const Probe = () => {
+    const [groups, update] = React.useState(["saved offline"]);
+    setGroups = update;
+    useAutoSync({ hosts: [], keys: [], snippets: [], customGroups: groups, startupReady: true,
+      onApplyPayload: async (p) => { update(p.customGroups ?? []); }, onApplyConvergentPayload: async () => {} });
+    return null;
+  };
+  const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    store.clear();
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    assert.ok(notify);
+    await wait(950);
+    assert.deepEqual(uploads.map(p => p.customGroups), [["saved offline"]]);
+    await act(async () => { setGroups(["draft"]); });
+    await wait(100);
+    await act(async () => { setGroups(["final"]); });
+    await wait(950);
+    assert.deepEqual(uploads.map(p => p.customGroups), [["saved offline"], ["final"]]);
+    const before = checks;
+    remote = { ...uploads[1], customGroups: ["final", "other device"] };
+    notify("vault"); notify("vault");
+    await wait(350);
+    assert.equal(checks, before + 1);
+    assert.equal(remote, undefined);
+    await wait(950);
+    assert.equal(uploads.length, 2, "receiving an update must not create another cloud version");
+    await act(async () => { renderer!.unmount(); });
+    assert.equal(notify, undefined);
+    missing = true;
+    await act(async () => { renderer = create(React.createElement(Probe)); });
+    await wait(950);
+    assert.equal(uploads.length, 2, "a missing cloud backup with a prior base must not be recreated by restart");
+  } finally {
+    await act(async () => { renderer?.unmount(); });
+    Object.assign(manager, originals);
+    if (previous) Object.defineProperty(window, "netcatty", previous);
+    else Reflect.deleteProperty(window, "netcatty");
+    store.clear();
+  }
+});

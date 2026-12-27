@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { History, KeyRound, Plus, RefreshCw, Server, Users } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
+import { watchOrbit } from '../../application/state/orbitLiveSync';
 import { onOrbitTeamLock, runOrbitTeam } from '../../application/state/orbitTeamsBridge';
 import type {
   OrbitInviteRole, OrbitTeam, OrbitTeamCommand, OrbitTeamDetails, OrbitTeamHost, OrbitTeamHostInput,
@@ -164,8 +165,10 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
     if (!loaded || !unlocked || busy) return;
     let stopped = false;
     let pending = false;
+    let queued = false;
     const poll = async () => {
-      if (stopped || pending || document.hidden || operation.current || !active.current) return;
+      if (pending) { queued = true; return; }
+      if (stopped || document.hidden || operation.current || !active.current) return;
       const generation = epoch.current;
       pending = true;
       try {
@@ -203,13 +206,18 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
         setError(code);
       } finally {
         pending = false;
+        if (queued && !stopped) { queued = false; void poll(); }
       }
     };
+    const stop = watchOrbit(token, event => {
+      if (event === 'teams' || event === 'ready' || event === 'all' || event === 'expired') void poll();
+    });
     const timer = window.setInterval(() => void poll(), 15000);
     window.addEventListener('focus', poll);
     document.addEventListener('visibilitychange', poll);
     return () => {
       stopped = true;
+      stop?.();
       window.clearInterval(timer);
       window.removeEventListener('focus', poll);
       document.removeEventListener('visibilitychange', poll);

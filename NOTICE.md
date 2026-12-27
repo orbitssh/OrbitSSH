@@ -6,6 +6,12 @@ OrbitSSH contributors added the OrbitSSH identity, personal cloud backups, team 
 
 Third-party components retain their own license notices, including the [agent icons](public/ai/agents/NOTICE.md), [provider icons](public/ai/providers/NOTICE.md), [container icons](public/docker-icons/NOTICE.md) and [fonts](public/fonts/).
 
+Modified by OrbitSSH contributors on 2026-12-27 for 0.0.19 and 0.0.20-beta.1 to support live sync and desktop preview builds.
+
+Modified by OrbitSSH contributors on 2026-12-26 for 0.0.18 to support personal backup history.
+
+Modified by OrbitSSH contributors on 2026-12-26 for 0.0.17 to improve file saving, backup recovery, session reliability and plugin credential handling.
+
 Modified by OrbitSSH contributors on 2026-12-25 for 0.0.16 to update desktop branding and localized labels.
 
 Modified by OrbitSSH contributors on 2026-12-25 for 0.0.15 to optimize AVC420 pixel readback on high-resolution desktops.

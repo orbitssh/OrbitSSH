@@ -178,6 +178,10 @@ declare global {
     orbitCloudLogin?(input: { email: string; password: string; locale?: string }): Promise<OrbitCloudConnected | OrbitCloudChallenge>;
     orbitCloudVerify?(input: { challenge: string; method: 'totp' | 'yubiotp'; code: string; locale?: string }): Promise<OrbitCloudConnected>;
     orbitAI?(input: import("../../domain/orbitAI").OrbitAIRequest): Promise<import("../../domain/orbitAI").OrbitAIResponse>;
+    orbitBackupHistory?(token: string): Promise<import("../../domain/orbitCloudBackup").OrbitBackupVersion[]>;
+    orbitBackupVersion?(token: string, revision: string): Promise<SyncedFile>;
+    orbitDevices?(token: string): Promise<Array<{ name: string; current: boolean; lastSeenAt: number }>>;
+    orbitWatch?(token: string, callback: (hint: import("../../domain/orbitCloudBackup").OrbitHint) => void): () => void;
     orbitCloudAccount?(token: string): Promise<OrbitCloudAccount>;
     orbitCloudLogout?(token: string): Promise<void>;
     orbitTeam?<T extends OrbitTeamCommand>(token: string, command: T): Promise<OrbitTeamResponse<T>>;

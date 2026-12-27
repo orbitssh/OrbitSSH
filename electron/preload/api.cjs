@@ -1502,6 +1502,24 @@ function createPreloadApi(ctx) {
   orbitCloudLogin: (input) => ipcRenderer.invoke("netcatty:cloudSync:orbit:login", input),
   orbitCloudVerify: (input) => ipcRenderer.invoke("netcatty:cloudSync:orbit:verify", input),
   orbitAI: (input) => ipcRenderer.invoke("netcatty:orbit:ai", input),
+  orbitBackupHistory: token => ipcRenderer.invoke("netcatty:cloudSync:orbit:history", token),
+  orbitBackupVersion: (token, revision) => ipcRenderer.invoke("netcatty:cloudSync:orbit:history", token, revision),
+  orbitDevices: token => ipcRenderer.invoke("netcatty:cloudSync:orbit:devices", token),
+  orbitWatch: (token, callback) => {
+    const channel = "netcatty:cloudSync:orbit:live";
+    const id = randomUUID();
+    let active = true;
+    const receive = (_event, key, hint) => { if (active && key === id) callback(hint); };
+    ipcRenderer.on(channel, receive);
+    void ipcRenderer.invoke(channel, id, token).catch(() => false).then(ok => {
+      if (active && !ok) callback("retrying");
+    });
+    return () => {
+      active = false;
+      ipcRenderer.removeListener(channel, receive);
+      void ipcRenderer.invoke(channel, id, null).catch(() => {});
+    };
+  },
   orbitCloudAccount: (token) => ipcRenderer.invoke("netcatty:cloudSync:orbit:account", token),
   orbitCloudLogout: (token) => ipcRenderer.invoke("netcatty:cloudSync:orbit:logout", token),
   orbitTeam: (token, command) => ipcRenderer.invoke("netcatty:cloudSync:orbit:team", { token, command }),

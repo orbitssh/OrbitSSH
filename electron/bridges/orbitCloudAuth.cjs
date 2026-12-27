@@ -65,7 +65,7 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
       let data;
       try {
         data = await request("/api/auth/login", {
-          body: { email, authKey: key.toString("base64"), deviceName: "OrbitSSH Desktop" },
+          body: { email, authKey: key.toString("base64"), deviceName: "OrbitSSH · " + ({ darwin: "Mac", win32: "Windows", linux: "Linux" }[process.platform] || "Desktop") },
           locale: input.locale,
         });
       } finally {
@@ -91,6 +91,14 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
       const { method, challenge } = input;
       const payload = method === "yubiotp" ? { challenge, otp: code } : { challenge, code };
       return completeLogin(await request(`/api/auth/login/${method}`, { body: payload, locale: input.locale }));
+    },
+    async devices(token) {
+      if (typeof token !== "string" || !token || token.length > 8192) throw new Error("SESSION_EXPIRED");
+      const { sessions } = await request("/api/auth/sessions", { method: "GET", token });
+      return sessions.filter(row => row.kind === "desktop").map(row => ({
+        name: typeof row.deviceName === "string" ? row.deviceName.slice(0, 80) : "OrbitSSH",
+        current: row.current === true, lastSeenAt: Number(row.lastSeenAt),
+      }));
     },
     async account(token) {
       if (typeof token !== "string" || !token || token.length > 8192) throw new Error("SESSION_EXPIRED");

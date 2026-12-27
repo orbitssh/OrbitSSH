@@ -4,6 +4,15 @@ const ORBIT_CLOUD_ORIGIN = 'https://orbitssh.com';
 const ORBIT_CLOUD_ENDPOINT = `${ORBIT_CLOUD_ORIGIN}/api/sync/desktop/v1/vault`;
 export const ORBIT_CLOUD_ACCOUNT_URL = `${ORBIT_CLOUD_ORIGIN}/account.html`;
 
+export interface OrbitBackupVersion {
+  version: number;
+  revision: string;
+  updatedAt: number | null;
+  updatedBy: string | null;
+  size: number;
+  current: boolean;
+}
+
 export interface OrbitCloudAccount {
   plan: 'free' | 'pro' | 'team';
   planExpiresAt: number | null;
@@ -17,3 +26,5 @@ export function canUploadOrbitBackup(account: OrbitCloudAccount, now = Date.now(
   return (account.plan === 'pro' || account.plan === 'team')
     && (account.planExpiresAt === null || account.planExpiresAt > now);
 }
+
+export type OrbitHint = 'ready' | 'retrying' | 'expired' | 'vault' | 'teams' | 'all';

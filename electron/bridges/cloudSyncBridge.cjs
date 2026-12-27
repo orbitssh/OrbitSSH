@@ -555,6 +555,10 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     openHost: teamOptions.openHost,
   });
   const orbitAI = require("./orbitCloudAI.cjs").registerOrbitAI(ipcMain, fetchCloud, teamOptions);
+  require("./orbitLiveSync.cjs").registerLiveSync(ipcMain, teamOptions, url =>
+    require("./httpNetworkProxyAgent.cjs").resolveOutboundHttpAgent(url, {
+      session: electronModuleRef?.session?.defaultSession,
+    }));
   const teamSenders = new WeakSet();
   teamOptions.subscribeLock?.((state) => {
     if (state.locked) teams.lockAll();
@@ -575,6 +579,14 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     }
     return teams.run(sender.id, token, command);
   });
+  ipcMain.handle("netcatty:cloudSync:orbit:history", async ({ sender, senderFrame }, token, revision) => {
+    const allowed = () => senderFrame && !sender.isDestroyed() && senderFrame === sender.mainFrame &&
+      teamOptions.isTrustedWindow?.(sender, senderFrame.url) && !teamOptions.isLocked?.();
+    if (!allowed()) throw new Error("Backup access denied");
+    const result = await orbitBackupTransport.history(token, revision);
+    if (!allowed()) throw new Error("Backup access denied");
+    return result;
+  });
   ipcMain.handle("netcatty:cloudSync:orbit:login", (_event, input) => {
     const storage = electronModuleRef?.safeStorage;
     const insecureLinuxStorage = process.platform === "linux" && storage?.getSelectedStorageBackend?.() === "basic_text";
@@ -584,6 +596,11 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     return orbitCloudAuth.login(input);
   });
   ipcMain.handle("netcatty:cloudSync:orbit:verify", (_event, input) => orbitCloudAuth.verify(input));
+  ipcMain.handle("netcatty:cloudSync:orbit:devices", ({ sender, senderFrame }, token) => {
+    if (!senderFrame || senderFrame !== sender?.mainFrame || !teamOptions.isTrustedWindow?.(sender, senderFrame.url)
+      || teamOptions.isLocked?.()) throw new Error("SESSION_EXPIRED");
+    return orbitCloudAuth.devices(token);
+  });
   ipcMain.handle("netcatty:cloudSync:orbit:account", (_event, token) => orbitCloudAuth.account(token));
   ipcMain.handle("netcatty:cloudSync:orbit:logout", (_event, token) => {
     teams.lockAll();

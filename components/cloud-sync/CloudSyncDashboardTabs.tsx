@@ -30,6 +30,7 @@ import { GoogleDriveIcon, OneDriveIcon, ProviderCard, Toggle } from './CloudSync
 import { LocalBackupsPanel } from './CloudSyncLocalBackupsPanel';
 import type { RestoreBarrierScope } from '../../application/localVaultBackups';
 import { ConvergentSyncPanel } from './ConvergentSyncPanel';
+import { OrbitSyncSummary } from './OrbitSyncSummary';
 import { OrbitTeamsPanel } from './OrbitTeamsPanel';
 import { SettingsAnchor } from '../settings/settings-ui';
 
@@ -608,22 +609,10 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
                 </TabsContent>
 
                 <TabsContent value="status" className="space-y-4">
-                    {(!orbit || canUpload) && <ConvergentSyncPanel
-                        t={t}
-                        resolvedLocale={resolvedLocale}
-                        config={convergentConfig}
-                        preview={convergentPreview}
-                        busy={convergentBusy}
-                        error={convergentError}
-                        conflicts={convergentConflicts}
-                        onToggle={onToggleConvergent}
-                        onConfirmMigration={onConfirmConvergentMigration}
-                        onCancelMigration={onCancelConvergentMigration}
-                        onResolveConflict={onResolveConvergentConflict}
-                        onDowngrade={onDowngradeConvergent}
-                    />}
-
-                    {(!orbit || canUpload) && <SettingsAnchor anchorId="sync-auto-sync" className="p-4 rounded-lg border bg-card">
+                    {orbit && canUpload && teamToken && <SettingsAnchor anchorId="sync-auto-sync">
+                        <OrbitSyncSummary token={teamToken} sync={sync} onRestore={openOrbitRestore} />
+                    </SettingsAnchor>}
+                    {!orbit && <SettingsAnchor anchorId="sync-auto-sync" className="p-4 rounded-lg border bg-card">
                         <div className="flex items-center justify-between">
                             <div>
                                 <div className="text-sm font-medium">{t('cloudSync.autoSync.title')}</div>
@@ -638,6 +627,53 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
                             />
                         </div>
                     </SettingsAnchor>}
+
+                    <SettingsAnchor anchorId="sync-ai-sessions" className="p-4 rounded-lg border bg-card">
+                        <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                                <div className="text-sm font-medium">{t('cloudSync.aiSessions.title')}</div>
+                                <div className="text-xs text-muted-foreground mt-1">
+                                    {t('cloudSync.aiSessions.desc')}
+                                    {' '}{t('cloudSync.aiSessions.compatibility')}
+                                </div>
+                            </div>
+                            <Switch
+                                aria-label={t('cloudSync.aiSessions.title')}
+                                checked={sync.aiSessionsSyncEnabled}
+                                disabled={aiSessionsSyncBusy}
+                                onCheckedChange={(enabled) => {
+                                    setAiSessionsSyncBusy(true);
+                                    void sync.setAiSessionsSyncEnabled(enabled).catch(() => {
+                                        toast.error(t('cloudSync.aiSessions.enableFailed'));
+                                    }).finally(() => setAiSessionsSyncBusy(false));
+                                }}
+                            />
+                        </div>
+                    </SettingsAnchor>
+
+                    {(!orbit || canUpload) && <details className="group rounded-lg border bg-card p-4"
+                        open={!!convergentConflicts.length || !!convergentPreview || !!convergentError || undefined}>
+                        <summary className="cursor-pointer text-sm font-medium">
+                            {t('cloudSync.live.advanced')}
+                            {convergentConflicts.length > 0 && <span className="ml-2 text-amber-600">
+                              {t('cloudSync.convergent.conflicts.title', { count: convergentConflicts.length })}
+                            </span>}
+                        </summary>
+                        <div className="mt-4 space-y-4">
+                    {(!orbit || canUpload) && <ConvergentSyncPanel orbit={orbit}
+                        t={t}
+                        resolvedLocale={resolvedLocale}
+                        config={convergentConfig}
+                        preview={convergentPreview}
+                        busy={convergentBusy}
+                        error={convergentError}
+                        conflicts={convergentConflicts}
+                        onToggle={onToggleConvergent}
+                        onConfirmMigration={onConfirmConvergentMigration}
+                        onCancelMigration={onCancelConvergentMigration}
+                        onResolveConflict={onResolveConvergentConflict}
+                        onDowngrade={onDowngradeConvergent}
+                    />}
 
                     <SettingsAnchor anchorId="sync-strategy" className="p-4 rounded-lg border bg-card space-y-3">
                         <div>
@@ -697,29 +733,6 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
                                 </SelectItem>
                             </SelectContent>
                         </Select>
-                    </SettingsAnchor>
-
-                    <SettingsAnchor anchorId="sync-ai-sessions" className="p-4 rounded-lg border bg-card">
-                        <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0">
-                                <div className="text-sm font-medium">{t('cloudSync.aiSessions.title')}</div>
-                                <div className="text-xs text-muted-foreground mt-1">
-                                    {t('cloudSync.aiSessions.desc')}
-                                    {' '}{t('cloudSync.aiSessions.compatibility')}
-                                </div>
-                            </div>
-                            <Switch
-                                aria-label={t('cloudSync.aiSessions.title')}
-                                checked={sync.aiSessionsSyncEnabled}
-                                disabled={aiSessionsSyncBusy}
-                                onCheckedChange={(enabled) => {
-                                    setAiSessionsSyncBusy(true);
-                                    void sync.setAiSessionsSyncEnabled(enabled).catch(() => {
-                                        toast.error(t('cloudSync.aiSessions.enableFailed'));
-                                    }).finally(() => setAiSessionsSyncBusy(false));
-                                }}
-                            />
-                        </div>
                     </SettingsAnchor>
 
                     {sync.hasAnyConnectedProvider && (
@@ -794,6 +807,9 @@ export const CloudSyncDashboardTabs: React.FC<CloudSyncDashboardTabsProps> = ({
                             )}
                         </div>
                     )}
+
+                        </div>
+                    </details>}
 
                     <SettingsAnchor anchorId="sync-local-backups">
                     <div ref={localBackupsRef}>

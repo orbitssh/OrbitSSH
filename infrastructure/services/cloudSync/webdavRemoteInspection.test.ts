@@ -234,3 +234,12 @@ test('Orbit merge reads revalidate encrypted bytes and uploads still read back f
   assert.deepEqual(await h.adapter.download(), h.remote.file);
   assert.equal(h.bodyGets(), 3);
 });
+
+test('Orbit inspection distinguishes an absent backup from an unchanged ETag', async (t) => {
+  const h = await setup(t, true);
+  await h.commit((await h.inspect()).remoteFile!);
+  assert.equal((await h.inspect()).remoteMissing, undefined);
+  h.remote.etag = undefined;
+  Object.assign(h.remote, { file: null });
+  assert.equal((await h.inspect()).remoteMissing, true);
+});
