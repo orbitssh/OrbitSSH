@@ -134,3 +134,17 @@ test("decrypt returns ciphertext unchanged when safeStorage cannot decrypt", () 
   const stale = completeCiphertextPlaceholder("stale");
   assert.equal(decryptCredentialValue(stale, storage), stale);
 });
+
+test("strict credential storage rejects Linux fallback or unknown backend without changing legacy behavior", () => {
+  const {isCredentialProtectionAvailable} = require("./credentialBridge.cjs");
+  for (const type of ["basic_text","unknown",undefined]) {
+    const storage = {isEncryptionAvailable: () => true, getSelectedStorageBackend: () => type};
+    assert.equal(isCredentialProtectionAvailable(storage, true, "linux"), false);
+    assert.equal(isCredentialProtectionAvailable(storage, false, "linux"), true);
+  }
+  for (const type of ["gnome_libsecret","kwallet","kwallet5","kwallet6"]) {
+    assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable:()=>true, getSelectedStorageBackend:()=>type}, true, "linux"),true);
+  }
+  assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable:()=>true}, true, "darwin"),true);
+  assert.equal(isCredentialProtectionAvailable({}, true, "win32"),false);
+});

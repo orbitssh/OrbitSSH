@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { confirmHostPersistence } from './hostPersistenceReceipt';
+import { saveHostEditorDraft } from '../../domain/hostEditorMerge';
 import { upsertHostById } from '../../domain/host';
 import type { Host } from '../../types';
 
@@ -11,7 +13,9 @@ export type WorkSurfaceHostEditorTarget =
 
 interface UseWorkSurfaceHostEditorOptions {
   hosts: Host[];
-  onUpdateHosts: (hosts: Host[]) => void;
+  onUpdateHosts: (update: (hosts: Host[]) => Host[]) => unknown;
+  readPersistedHosts: () => Promise<Host[]>;
+  onFailure: () => void;
   onSaved?: (mode: WorkSurfaceHostEditorMode) => void;
 }
 
@@ -106,10 +110,13 @@ export function saveWorkSurfaceHostDraft(
 export function useWorkSurfaceHostEditor({
   hosts,
   onUpdateHosts,
+  readPersistedHosts,
+  onFailure,
   onSaved,
 }: UseWorkSurfaceHostEditorOptions) {
   const [target, setTarget] = useState<WorkSurfaceHostEditorTarget | null>(null);
   const requestIdRef = useRef(0);
+  const saving = useRef(false);
 
   const nextRequestId = useCallback(() => {
     requestIdRef.current += 1;
@@ -132,22 +139,26 @@ export function useWorkSurfaceHostEditor({
     setTarget(null);
   }, []);
 
-  const save = useCallback((draft: Host) => {
-    if (!target) return;
-    let saved = false;
-    onUpdateHosts((prevHosts) => {
-      const nextHosts = saveWorkSurfaceHostDraft(prevHosts, target, draft);
-      if (!nextHosts) return prevHosts;
-      saved = true;
-      return nextHosts;
-    });
-    if (!saved) {
-      close();
-      return;
-    }
-    onSaved?.(target.mode);
-    close();
-  }, [close, onSaved, onUpdateHosts, target]);
+  const save = useCallback(async (draft: Host): Promise<boolean> => {
+    if (!target || saving.current) return false;
+    saving.current = true;
+    try {
+      const captured: { host?: Host } = {};
+      const result = await onUpdateHosts(prev => {
+        const next = saveHostEditorDraft(prev, target.mode === 'edit' ? target.openedHost : null, draft);
+        if (next.status === 'saved') captured.host = next.hosts.find(host => host.id === draft.id);
+        return next.hosts;
+      });
+      if (!await confirmHostPersistence(result, captured.host, readPersistedHosts)) {
+        onFailure(); return false;
+      }
+      onSaved?.(target.mode);
+      setTarget(current => current?.requestId === target.requestId ? null : current);
+      return true;
+    } catch {
+      onFailure(); return false;
+    } finally { saving.current = false; }
+  }, [onFailure, onSaved, onUpdateHosts, readPersistedHosts, target]);
 
   useEffect(() => {
     if (shouldCloseDeletedWorkSurfaceHost(hosts, target)) {

@@ -1441,6 +1441,7 @@ function createPreloadApi(ctx) {
     ipcRenderer.on("netcatty:settings:changed", handler);
     return () => ipcRenderer.removeListener("netcatty:settings:changed", handler);
   },
+  canUseServerOperations: () => ipcRenderer.invoke("orbitssh:serverOperations:available"),
   getAppLockRuntimeState: () => ipcRenderer.invoke("netcatty:appLock:getRuntimeState"),
   getAppLockSettings: () => ipcRenderer.invoke("netcatty:appLock:getSettings"),
   getAppLockWorkspaceAvailable: () => ipcRenderer.invoke("netcatty:appLock:workspaceAvailable"),
@@ -2113,6 +2114,7 @@ function createPreloadApi(ctx) {
 
   // Credential encryption (field-level safeStorage)
   credentialsAvailable: () => ipcRenderer.invoke("netcatty:credentials:available"),
+  credentialsSecureBackendAvailable: () => ipcRenderer.invoke("netcatty:credentials:secureBackendAvailable"),
   credentialsEncrypt: (plaintext) => ipcRenderer.invoke("netcatty:credentials:encrypt", plaintext),
   credentialsDecrypt: (value) => ipcRenderer.invoke("netcatty:credentials:decrypt", value),
   previewTotp: (payload) => ipcRenderer.invoke("netcatty:totp:preview", payload),

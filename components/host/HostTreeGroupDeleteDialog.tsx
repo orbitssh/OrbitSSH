@@ -20,7 +20,7 @@ import {
 type HostTreeGroupDeleteDialogProps = {
   managedGroupPaths?: Set<string>;
   managedFilesByGroupPath?: Map<string, string[]>;
-  onConfirmDelete: (groupPath: string, deleteHosts: boolean) => void | Promise<void>;
+  onConfirmDelete: (groupPath: string, deleteHosts: boolean) => void | Promise<void | boolean>;
 };
 
 export const HostTreeGroupDeleteDialog: React.FC<HostTreeGroupDeleteDialogProps> = ({
@@ -124,7 +124,7 @@ export const HostTreeGroupDeleteDialog: React.FC<HostTreeGroupDeleteDialogProps>
             onClick={async () => {
               if (!targetPath) return;
               try {
-                await onConfirmDelete(targetPath, isManaged || deleteHosts);
+                if (await onConfirmDelete(targetPath, isManaged || deleteHosts) === false) return;
               } catch (error) {
                 toast.error(error instanceof VaultGroupDeletionConfirmationChangedError
                   ? t('vault.groups.deleteDialog.sourcesChanged')

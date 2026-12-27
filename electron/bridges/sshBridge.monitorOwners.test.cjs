@@ -34,9 +34,12 @@ test("direct IPC owner teardown releases only closed windows' monitoring demand 
     password: "fixture-only",
     useSshAgent: false,
     agentForwarding: false,
-    verifyHostKeys: false,
+    verifyHostKeys: true,
   };
+  const pin = {hostname:options.hostname,port:22,keyType:"ssh-ed25519",fingerprint:"synthetic-pin"};
+  options.knownHosts = [pin];
   const conn = new EventEmitter();
+  require("./sshBridge/fleetTransport.cjs").noteAcceptedKeys(conn,[pin]);
   conn._sock = { destroyed: false };
   conn.end = () => {};
   conn.exec = (_command, callback) =>
@@ -101,9 +104,12 @@ test("starting monitoring publishes latency even when SSH keepalives are disable
     username: "fixture",
     password: "fixture-only",
     keepaliveInterval: 0,
-    verifyHostKeys: false,
+    verifyHostKeys: true,
   };
+  const pin = {hostname:options.hostname,port:22,keyType:"ssh-ed25519",fingerprint:"synthetic-pin"};
+  options.knownHosts = [pin];
   const conn = new EventEmitter();
+  require("./sshBridge/fleetTransport.cjs").noteAcceptedKeys(conn,[pin]);
   conn._sock = { destroyed: false };
   conn.config = { keepaliveInterval: 0 };
   conn.end = () => {};
@@ -193,4 +199,19 @@ test("worker IPC netcatty:monitor:update triggers main-process ensureMacLocalNet
   assert.equal(forwarded[0].channel, "netcatty:monitor:update");
   assert.equal(forwarded[0].payload[0].hosts[0].options._macLocalNetworkMainProbed, true);
   assert.equal(forwarded[0].payload[0].hosts[1].probe._macLocalNetworkMainProbed, true);
+});
+
+test("leaving, locking or destroying a window cancels delayed preflight before it can start a worker",async()=>{
+ for(const reason of ['leave','lock','destroy']){
+  const calls=[],handlers=new Map();let allowed=true,finish,cancelPreflight;
+  bridge.registerHandlers({handle:(c,h)=>handlers.set(c,h),on(){}},{canUseServerOperations:()=>allowed,onMonitorStop:f=>{cancelPreflight=f;},
+   ensureMacLocalNetworkAccess:()=>new Promise(resolve=>{finish=resolve;}),
+   terminalWorkerManager:{isRunning:()=>false,request:async(c,p)=>{calls.push([c,p]);return {};}}});
+  const e=event(99),update=handlers.get('netcatty:monitor:update'),d=[{id:'fleet',hosts:[{id:'h',options:{hostname:'fixture.invalid'}}]}];
+  const pending=update(e,d);
+  if(reason==='leave')await update(e,[]);
+  if(reason==='lock'){allowed=false;cancelPreflight();assert.throws(()=>update(e,d),/unavailable/);}
+  if(reason==='destroy')e.sender.emit('destroyed');
+  finish();await pending;assert.equal(calls.length,0);
+ }
 });

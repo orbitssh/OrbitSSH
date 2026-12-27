@@ -945,3 +945,19 @@ test("buildPreview counts AI sessions and settings alongside vault data", () => 
   assert.equal(bare.aiSessionCount, 0);
   assert.equal(bare.settingCount, 0);
 });
+
+test("local billing is a protected same-device sidecar; portable payload, preview and cloud data never include it", async (t) => {
+  const dir = createTempRoot(), service = createService(dir);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const payload = samplePayload();
+  const ciphertext = (i) => "enc:v1:" + Buffer.from("v10" + String(i).padStart(32, "0")).toString("base64");
+  const a = await service.createBackup({payload, billingCiphertext: ciphertext(1)});
+  assert.equal((await service.createBackup({payload, billingCiphertext: ciphertext(1)})).created, false);
+  const b = await service.createBackup({payload, billingCiphertext: ciphertext(2)});
+  assert.equal(b.created, true);
+  const local = await service.readBackup({id: a.backup.id});
+  assert.equal(local.billingCiphertext, ciphertext(1));
+  assert.deepEqual(local.payload, payload);
+  assert.equal(JSON.stringify(await service.listBackups()).includes(ciphertext(1)), false);
+  await assert.rejects(service.createBackup({payload, billingCiphertext:"private plaintext"}), /Invalid encrypted/);
+});

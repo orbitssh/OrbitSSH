@@ -156,6 +156,13 @@ function decryptCredentialValue(value, storage = safeStorage) {
   }
 }
 
+/** Strict consumers must reject Linux's fallback cipher with a public hardcoded key. */
+function isCredentialProtectionAvailable(storage, requireSecureBackend = false, platform = process.platform) {
+  if (!storage?.isEncryptionAvailable?.()) return false;
+  if (!requireSecureBackend || platform !== "linux") return true;
+  return ["gnome_libsecret", "kwallet", "kwallet5", "kwallet6"].includes(storage.getSelectedStorageBackend?.());
+}
+
 /**
  * Register IPC handlers for credential encryption/decryption
  * @param {Electron.IpcMain} ipcMain
@@ -166,6 +173,11 @@ function registerHandlers(ipcMain, electronModule) {
 
   ipcMain.handle("netcatty:credentials:available", () => {
     return Boolean(safeStorage?.isEncryptionAvailable?.());
+  });
+  // New channel: a renderer paired with an older preload/main must fail closed, not
+  // have an old handler silently ignore a "strict" argument and allow basic_text.
+  ipcMain.handle("netcatty:credentials:secureBackendAvailable", () => {
+    return isCredentialProtectionAvailable(safeStorage, true);
   });
 
   ipcMain.handle("netcatty:credentials:encrypt", (_event, plaintext) => {
@@ -184,5 +196,6 @@ module.exports = {
   looksLikeEncryptedCredential,
   encryptCredentialValue,
   decryptCredentialValue,
+  isCredentialProtectionAvailable,
   registerHandlers,
 };

@@ -1,4 +1,4 @@
-export const MONITOR_INTERVALS = [1, 2, 3, 5, 10, 30, 60] as const;
+export const MONITOR_INTERVALS = [1, 2, 3, 5, 10, 15, 30, 60] as const;
 export const DEFAULT_MONITOR_INTERVAL = 5;
 
 /** Portable configuration only. Never add samples, connection state or errors here. */

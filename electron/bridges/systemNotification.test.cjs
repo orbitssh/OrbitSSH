@@ -159,3 +159,23 @@ test("registerSystemNotificationHandlers exposes the IPC channel", async () => {
   assert.equal(shown[0].title, "Codex");
   assert.equal(shown[0].body, "Turn complete");
 });
+
+test("private notifications check live personal-workspace access at dispatch, failing closed", async () => {
+  let displayed = 0;
+  class FakeNotification {
+    static isSupported() { return true; }
+    on() {}
+    show() { displayed++; }
+  }
+  for (const canUseServerOperations of [undefined, () => false, () => true]) {
+    let show;
+    registerSystemNotificationHandlers({handle: (_channel, handler) => { show = handler; }}, {
+      electronModule: { Notification: FakeNotification },
+      BrowserWindow: {},
+      canUseServerOperations,
+    });
+    const result = await show({}, { title: "OrbitSSH", body: "Reminder", requireUnlocked: true });
+    assert.equal(result.shown, canUseServerOperations?.() === true);
+  }
+  assert.equal(displayed, 1);
+});

@@ -214,6 +214,8 @@ test('VaultNavSidebar supports drag-and-drop reorder (expanded + collapsed), sho
     // 1. Initial order includes built-ins (without retired built-in monitor) + plugin pages.
     assert.deepEqual(getVisibleOrder(), [
       'hosts',
+      'server-billing',
+      'server-monitor',
       'keys',
       'proxies',
       'port',
@@ -251,7 +253,7 @@ test('VaultNavSidebar supports drag-and-drop reorder (expanded + collapsed), sho
       keysItem.dispatchEvent(createDragEvent(dom.window, 'drop', { clientY: 45, dataTransfer: dt }));
       monitorItem.dispatchEvent(createDragEvent(dom.window, 'dragend', { dataTransfer: dt }));
     });
-    assert.equal(getVisibleOrder()[1], MONITOR_PLUGIN, 'Monitor plugin moved right after Hosts');
+    assert.equal(getVisibleOrder()[3], MONITOR_PLUGIN, 'Monitor plugin moved before Keychain');
     assert.equal(document.querySelector('[data-vault-nav-drop-indicator]'), null, 'drop indicator clears after drop');
 
     // 3. Collapsed mode also supports drag-and-drop ('after' target midpoint).
@@ -322,7 +324,7 @@ test('VaultNavSidebar supports drag-and-drop reorder (expanded + collapsed), sho
       await settle();
     });
     assert.equal(getVisibleOrder().includes(DB_PLUGIN), false);
-    assert.equal(getVisibleOrder()[1], MONITOR_PLUGIN);
+    assert.equal(getVisibleOrder()[3], MONITOR_PLUGIN);
 
     // 6. Reset to default restores Logs visibility and default order.
     const resetBtn = document.querySelector<HTMLButtonElement>('[data-vault-nav-reset="true"]')!;
@@ -333,6 +335,8 @@ test('VaultNavSidebar supports drag-and-drop reorder (expanded + collapsed), sho
     });
     assert.deepEqual(getVisibleOrder(), [
       'hosts',
+      'server-billing',
+      'server-monitor',
       'keys',
       'proxies',
       'port',

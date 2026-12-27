@@ -18,6 +18,7 @@ import { MultilinePasteConfirmHost } from './components/terminal/MultilinePasteC
 import { useExternalMcpGrantPersister } from './components/ai/useExternalMcpGrantPersister';
 import { setupMcpApprovalBridge } from './infrastructure/ai/shared/approvalGate';
 import { setupCodexAppServerInteractionBridge } from './infrastructure/ai/shared/codexAppServerInteractions';
+import { ServerOperationsProvider } from './application/state/serverOperationsScope';
 import { AppShell } from './application/app/AppShell';
 import { AppLocalStateProvider } from './application/app/AppLocalState';
 import { AppSideEffects } from './application/app/AppSideEffects';
@@ -99,7 +100,7 @@ function AppWithProviders({ settings, appLock }: { settings: SettingsState; appL
               <MultilinePasteConfirmHost />
               <VaultPublisher>
                 <SessionPublisher persistSessionRestore={!isPeerSessionWindow}>
-                  <App />
+                  <ServerOperationsProvider><App /></ServerOperationsProvider>
                   <PluginHostActionHost />
                 </SessionPublisher>
               </VaultPublisher>

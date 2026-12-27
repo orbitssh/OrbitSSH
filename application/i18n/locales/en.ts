@@ -1,3 +1,4 @@
+import { serverOperationsMessages } from './en/serverOperations';
 import { enMonitorMessages } from './en/monitor';
 import type { Messages } from './types';
 import { enCoreMessages } from './en/core';
@@ -10,6 +11,7 @@ import { enScriptsMessages } from './en/scripts';
 export type { Messages } from './types';
 
 const en: Messages = {
+  ...serverOperationsMessages,
   ...enMonitorMessages,
   ...enCoreMessages,
   ...enVaultMessages,

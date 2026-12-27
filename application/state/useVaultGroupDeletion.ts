@@ -69,8 +69,15 @@ export function useVaultGroupDeletion({
     paths: Iterable<string>,
     deleteHosts: boolean = false,
     additionallyDeletedHostIds: ReadonlySet<string> = new Set(),
+    confirmedHostIds?: ReadonlySet<string>,
   ) => {
     const selectedPaths = [...paths];
+    const assertConfirmedHosts = (current: Host[], retained: Host[]) => {
+      if (!confirmedHostIds) return;
+      const ids = new Set(retained.map(host => host.id));
+      const removed = current.filter(host => !ids.has(host.id) || additionallyDeletedHostIds.has(host.id));
+      if (removed.length !== confirmedHostIds.size || removed.some(host => !confirmedHostIds.has(host.id))) throw new VaultGroupDeletionConfirmationChangedError();
+    };
     // Bind confirmation to the sources rendered with this callback, not the
     // latest persisted snapshot (which reads and retries update independently).
     const confirmedFiles = new Set(buildVaultGroupDeletion({
@@ -98,6 +105,7 @@ export function useVaultGroupDeletion({
             deleteHosts,
             ...latestRef.current,
           });
+          assertConfirmedHosts(latestHosts, deletion.hosts);
           if (deletion.selectedRoots.length === 0) {
             return { status: "empty" as const };
           }
@@ -156,6 +164,7 @@ export function useVaultGroupDeletion({
               )) {
                 throw RETRY_VAULT_GROUP_DELETION;
               }
+              assertConfirmedHosts(current.hosts, currentDeletion.hosts);
               const nextTransactionHosts = currentDeletion.hosts.filter(
                 (host) => !additionallyDeletedHostIds.has(host.id),
               );

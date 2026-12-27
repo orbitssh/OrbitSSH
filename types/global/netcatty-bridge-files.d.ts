@@ -166,6 +166,8 @@ declare global {
       dedupeKey?: string;
       /** Show only when no Netcatty window is focused. */
       whenUnfocused?: boolean;
+      /** Refuse the OS notification unless personal operations are allowed at delivery time. */
+      requireUnlocked?: boolean;
     }): Promise<{ shown: boolean; reason?: string }>;
     setExternalMcpApprovalAlertMode?(payload: {
       mode: 'off' | 'unfocused' | 'always';
@@ -179,6 +181,7 @@ declare global {
 
     // Credential encryption (field-level safeStorage for sensitive data at rest)
     credentialsAvailable?(): Promise<boolean>;
+    credentialsSecureBackendAvailable?(): Promise<boolean>;
     credentialsEncrypt?(plaintext: string): Promise<string>;
     credentialsDecrypt?(value: string): Promise<string>;
     previewTotp?(payload: { text?: string; uri?: string }): Promise<{

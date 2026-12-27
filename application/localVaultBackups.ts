@@ -5,6 +5,7 @@ import {
   STORAGE_KEY_VAULT_APPLY_IN_PROGRESS,
   STORAGE_KEY_VAULT_RESTORE_IN_PROGRESS_UNTIL,
 } from '../infrastructure/config/storageKeys';
+import { serverBillingStore } from '../infrastructure/persistence/serverBillingStore';
 import { localStorageAdapter } from '../infrastructure/persistence/localStorageAdapter';
 import { getCloudSyncManager } from '../infrastructure/services/CloudSyncManager';
 import { netcattyBridge } from '../infrastructure/services/netcattyBridge';
@@ -64,6 +65,8 @@ export interface LocalVaultBackupPreview {
 }
 
 export interface LocalVaultBackupDetails {
+  /** Device-local sibling of payload. Never pass to a portable payload importer. */
+  billingCiphertext?: string;
   backup: LocalVaultBackupPreview;
   payload: SyncPayload;
 }
@@ -152,7 +155,8 @@ export async function createLocalVaultBackup(
   // must treat `null` as "no safety net this time" and continue — blocking
   // the user's flow on a missing backup would be worse than allowing the
   // apply to proceed without one.
-  if (!hasMeaningfulSyncData(payload)) {
+  const billingCiphertext = serverBillingStore.backupCiphertext();
+  if (!hasMeaningfulSyncData(payload) && billingCiphertext === undefined) {
     return null;
   }
 
@@ -163,6 +167,7 @@ export async function createLocalVaultBackup(
 
   try {
     const result = await bridge.createVaultBackup({
+      ...(billingCiphertext === undefined ? {} : {billingCiphertext}),
       payload,
       reason: options.reason,
       // Default to the live cloud-sync version so every new backup carries
@@ -222,7 +227,8 @@ export class ProtectiveBackupUnavailableError extends Error {
 export async function createRequiredProtectiveLocalVaultBackup(
   payload: SyncPayload,
 ): Promise<LocalVaultBackupPreview | null> {
-  if (!hasMeaningfulSyncData(payload)) {
+  const billingCiphertext = serverBillingStore.backupCiphertext();
+  if (!hasMeaningfulSyncData(payload) && billingCiphertext === undefined) {
     // Nothing to protect — an empty-vault backup would produce a
     // useless record, not a safety net.
     return null;
@@ -237,6 +243,7 @@ export async function createRequiredProtectiveLocalVaultBackup(
 
   try {
     const result = await bridge.createVaultBackup({
+      ...(billingCiphertext === undefined ? {} : {billingCiphertext}),
       payload,
       reason: 'before_restore',
       maxCount: getLocalVaultBackupMaxCount(),
@@ -582,7 +589,9 @@ export async function ensureVersionChangeBackup(
   }
 
   let backup: LocalVaultBackupPreview | null = null;
-  const payloadIsMeaningful = hasMeaningfulSyncData(payload);
+  // Even with no SSH hosts remaining, retained or archived bills may be the
+  // only meaningful local data. A version change still needs a safety copy.
+  const payloadIsMeaningful = hasMeaningfulSyncData(payload) || serverBillingStore.backupCiphertext() !== undefined;
   if (payloadIsMeaningful) {
     backup = await createLocalVaultBackup(payload, {
       reason: 'app_version_change',

@@ -393,3 +393,28 @@ test('an accidentally detached nested helper cannot outlive the outer barrier', 
   }
   assert.equal(await isVaultRestoreInProgress(), false);
 });
+
+test('version-change backup protects billing-only workspace using a local-only sibling, not sync payload', async (t) => {
+  const { ensureVersionChangeBackup } = await import('./localVaultBackups');
+  const { STORAGE_KEY_SERVER_BILLING, STORAGE_KEY_LOCAL_VAULT_BACKUP_LAST_APP_VERSION } = await import('../infrastructure/config/storageKeys');
+  const sealed = 'enc:v1:' + Buffer.from('v10' + 'a'.repeat(32)).toString('base64');
+  localStorageValues.set(STORAGE_KEY_SERVER_BILLING, sealed);
+  localStorageValues.set(STORAGE_KEY_LOCAL_VAULT_BACKUP_LAST_APP_VERSION, '1.0.0');
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  let calls = 0;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    netcatty: { createVaultBackup: async (request: {payload: SyncPayload; billingCiphertext?: string}) => {
+      calls++;
+      assert.deepEqual(request.payload, emptyPayload());
+      assert.equal(request.billingCiphertext, sealed);
+      return {backup:{id:'billing-only-backup'}};
+    } },
+  } });
+  assert.equal((await ensureVersionChangeBackup(emptyPayload(), '1.0.1')).created, true);
+  assert.equal(calls,1);
+  assert.equal(localStorageValues.get(STORAGE_KEY_LOCAL_VAULT_BACKUP_LAST_APP_VERSION), '1.0.1');
+});

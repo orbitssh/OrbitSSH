@@ -6,6 +6,8 @@
 
 export type BuiltinVaultNavId =
   | 'hosts'
+  | 'server-billing'
+  | 'server-monitor'
   | 'keys'
   | 'proxies'
   | 'port'
@@ -51,6 +53,8 @@ export const PLUGIN_VAULT_NAV_PREFIX = 'plugin-vault:' as const;
 
 export const DEFAULT_BUILTIN_VAULT_NAV_ORDER: readonly BuiltinVaultNavId[] = [
   'hosts',
+  'server-billing',
+  'server-monitor',
   'keys',
   'proxies',
   'port',
@@ -210,6 +214,11 @@ export function normalizeVaultNavConfig(
     order.push(candidate);
   }
 
+  // Migrate existing sidebar preferences without reordering the old sections.
+  if (seenOrder.has('hosts') && !seenOrder.has('server-billing') && !seenOrder.has('server-monitor')) {
+    order.splice(order.indexOf('hosts') + 1, 0, 'server-billing', 'server-monitor');
+    seenOrder.add('server-billing'); seenOrder.add('server-monitor');
+  }
   // Append any missing built-ins in canonical order.
   for (const builtinId of DEFAULT_BUILTIN_VAULT_NAV_ORDER) {
     if (!seenOrder.has(builtinId)) {

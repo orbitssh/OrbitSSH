@@ -708,6 +708,7 @@ function getAppLockNativeWindowHandle() {
 
 const { createBridgeRegistrar } = require("./main/registerBridges.cjs");
 
+const { canUseServerOperations } = require("./main/serverOperationsAccess.cjs");
 const registerBridges = createBridgeRegistrar({
   electronModule,
   app,
@@ -755,6 +756,7 @@ const registerBridges = createBridgeRegistrar({
   getWindowManager,
   getVaultBackupBridge,
   getAppLockController: () => appLockController,
+  canUseServerOperations: () => canUseServerOperations(workspaceHandoff, appLockController?.getRuntimeState?.()),
   beforeOrbitBackup: () => workspaceProtectionCoordinator?.ensureCleared?.(),
   isPathInside,
 });

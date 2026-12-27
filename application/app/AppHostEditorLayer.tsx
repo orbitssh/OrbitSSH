@@ -4,6 +4,7 @@ import type { WorkSurfaceHostEditorTarget } from '../state/useWorkSurfaceHostEdi
 import type { EditorTabChrome } from '../state/editorTabStore';
 import type { LogView } from '../state/logViewState';
 import { useI18n } from '../i18n/I18nProvider';
+import { useServerOperationsScope } from "../state/serverOperationsScope";
 const HostDetailsPanel = lazy(() => import('../../components/HostDetailsPanel'));
 const LocalShellHostDetailsPanel = lazy(() => import('../../components/LocalShellHostDetailsPanel'));
 const SerialHostDetailsPanel = lazy(() => import('../../components/SerialHostDetailsPanel'));
@@ -90,7 +91,7 @@ interface AppHostEditorLayerProps {
   logViews?: readonly LogView[];
   orderedTabs?: readonly string[];
   editorTabs?: readonly EditorTabChrome[];
-  onSave: (host: Host) => void;
+  onSave: (host: Host) => Promise<boolean>;
   onCancel: () => void;
   onCreateGroup: (groupPath: string) => void;
   onImportOrReuseKey: (draft: Partial<SSHKey>) => SSHKey;
@@ -124,6 +125,7 @@ export const AppHostEditorLayer: React.FC<AppHostEditorLayerProps> = ({
   onUpdateHosts,
 }) => {
   const { t } = useI18n();
+  const { enabled: billingEnabled } = useServerOperationsScope();
   const derivedSurfaceVisible = useWorkSurfaceVisible({
     enabled: true,
     sessions,
@@ -190,6 +192,7 @@ export const AppHostEditorLayer: React.FC<AppHostEditorLayerProps> = ({
           />
         ) : (
           <HostDetailsPanel
+            billingEnabled={billingEnabled && (target.mode !== "edit" || !target.openedHost.ephemeral)}
             key={editorKey}
             initialData={target.mode === 'edit' ? target.openedHost : null}
             availableKeys={keys}

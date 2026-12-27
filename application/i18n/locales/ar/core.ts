@@ -1,6 +1,10 @@
 import type { Messages } from '../types';
 
 export const arCoreMessages: Messages = {
+  'billing.reminder.title': 'فواتير الخوادم',
+  'billing.reminder.inApp': 'لديك تجديدات خوادم تحتاج إلى المراجعة.',
+  'billing.reminder.open': 'عرض الفواتير',
+  'billing.reminder.privateBody': 'لديك تذكير في OrbitSSH.',
   "settings.plugins.github.install": "التثبيت من GitHub",
   "settings.plugins.github.description": "نزّل إصدار .ncpkg منشورًا، ثم راجع مصدره وأذوناته.",
   "settings.plugins.github.repository": "مستودع GitHub",

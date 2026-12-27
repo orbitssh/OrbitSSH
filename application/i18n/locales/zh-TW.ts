@@ -1,3 +1,4 @@
+import { serverOperationsMessages } from './zh-TW/serverOperations';
 import { zhTWOrbitMessages } from './zh-TW/orbit';
 import { zhTWMonitorMessages } from './zh-TW/monitor';
 import type { Messages } from './types';
@@ -11,6 +12,7 @@ import { zhTWScriptsMessages } from './zh-TW/scripts';
 export type { Messages } from './types';
 
 const zhTW: Messages = {
+  ...serverOperationsMessages,
   ...zhTWOrbitMessages,
   ...zhTWMonitorMessages,
   ...zhTWCoreMessages,

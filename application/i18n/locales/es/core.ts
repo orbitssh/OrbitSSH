@@ -1,6 +1,10 @@
 import type { Messages } from '../types';
 
 export const esCoreMessages: Messages = {
+  'billing.reminder.title': 'Facturación de servidores',
+  'billing.reminder.inApp': 'Tienes renovaciones de servidores pendientes de revisar.',
+  'billing.reminder.open': 'Ver facturas',
+  'billing.reminder.privateBody': 'Tienes un recordatorio en OrbitSSH.',
   "settings.plugins.github.install": "Instalar desde GitHub",
   "settings.plugins.github.description": "Descarga una versión .ncpkg publicada y revisa su origen y permisos.",
   "settings.plugins.github.repository": "Repositorio de GitHub",

@@ -51,6 +51,8 @@ test('normalizeVaultNavConfig handles null, corrupted, duplicate, legacy monitor
   assert.deepEqual(normalized.order, [
     'logs',
     'hosts',
+    'server-billing',
+    'server-monitor',
     DB_PLUGIN,
     'keys',
     'proxies',
@@ -83,7 +85,7 @@ test('cold start keeps saved plugin preferences while loading, and prunes uninst
   const afterLoad = reconcileVaultNavConfig(duringLoad, [MONITOR_PLUGIN], { pruneMissingPlugins: true });
   assert.equal(afterLoad.order.includes(DB_PLUGIN), false);
   assert.equal(afterLoad.hidden.includes(DB_PLUGIN), false);
-  assert.equal(afterLoad.order[1], MONITOR_PLUGIN, 'remaining plugin keeps its custom slot');
+  assert.equal(afterLoad.order[3], MONITOR_PLUGIN, 'remaining plugin keeps its slot relative to pre-existing items');
   assert.deepEqual(afterLoad.hidden, ['logs'], 'other hidden preferences remain intact');
 });
 
@@ -99,6 +101,8 @@ test('newly installed plugin appears automatically even when a custom order is s
   const reconciled = reconcileVaultNavConfig(saved, [MONITOR_PLUGIN]);
   assert.deepEqual(reconciled.order, [
     'hosts',
+    'server-billing',
+    'server-monitor',
     'notes',
     'keys',
     'proxies',
@@ -121,8 +125,8 @@ test('reorderVaultNavItems moves built-in and plugin items before or after targe
   );
 
   const movedMonitorUp = reorderVaultNavItems(base, MONITOR_PLUGIN, 'keys', 'before');
-  assert.equal(movedMonitorUp.order.indexOf(MONITOR_PLUGIN), 1);
-  assert.equal(movedMonitorUp.order.indexOf('keys'), 2);
+  assert.equal(movedMonitorUp.order.indexOf(MONITOR_PLUGIN), 3);
+  assert.equal(movedMonitorUp.order.indexOf('keys'), 4);
   assert.deepEqual(movedMonitorUp.hidden, ['knownhosts']);
 
   const movedHostsAfter = reorderVaultNavItems(movedMonitorUp, 'hosts', 'proxies', 'after');
@@ -138,14 +142,15 @@ test('reorderVaultNavItems moves built-in and plugin items before or after targe
 
 test('moveVaultNavItem swaps across active scope neighbors and ignores boundary moves', () => {
   const base = createDefaultVaultNavConfig([DB_PLUGIN]);
-  const hiddenKeys = setVaultNavItemVisibility(base, 'keys', false, [DB_PLUGIN]);
+  const withoutTools = setVaultNavItemVisibility(setVaultNavItemVisibility(base, 'server-monitor', false), 'server-billing', false);
+  const hiddenKeys = setVaultNavItemVisibility(withoutTools, 'keys', false, [DB_PLUGIN]);
   const visibleScope = getVisibleVaultNavIds(hiddenKeys, [DB_PLUGIN]);
 
   // Moving 'proxies' up within visible scope should jump over hidden 'keys' and swap with 'hosts'.
   const movedUp = moveVaultNavItem(hiddenKeys, 'proxies', 'up', visibleScope);
   assert.equal(movedUp.order[0], 'proxies');
-  assert.equal(movedUp.order[1], 'keys');
-  assert.equal(movedUp.order[2], 'hosts');
+  assert.equal(movedUp.order[3], 'keys');
+  assert.equal(movedUp.order[4], 'hosts');
 
   // Boundary no-ops
   assert.equal(moveVaultNavItem(movedUp, 'proxies', 'up', getVisibleVaultNavIds(movedUp, [DB_PLUGIN])), movedUp);

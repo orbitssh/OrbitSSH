@@ -1,4 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { ReceiptText, Gauge } from "lucide-react";
+import { confirmHostPersistence } from "../../application/state/hostPersistenceReceipt";
+import { ServerOperationsRoutes } from "./ServerOperationsRoutes";
 import { Combobox } from "../ui/combobox";
 import React, { useCallback, useRef } from "react";
 import { deleteVaultKey } from "../../application/defaultKeyPassphrases";
@@ -279,6 +282,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     ContextMenuTrigger,
     Copy,
     currentSection,
+    serverOperationsEnabled,
     pluginVault,
     vaultNavConfig,
     handleSelectVaultNavItem,
@@ -384,6 +388,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     newFolderName,
     newHostGroupPath,
     newHostProtocol,
+    setCurrentSection,
+    onConnect,
     onConnectRemoteDesktop,
     onConnectSerial,
     onCreateLocalTerminal,
@@ -396,6 +402,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     onUpdateCustomGroups,
     onUpdateGroupConfigs,
     onUpdateHosts,
+    onReadPersistedHosts,
     onUpdateIdentities,
     onUpdateKeys,
     onUpdateProxyProfiles,
@@ -550,7 +557,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
         toast.error(t("vault.hosts.editConflict"));
         return false;
       }
-      if (persistence === false || persistence === "failed" || persistence === "superseded") {
+      if (!await confirmHostPersistence(persistence, outcome.hosts.find(host => host.id === draft.id), onReadPersistedHosts)) {
         toast.error(t("vault.hosts.editSaveUnconfirmed"));
         return false;
       }
@@ -717,6 +724,10 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
         },
       ],
     ]);
+    if (serverOperationsEnabled) {
+      map.set("server-billing", { id:"server-billing", label:t("serverBilling.title"), icon:<ReceiptText size={16} />, locked:false });
+      map.set("server-monitor", { id:"server-monitor", label:t("vault.nav.serverMonitor"), icon:<Gauge size={16} />, locked:false });
+    }
     for (const page of pluginVault?.pages ?? []) {
       const fullLabel = `${page.title} — ${page.pluginName}`;
       map.set(page.key, {
@@ -749,6 +760,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
     NotebookText,
     Plug,
     pluginVault?.pages,
+    serverOperationsEnabled,
     pluginViewBadges,
     t,
   ]);
@@ -1564,6 +1576,11 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
               }}
             />
 
+            <ServerOperationsRoutes enabled={serverOperationsEnabled} section={currentSection} hosts={hosts}
+              onAdd={() => { setCurrentSection("hosts"); handleNewHost(); }}
+              onEdit={(host: Host) => { setCurrentSection("hosts"); handleEditHost(host); }}
+              onConnect={onConnect}
+            />
             {currentSection === "snippets" && (
               <LazyLoadBoundary name="Snippets" resetKey="snippets">
                 <Suspense fallback={<VaultSectionLoading />}>
@@ -1779,6 +1796,7 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
               <Suspense fallback={null}>
                 <HostDetailsPanel
                   key={editingHost?.id ?? `new-${newHostProtocol || "ssh"}`}
+                  billingEnabled={serverOperationsEnabled && !editingHost?.ephemeral}
                   initialData={editingHost}
                   initialProtocol={editingHost ? undefined : newHostProtocol}
                   availableKeys={keys}
@@ -2064,11 +2082,12 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                 if (pendingDeleteGroupPaths.length > 0) {
                   const isBulkDelete = bulkDeleteGroupPaths.length > 0;
                   try {
-                    await deleteGroupPaths(
+                    const deleted = await deleteGroupPaths(
                       pendingDeleteGroupPaths,
                       deleteGroupWithHosts,
                       isBulkDelete ? selectedHostIds : new globalThis.Set<string>(),
                     );
+                    if (!deleted) return;
                   } catch (error) {
                     toast.error(error instanceof VaultGroupDeletionConfirmationChangedError
                       ? t("vault.groups.deleteDialog.sourcesChanged")

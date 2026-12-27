@@ -874,3 +874,17 @@ test("standalone RDP/VNC probe mode runs outside SSH pool, enforces >=5s cadence
     f.service.dispose();
   }
 });
+
+test("a transient dial retries a still-demanded host with the 15s cadence",async()=>{
+ const c=conn();let n=0,ms;
+ const f=fixture({startConnection:async(_e,o)=>{if(++n===1)throw Object.assign(new Error(),{code:"ENETUNREACH"});return {transport:pool.createTransport({conn:c,endpoint:pool.buildConnectionReuseEndpoint(o)})};},
+ getStats:async ctx=>{ms=ctx._monitorIntervalMs;return {success:true};}});
+ f.service.reconcile(event(1),[{...demand(),interval:15}]);await until(()=>f.timers.length===1);f.timers[0].fn();
+ await until(()=>f.service.snapshot(event(1)).hosts.h.status==="live");assert.equal(ms,15000);assert.equal(n,2);f.service.dispose();
+});
+test("re-entry cannot retry rejected passwords, explicit retry in a shared demand can",async()=>{
+ let n=0;const f=fixture({canBorrow:()=>true,startConnection:async()=>{n++;throw Object.assign(new Error(),{code:'FLEET_LOGIN'});}});
+ const e=event(1),d=[demand()];f.service.reconcile(e,d);await until(()=>f.service.snapshot(e).hosts.h.status==='login');
+ f.service.reconcile(e,[]);f.service.reconcile(e,d);f.service.reconcile(event(2),d);await tick();assert.equal(n,1);
+ f.service.retry(e,'h');f.service.reconcile(e,d);await until(()=>n===2);f.service.dispose();
+});

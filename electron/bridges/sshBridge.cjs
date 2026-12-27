@@ -1495,7 +1495,12 @@ const getServerStats = (...args) => getSessionOpsApi().getServerStats(...args);
 const setSessionEncoding = (...args) => getSessionOpsApi().setSessionEncoding(...args);
 
 const { createMonitorService } = require("./monitorBridge.cjs");
-const monitorService = createMonitorService({ startConnection: startSSHSession, cancelConnection: cancelTestConnection, getStats: getStatsForContext,
+const fleetTransport = require("./sshBridge/fleetTransport.cjs");
+const monitorService = createMonitorService({
+  startConnection: (event, options) => fleetTransport.dialFleetTransport(event, options, { Client:getSsh2().Client, createProxySocket, buildAlgorithms }),
+  canBorrow: fleetTransport.canBorrow,
+  findVerifiedTerminal: options => fleetTransport.findActiveTerminal(sessions,options),
+  cancelConnection: () => {}, getStats:getStatsForContext,
   prepareOptions: (options) => require("./sshBridge/startSession.cjs").prepareAgentForwardingOptions(options, getAvailableForwardingAgentSocket),
 });
 const monitorHandlers = {
@@ -1548,6 +1553,9 @@ function registerHandlers(ipcMain, options = {}) {
   const terminalWorkerManager = options.terminalWorkerManager || null;
   const ensureMacLanAccess = options.ensureMacLocalNetworkAccess || ensureMacLocalNetworkAccess;
   const trackedMonitorOwners = new WeakSet();
+  const revisions = new Map();
+  const permitted = () => !options.canUseServerOperations || options.canUseServerOperations() === true;
+  options.onMonitorStop?.(() => revisions.clear());
   const isWorkerRunning = () => (
     terminalWorkerManager && typeof terminalWorkerManager.isRunning === "function"
       ? terminalWorkerManager.isRunning()
@@ -1556,14 +1564,22 @@ function registerHandlers(ipcMain, options = {}) {
   for (const [channel, handler] of Object.entries(monitorHandlers)) {
     ipcMain.handle(channel, (event, payload) => {
       const owner = event.sender.id;
+      let revision;
+      if (channel === "netcatty:monitor:update") { revision = Symbol(); revisions.set(owner,revision); }
+      else if (channel === "netcatty:monitor:stop-all") revisions.clear();
       if (typeof event.sender.once === "function" && !trackedMonitorOwners.has(event.sender)) {
         trackedMonitorOwners.add(event.sender);
         event.sender.once("destroyed", () => {
+          revisions.delete(owner);
           if (terminalWorkerManager) {
             if (!isWorkerRunning()) return;
             void terminalWorkerManager.request("netcatty:monitor:owner-close", owner, { webContentsId: owner }).catch(() => {});
           } else monitorService.removeOwner(owner);
         });
+      }
+      if (!permitted() && !(channel === "netcatty:monitor:update" && Array.isArray(payload) && !payload.length)
+          && channel !== "netcatty:monitor:stop-all" && channel !== "netcatty:monitor:owner-close") {
+        throw new Error("Monitoring is unavailable in this workspace");
       }
       if (terminalWorkerManager) {
         if (!isWorkerRunning()) {
@@ -1606,6 +1622,7 @@ function registerHandlers(ipcMain, options = {}) {
                 [...uniqueTargets.values()].map((target) => ensureMacLanAccess(target)),
               );
             }
+            if (revisions.get(owner) !== revision || !permitted()) return monitorService.snapshot(event);
             const workerPayload = payload.map((panel) => {
               if (!panel || !Array.isArray(panel.hosts)) return panel;
               return {

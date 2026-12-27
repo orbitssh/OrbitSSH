@@ -1,3 +1,4 @@
+import { serverOperationsMessages } from './ar/serverOperations';
 import { arOrbitMessages } from './ar/orbit';
 import { arMonitorMessages } from './ar/monitor';
 import type { Messages } from './types';
@@ -11,6 +12,7 @@ import { arScriptsMessages } from './ar/scripts';
 export type { Messages } from './types';
 
 const ar: Messages = {
+  ...serverOperationsMessages,
   ...arOrbitMessages,
   ...arMonitorMessages,
   ...arCoreMessages,

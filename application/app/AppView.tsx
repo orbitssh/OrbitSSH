@@ -402,10 +402,13 @@ function AppViewInner({ domains }: AppViewProps) {
       toast.success(t('terminal.layer.hostTree.hostSavedNextConnection'));
     }
   }, [t]);
+  const handleWorkSurfaceHostFailure = useCallback(() => { toast.error(t("vault.hosts.editSaveUnconfirmed")); }, [t]);
   const workSurfaceHostEditor = useWorkSurfaceHostEditor({
     hosts,
     onUpdateHosts: updateHosts,
     onSaved: handleWorkSurfaceHostSaved,
+    onFailure: handleWorkSurfaceHostFailure,
+    readPersistedHosts,
   });
   const openWorkSurfaceHostEdit = workSurfaceHostEditor.openEdit;
   const handleEditHostFromOverlay = useCallback((host: (typeof hosts)[number]) => {

@@ -1,6 +1,10 @@
 import type { Messages } from '../types';
 
 export const zhTWCoreMessages: Messages = {
+  'billing.reminder.title': '伺服器帳單',
+  'billing.reminder.inApp': '有伺服器帳單需要查看，請核對續費日期。',
+  'billing.reminder.open': '查看帳單',
+  'billing.reminder.privateBody': '你在 OrbitSSH 中有一則提醒。',
   "settings.plugins.github.install": "從 GitHub 安裝",
   "settings.plugins.github.description": "下載已發布的 .ncpkg 外掛套件，安裝前請審查來源與所需權限。",
   "settings.plugins.github.repository": "GitHub 儲存庫",

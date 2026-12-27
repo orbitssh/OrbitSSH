@@ -44,6 +44,9 @@ import { resolveHostDefaultLocalShell } from '../../domain/localShellHost';
 import { resolveGroupDefaults, applyGroupDefaults } from '../../domain/groupConfig';
 import { upsertKnownHost } from '../../domain/knownHosts';
 import { materializeHostProxyProfile } from '../../domain/proxyProfiles';
+import { useServerOperationsScope } from '../state/serverOperationsScope';
+import { useServerBilling } from '../state/useServerBilling';
+import { useServerBillingReminders } from '../state/useServerBillingReminders';
 import { useVaultHostDeletion } from '../state/useVaultHostDeletion';
 import { buildSshDeepLinkConnectionHost, buildSshDeepLinkEphemeralHost, buildSshDeepLinkEphemeralHostFromSaved, buildSshDeepLinkHostDraft, findSshDeepLinkHost, parseSshDeepLink } from '../../domain/sshDeepLink';
 import { buildTelnetDeepLinkConnectionHost, buildTelnetDeepLinkEphemeralHostFromSaved, buildTelnetDeepLinkOpenHost, findTelnetDeepLinkHost, materializeTelnetDeepLinkMatchHost, parseTelnetDeepLink } from '../../domain/telnetDeepLink';
@@ -126,6 +129,9 @@ const HOTKEY_DEBUG =
 
 export function AppSideEffects() {
   const settings = useAppSettingsRuntime();
+  const { enabled: billingEnabled, guardHostDeletion } = useServerOperationsScope();
+  const mainWindowBilling = billingEnabled && !window.location.hash.startsWith('#/session-window');
+  const billing = useServerBilling(mainWindowBilling);
   const { locked: appLockLocked } = useAppLockChrome();
   const { t } = useI18n();
   const pluginViewTabs = usePluginViewTabs();
@@ -1304,16 +1310,22 @@ export function AppSideEffects() {
     setDeleteHostConfirm({ hostId, name: target?.label || hostId });
   }, [hosts]);
 
+  const openServerBilling = useCallback(() => {
+    setNavigateToSection('server-billing');
+    setActiveTabId('vault');
+  }, [setActiveTabId]);
+  useServerBillingReminders({records: billing.records, enabled: mainWindowBilling && billing.ready && !billing.error, onOpenBilling: openServerBilling});
   const deleteVaultHosts = useVaultHostDeletion(commitVaultGroupMutation);
   const handleConfirmDeleteHost = useCallback(async () => {
     if (!deleteHostConfirm) return;
     try {
-      await deleteVaultHosts([deleteHostConfirm.hostId]);
+      const id = deleteHostConfirm.hostId;
       setDeleteHostConfirm(null);
+      await guardHostDeletion([id], () => deleteVaultHosts([id]));
     } catch {
       toast.error(t('common.error'));
     }
-  }, [deleteHostConfirm, deleteVaultHosts, t]);
+  }, [deleteHostConfirm, deleteVaultHosts, guardHostDeletion, t]);
 
   const handleCancelDeleteHost = useCallback(() => {
     setDeleteHostConfirm(null);

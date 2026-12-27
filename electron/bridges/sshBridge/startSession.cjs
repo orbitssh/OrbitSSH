@@ -2440,6 +2440,7 @@ function createStartSessionApi(ctx) {
               }
             }
 
+            require("./fleetTransport.cjs").noteAcceptedKeys(conn, acceptedHostKeys, options);
             sendProgress(totalHops, totalHops, targetProgressLabel, 'authenticated');
 
             if (testMode) {

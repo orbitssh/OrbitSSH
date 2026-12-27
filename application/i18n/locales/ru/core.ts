@@ -1,6 +1,10 @@
 import type { Messages } from '../types';
 
 export const ruCoreMessages: Messages = {
+  'billing.reminder.title': 'Счета за серверы',
+  'billing.reminder.inApp': 'Проверьте сроки продления серверов.',
+  'billing.reminder.open': 'Открыть счета',
+  'billing.reminder.privateBody': 'У вас есть напоминание в OrbitSSH.',
   "settings.plugins.github.install": "Установить из GitHub",
   "settings.plugins.github.description": "Загрузите опубликованный выпуск .ncpkg и проверьте источник и разрешения.",
   "settings.plugins.github.repository": "Репозиторий GitHub",

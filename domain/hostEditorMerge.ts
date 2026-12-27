@@ -1,4 +1,5 @@
 import type { Host } from "./models";
+import { sanitizeHost } from "./host";
 
 /** Host connection and auth are an atomic group: never mix a changed endpoint,
  * route or protocol with concurrently changed credentials. */
@@ -38,6 +39,11 @@ function equal(left: unknown, right: unknown): boolean {
     Object.hasOwn(a, key) ? a[key] : undefined,
     Object.hasOwn(b, key) ? b[key] : undefined,
   ));
+}
+
+/** Compare the actual persisted draft, not only its ID. Ignore vault-assigned order. */
+export function matchesPersistedHostDraft(expected: Host, saved: Host): boolean {
+  return equal(sanitizeHost({...expected, order:saved.order}), sanitizeHost(saved));
 }
 
 export type HostEditorSaveResult =

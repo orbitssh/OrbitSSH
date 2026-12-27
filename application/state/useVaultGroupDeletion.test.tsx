@@ -3,7 +3,7 @@ import test from "node:test";
 import React from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 
-import type { GroupConfig, ManagedSource } from "../../domain/models.ts";
+import type { GroupConfig, Host, ManagedSource } from "../../domain/models.ts";
 import { useVaultGroupDeletion, VaultGroupDeletionConfirmationChangedError } from "./useVaultGroupDeletion.ts";
 
 test("group deletion removes saved settings in the same Vault transaction", async () => {
@@ -553,3 +553,16 @@ for (const mixedSelection of [false, true]) {
       { hostIds: mixedSelection ? ["kept"] : ["extra", "kept"] });
   });
 }
+
+test('group gaining a host after billing confirmation touches neither hosts nor managed files',async()=>{
+  const env=globalThis as typeof globalThis & {IS_REACT_ACT_ENVIRONMENT?:boolean};const old=env.IS_REACT_ACT_ENVIRONMENT;env.IS_REACT_ACT_ENVIRONMENT=true;
+  let run:ReturnType<typeof useVaultGroupDeletion>|undefined;let calls=0;let tree:ReactTestRenderer|undefined;
+  function Probe(){
+    run=useVaultGroupDeletion({customGroups:['Production'],hosts:[],groupConfigs:[],managedSources:[],
+      onReadPersistedHosts:async()=>[{id:'late',group:'Production'} as Host],onReadPersistedManagedSources:()=>[],
+      onClearAndRemoveManagedSources:async()=>{calls++;return async()=>{};},onCommitVaultGroupMutation:async()=>{calls++;throw Error('unexpected mutation');}});
+    return null;
+  }
+  try{await act(async()=>{tree=create(React.createElement(Probe));}); await assert.rejects(run!(['Production'],true,new Set(),new Set()),VaultGroupDeletionConfirmationChangedError);assert.equal(calls,0);}
+  finally{await act(async()=>{tree?.unmount();});env.IS_REACT_ACT_ENVIRONMENT=old;}
+});

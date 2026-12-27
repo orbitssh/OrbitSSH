@@ -1,6 +1,10 @@
 import type { Messages } from '../types';
 
 export const enCoreMessages: Messages = {
+  'billing.reminder.title': 'Server billing',
+  'billing.reminder.inApp': 'You have server renewals to review.',
+  'billing.reminder.open': 'Open billing',
+  'billing.reminder.privateBody': 'You have a reminder in OrbitSSH.',
   "settings.plugins.github.install": "Install from GitHub",
   "settings.plugins.github.description": "Download a published .ncpkg release, then review its source and permissions.",
   "settings.plugins.github.repository": "GitHub repository",

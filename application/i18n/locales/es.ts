@@ -1,3 +1,4 @@
+import { serverOperationsMessages } from './es/serverOperations';
 import { esOrbitMessages } from './es/orbit';
 import { esMonitorMessages } from './es/monitor';
 import type { Messages } from './types';
@@ -11,6 +12,7 @@ import { esScriptsMessages } from './es/scripts';
 export type { Messages } from './types';
 
 const es: Messages = {
+  ...serverOperationsMessages,
   ...esOrbitMessages,
   ...esMonitorMessages,
   ...esCoreMessages,

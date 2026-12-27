@@ -16,9 +16,33 @@ const PROBE_HISTORY_WINDOW_MS = 30 * 60 * 1000;
 const PROBE_HISTORY_MAX_POINTS = 1800;
 
 /** Worker-owned volatile demand graph. The SSH registry remains the only connection pool. */
+function makeJobQueue(limit) {
+  let active = 0;
+  const waiting = new Set();
+  function start(job) {
+    job.signal.removeEventListener("abort",job.cancel);
+    if (job.signal.aborted) return;
+    active++;
+    Promise.resolve().then(() => job.signal.aborted ? undefined : job.run()).catch(() => {}).finally(() => {
+      active--;
+      while (active < limit && waiting.size) {
+        const next = waiting.values().next().value;
+        waiting.delete(next); start(next);
+      }
+    });
+  }
+  return (signal,run) => {
+    if (signal.aborted) return;
+    const job = {signal,run,cancel:() => waiting.delete(job)};
+    if (active < limit) start(job);
+    else { waiting.add(job); signal.addEventListener("abort",job.cancel,{once:true}); }
+  };
+}
 function createMonitorService({
   startConnection,
   cancelConnection,
+  canBorrow,
+  findVerifiedTerminal,
   getStats,
   prepareOptions,
   probeRemoteDesktop = defaultProbeRemoteDesktop,
@@ -29,7 +53,13 @@ function createMonitorService({
   const entries = new Map();
   const revisions = new Map();
   const retries = new Map();
-  let dialTail = Promise.resolve();
+  const scheduleDial = makeJobQueue(canBorrow ? 3 : 1);
+  const scheduleSample = makeJobQueue(8);
+  // Store only an opaque keyed digest; changing pages isn't consent to retry a rejected password.
+  const rejectedAuth = new Set();
+  const { randomBytes,createHmac } = require("node:crypto");
+  const salt = randomBytes(32);
+  const rejectKey = key => createHmac("sha256",salt).update(key).digest("hex");
   let disposed = false;
   let epoch = 0;
   const runtimeId = randomUUID();
@@ -255,7 +285,12 @@ function createMonitorService({
       entry.timer?.unref?.();
     }
   }
-  async function collect(entry) {
+  function collect(entry) {
+    if (entry.cancelled || entry.sampleQueued || entry.sampling) return;
+    entry.sampleQueued = true;
+    scheduleSample(entry.controller.signal, () => { entry.sampleQueued = false; return collectReady(entry); });
+  }
+  async function collectReady(entry) {
     if (entry.cancelled || !entry.transport || entry.sampling) return;
     entry.sampling = true;
     if (
@@ -263,7 +298,9 @@ function createMonitorService({
       entry.transport.state === "closing"
     ) {
       entry.sampling = false;
-      publishState(entry, "disconnected");
+      pool.returnTransport(entry.holder);
+      entry.transport = null; entry.ready = false;
+      publishState(entry, "disconnected"); retryNetwork(entry);
       return;
     }
     try {
@@ -340,23 +377,21 @@ function createMonitorService({
       publishState(entry, "unsupported");
       return;
     }
-    entry.ready = true;
+    entry.ready = true; entry.networkFailures = 0;
     void collect(entry);
   }
   function connect(entry, event, options) {
-    const reusable = pool.findTransportByEndpoint(
-      pool.buildConnectionReuseEndpoint(options),
-    );
+    const exact = pool.findTransportByEndpoint(pool.buildConnectionReuseEndpoint(options));
+    const reusable = exact && (!canBorrow || canBorrow(exact,options)) ? exact : findVerifiedTerminal?.(options);
     if (reusable) {
+      rejectedAuth.delete(rejectKey(entry.key));
       void attachTransport(entry, reusable).catch(() => {
         if (!entry.cancelled) publishState(entry, "error");
       });
       return;
     }
-    // All new authentications are serialized. Shared transports need no prompt.
-    dialTail = dialTail
-      .catch(() => {})
-      .then(async () => {
+    if (exact || (canBorrow && rejectedAuth.has(rejectKey(entry.key)))) { publishState(entry,"login"); return; }
+    scheduleDial(entry.controller.signal, async () => {
         if (entry.cancelled || disposed) return;
         let coordination;
         try {
@@ -388,14 +423,41 @@ function createMonitorService({
               );
             pool.completeTransportDial(coordination, transport);
           }
+          if (canBorrow && !canBorrow(transport,options)) {
+            if (coordination.role === "leader" && transport?.leases?.size === 0) pool.discardTransport(transport,"fleet-untrusted");
+            throw new Error("SSH verification required");
+          }
+          rejectedAuth.delete(rejectKey(entry.key));
           await attachTransport(entry, transport);
         } catch (error) {
           if (coordination?.role === "leader")
             pool.failTransportDial(coordination, error);
           entry.connecting = false;
-          if (!entry.cancelled) publishState(entry, "login");
+          if (!entry.cancelled) {
+            const unreachable = /^(EHOSTUNREACH|ENETUNREACH|ENETDOWN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED)$/.test(error?.code);
+            publishState(entry, unreachable ? "disconnected" : "login");
+            if (unreachable) retryNetwork(entry);
+            else if (canBorrow) {
+              rejectedAuth.add(rejectKey(entry.key));
+              if (rejectedAuth.size > 1024) rejectedAuth.delete(rejectedAuth.values().next().value);
+            }
+          }
         }
       });
+  }
+  function retryNetwork(entry) {
+    if (entry.cancelled || entry.timer) return;
+    const delay = Math.min(300000,30000 * 2 ** Math.min(4,entry.networkFailures || 0));
+    entry.networkFailures = (entry.networkFailures || 0) + 1;
+    entry.due = now() + delay; entry.networkRetry = true;
+    entry.timer = timers.setTimeout(() => {
+      entry.timer = null; entry.networkRetry = false;
+      if (entry.cancelled || disposed) return;
+      const panel = [...panels.values()].find(p => p.keys.includes(entry.key));
+      const current = panel?.hosts.find(h => h.key === entry.key);
+      if (current?.options) connect(entry,panel.event,current.options);
+    },delay);
+    entry.timer?.unref?.();
   }
   function reconcile(event, input) {
     if (!prepareOptions) return reconcilePrepared(event, input);
@@ -471,7 +533,7 @@ function createMonitorService({
         }
         hosts.push(item);
       }
-      const interval = [1, 2, 3, 5, 10, 30, 60].includes(panel.interval) ? panel.interval : 5;
+      const interval = [1, 2, 3, 5, 10, 15, 30, 60].includes(panel.interval) ? panel.interval : 5;
       const previous = panels.get(id);
       const fresh = !previous || previous.interval !== interval || previous.runId !== panel.runId;
       if (fresh) for (const key of keys) freshKeys.add(key);
@@ -556,7 +618,7 @@ function createMonitorService({
         void collect(entry);
         continue;
       }
-      if (entry.timer && entry.due - now() > intervalFor(entry) * 1000) {
+      if (!entry.networkRetry && entry.timer && entry.due - now() > intervalFor(entry) * 1000) {
         timers.clearTimeout(entry.timer);
         entry.due = now() + intervalFor(entry) * 1000;
         entry.timer = timers.setTimeout(
@@ -630,7 +692,7 @@ function createMonitorService({
   function snapshot(event, cursor) {
     const own = [...panels.values()].filter((p) => p.owner === event.sender.id);
     const append = cursor?.runtimeId === runtimeId && cursor.epoch === epoch;
-    const hosts = {};
+    const hosts = Object.create(null);
     for (const panel of own)
       for (const host of panel.hosts) {
         const entry = entries.get(host.key);
@@ -712,7 +774,7 @@ function createMonitorService({
     for (const [owner, revision] of revisions)
       revisions.set(owner, revision + 1);
     panels.clear();
-    retries.clear();
+    retries.clear(); rejectedAuth.clear();
     for (const entry of entries.values()) release(entry);
   }
   function retry(event, hostId) {
@@ -722,6 +784,7 @@ function createMonitorService({
         for (const host of p.hosts) {
           const entry = entries.get(host.key);
           if (host.id !== hostId || !entry) continue;
+          if (host.key) rejectedAuth.delete(rejectKey(host.key));
           if (entry.mode === "probe") {
             if (["offline", "error", "login", "live", "disconnected"].includes(entry.status)) {
               if (entry.timer) {

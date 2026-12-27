@@ -1,5 +1,7 @@
 import releaseRepository from './releaseRepository.json';
 
+/** Device-only opt-in fleet preferences for the current workspace. Never sync. */
+export const STORAGE_KEY_SERVER_MONITOR_DEVICE = 'orbitssh:fleet:device:v1:';
 export const STORAGE_KEY_HOSTS = 'netcatty_hosts_v1';
 export const STORAGE_KEY_KEYS = 'netcatty_keys_v1';
 export const STORAGE_KEY_GROUPS = 'netcatty_groups_v1';
@@ -39,6 +41,8 @@ export const STORAGE_KEY_PORT_FORWARDING = 'netcatty_port_forwarding_v1';
 export const STORAGE_KEY_PORT_FORWARDING_PANEL_WIDTH = 'netcatty_port_forwarding_panel_width_v1';
 export const STORAGE_KEY_PF_PREFER_FORM_MODE = 'netcatty_pf_prefer_form_mode_v1';
 export const STORAGE_KEY_PF_VIEW_MODE = 'netcatty_pf_view_mode_v1';
+/** Non-secret device preferences, not billing records or credential data. */
+export const STORAGE_KEY_BILLING_REMINDER_SETTINGS = 'orbitssh_billing_reminder_settings_v1';
 export const STORAGE_KEY_KNOWN_HOSTS = 'netcatty_known_hosts_v1';
 export const STORAGE_KEY_SHELL_HISTORY = 'netcatty_shell_history_v1';
 /** Autocomplete command history. Keeps its legacy colon-style key for compatibility. */
@@ -401,3 +405,6 @@ export const STORAGE_KEY_REMOTE_DESKTOP_SHARED_FOLDERS = 'netcatty_remote_deskto
 
 // External Editor remote SSH integration settings (device-local: executable paths & host trust)
 export const STORAGE_KEY_EXTERNAL_EDITOR = 'netcatty_external_editor_v1';
+
+// Profile-local; never include device-bound ciphertext in portable/cloud sync.
+export const STORAGE_KEY_SERVER_BILLING = 'orbitssh_server_billing_v1';

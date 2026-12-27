@@ -1817,7 +1817,14 @@ function createSessionOpsApi(ctx) {
                 ...diskRates,  // Aggregate physical-device I/O; null until two valid Linux samples
                 fdUsed,        // System-wide allocated file descriptors (/proc/sys/fs/file-nr), null when unavailable
                 fdMax,         // System-wide file descriptor limit, null when unavailable
-                networkReady: prevNet.timestamp > 0 && prevNet.interfaces.length > 0,
+                networkReady: prevNet.timestamp > 0 && timeDelta > 0 && networkInterfaces.length > 0
+                  && (!session._monitorStats || timeDelta <= Math.max(5, (session._monitorIntervalMs || 15000) / 1000) * 2 + 2)
+                  && networkInterfaces.length === prevNet.interfaces.length
+                  && networkInterfaces.every(iface => {
+                    const before = prevNet.interfaces.find(p => p.name === iface.name);
+                    return before && Number.isFinite(iface.rxBytes) && Number.isFinite(iface.txBytes)
+                      && iface.rxBytes >= before.rxBytes && iface.txBytes >= before.txBytes;
+                  }),
                 netRxSpeed,    // Total network receive speed (bytes/sec)
                 netTxSpeed,    // Total network transmit speed (bytes/sec)
                 latencyMs,      // SSH transport ping on the existing session (ms); never a second TCP dial (#3630)

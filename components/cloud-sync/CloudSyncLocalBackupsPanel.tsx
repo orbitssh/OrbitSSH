@@ -182,7 +182,12 @@ export const LocalBackupsPanel: React.FC<LocalBackupsPanelProps> = ({
                 if (!detail) {
                     throw new Error(t('cloudSync.localBackups.restoreMissing'));
                 }
+                // Only the same-device backup reader returns this sidecar. Never pass it through
+                // the cloud/convergent importer, not even as an unknown payload field.
+                const { serverBillingStore } = await import('../../infrastructure/persistence/serverBillingStore');
+                const restoreBills = await serverBillingStore.prepareRestore(detail.billingCiphertext);
                 await Promise.resolve(onApplyPayload(detail.payload, restoreScope));
+                await restoreBills();
             });
             await refreshBackups();
             toast.success(t('cloudSync.localBackups.restoreSuccess'));

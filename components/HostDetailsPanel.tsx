@@ -98,6 +98,7 @@ import {
 import { PluginConnectionSection } from "./PluginConnectionSection";
 import { useHostConnectionTest } from "../application/state/useHostConnectionTest";
 import { HostConnectionTestDialog } from "./host-details/HostConnectionTestDialog";
+import { HostBillingSection, useHostBillingEditor } from "./billing/HostBillingSection";
 import { RemoteDesktopOptionsSection } from "./host-details/RemoteDesktopOptionsSection";
 
 type EditableHostProtocol = "ssh" | "rdp" | "vnc" | "telnet";
@@ -113,6 +114,7 @@ type SubPanel =
   | "telnet-theme-select";
 
 interface HostDetailsPanelProps {
+  billingEnabled?: boolean; // Unlocked personal workspace only
   initialData?: Host | null;
   initialProtocol?: "ssh" | "rdp" | "vnc";
   availableKeys: SSHKey[];
@@ -147,6 +149,7 @@ type HostDetailsPanelPropsWithResize = HostDetailsPanelProps & AsidePanelResizeP
 
 const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
   initialData,
+  billingEnabled = false,
   initialProtocol,
   availableKeys,
   identities,
@@ -249,6 +252,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
     },
   );
 
+  const billingEditor = useHostBillingEditor(form.id, billingEnabled);
   const hasRdpProtocol = form.protocol === "rdp" || form.rdpConfig?.enabled === true;
   const [resolutionDraft, setResolutionDraft] = useState<RdpResolutionDraft>({});
   useEffect(() => {
@@ -947,6 +951,8 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
       toast.error(t("hostDetails.rdp.dimensionHint"));
       return;
     }
+    const billingPlan = billingEditor.prepare();
+    if (!billingPlan.ok) { toast.error(t(billingPlan.key)); return; }
     const flushed = isRemoteDesktopPrimary ? undefined : await totpFlushRef.current?.();
     if (flushed && !flushed.ok) return;
     const hostname = form.hostname.trim()
@@ -1271,7 +1277,17 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
       }
     }
     const saved = await onSave(stripBuiltInConnectionFieldsForPluginHost(cleaned));
-    if (saved !== false) applySnippetChanges?.();
+    if (saved !== false) {
+      applySnippetChanges?.();
+      if (billingPlan.commit) {
+        try { await billingPlan.commit(cleaned.id, cleaned.label || cleaned.hostname); }
+        catch (err) {
+          const message = t("serverBilling.hostSavedBillFailed");
+          toast.error(err instanceof Error && err.message === "billing-no-secure-storage"
+            ? message + " " + t("serverBilling.keychain") : message);
+        }
+      }
+    }
     } finally {
       savingHostRef.current = false;
     }
@@ -1808,6 +1824,8 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
             t={t}
           />
         ) : null}
+
+        {billingEnabled && <HostBillingSection editor={billingEditor} />}
 
         {onSnippetsChange && isCurrentTabEnabled && (activeProtocolTab === "ssh" || activeProtocolTab === "telnet") ? (
           <HostDetailsScriptsSection

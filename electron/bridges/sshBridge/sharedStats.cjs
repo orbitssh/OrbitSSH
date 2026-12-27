@@ -132,6 +132,7 @@ async function sampleSharedStats(session, collect, now = Date.now()) {
     singleChannelSsh: session.singleChannelSsh,
     hostname: session.hostname,
     _monitorStats: !collectFull,
+    _monitorIntervalMs: session._monitorIntervalMs,
   });
   // Starting a replacement retires older samples even if the new attempt fails.
   const sequence = ++state.history.sequence;

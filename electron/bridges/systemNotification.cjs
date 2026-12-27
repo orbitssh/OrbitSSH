@@ -55,10 +55,13 @@ function showSystemNotification({
   return { shown: true };
 }
 
-function registerSystemNotificationHandlers(ipcMain, { electronModule, BrowserWindow, getAppFocused }) {
+function registerSystemNotificationHandlers(ipcMain, { electronModule, BrowserWindow, getAppFocused, canUseServerOperations }) {
   const shownKeys = new Set();
   ipcMain.handle("netcatty:notification:show", async (event, payload) => {
     try {
+      if (payload?.requireUnlocked === true && canUseServerOperations?.() !== true) {
+        return { shown: false, reason: "unavailable" };
+      }
       if (payload?.whenUnfocused === true && typeof getAppFocused === "function" && getAppFocused()) {
         return { shown: false, reason: "focused" };
       }

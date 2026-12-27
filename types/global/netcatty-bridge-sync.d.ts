@@ -135,6 +135,7 @@ declare global {
     notifySettingsChanged?(payload: { key: string; value: unknown }): void;
     onSettingsChanged?(cb: (payload: { key: string; value: unknown }) => void): () => void;
     onSystemThemeChanged?(cb: (payload: { isDark: boolean }) => void): () => void;
+    canUseServerOperations?(): Promise<boolean>;
     getAppLockRuntimeState?(): Promise<AppLockRuntimeState>;
     getAppLockSettings?(): Promise<AppLockSettings>;
     setAppLockTimeoutMinutes?(timeoutMinutes: number): Promise<AppLockSettings>;
@@ -248,6 +249,7 @@ declare global {
     }): Promise<boolean>;
     getVaultBackupCapabilities?(): Promise<{ encryptionAvailable: boolean }>;
     createVaultBackup?(payload: {
+      billingCiphertext?: string;
       payload: import('./domain/sync').SyncPayload;
       reason: 'app_version_change' | 'before_restore';
       sourceAppVersion?: string;
@@ -290,6 +292,7 @@ declare global {
       };
     }>>;
     readVaultBackup?(payload: { id: string }): Promise<{
+      billingCiphertext?: string;
       backup: {
         id: string;
         createdAt: number;

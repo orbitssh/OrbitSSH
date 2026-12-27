@@ -301,6 +301,7 @@ function createBridgeRegistrar(context) {
   
     const { ipcMain } = electronModule;
     const { safeStorage } = electronModule;
+    ipcMain.handle("orbitssh:serverOperations:available", () => context.canUseServerOperations?.() === true);
     const oauthBridge = getOauthBridge();
     const githubAuthBridge = getGithubAuthBridge();
     const googleAuthBridge = getGoogleAuthBridge();
@@ -676,13 +677,19 @@ function createBridgeRegistrar(context) {
     syncSshDebugLogPath();
 
     // Register all IPC handlers
+    let cancelMonitorPreflight = () => {};
     sshBridge.registerHandlers(ipcMain, {
       terminalWorkerManager,
       manageSessionLogRestart: !terminalWorkerManager,
+      canUseServerOperations: () => context.canUseServerOperations?.() === true,
+      onMonitorStop: (cancel) => { cancelMonitorPreflight = cancel; },
     });
-    const stopMonitoring = () => terminalWorkerManager
-      ? terminalWorkerManager.request("netcatty:monitor:stop-all", {}, {}).catch(() => {})
-      : sshBridge.stopAllMonitoring();
+    const stopMonitoring = () => {
+      cancelMonitorPreflight();
+      sshBridge.stopAllMonitoring();
+      if (terminalWorkerManager?.isRunning()) return terminalWorkerManager.request("netcatty:monitor:stop-all", {}, {}).catch(() => {});
+    };
+    appLockController?.subscribe?.(state => { if (state?.locked) stopMonitoring(); });
     electronModule.powerMonitor?.on("suspend", stopMonitoring);
     require("../plugins/shutdownCoordinator.cjs").registerPluginShutdown(stopMonitoring);
     sftpBridge.registerHandlers(ipcMain, { terminalWorkerManager });
@@ -1243,6 +1250,7 @@ function createBridgeRegistrar(context) {
     registerSystemNotificationHandlers(ipcMain, {
       electronModule,
       BrowserWindow,
+      canUseServerOperations: () => context.canUseServerOperations?.() === true,
       getAppFocused: () => BrowserWindow.getAllWindows().some(
         (win) => win && !win.isDestroyed?.() && win.isFocused?.(),
       ),

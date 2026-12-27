@@ -90,6 +90,16 @@ function computePayloadFingerprint(payload) {
     .digest("hex");
 }
 
+// Local backup envelope metadata, deliberately outside the portable payload.
+function readBillingCiphertext(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || value.length > 4_000_000 ||
+      !require("./credentialBridge.cjs").looksLikeEncryptedCredential(value)) {
+    throw new Error("Invalid encrypted local billing backup.");
+  }
+  return value;
+}
+
 function buildPreview(payload) {
   const settings = payload?.settings;
   return {
@@ -407,6 +417,8 @@ function createVaultBackupService({ app, safeStorage, shell }) {
 
       return {
         backup: toBackupSummary(match.record),
+        ...(match.record.billingCiphertext === undefined ? {} :
+          { billingCiphertext: readBillingCiphertext(match.record.billingCiphertext) }),
         payload: await decodePayload(match.record, safeStorage),
       };
     },
@@ -498,7 +510,10 @@ function createVaultBackupService({ app, safeStorage, shell }) {
 
     const dirPath = getBackupDir();
     const existingRecords = await listBackupRecords(dirPath);
-    const fingerprint = computePayloadFingerprint(payload);
+    const billingCiphertext = readBillingCiphertext(options.billingCiphertext);
+    const vaultFingerprint = computePayloadFingerprint(payload);
+    const fingerprint = billingCiphertext === undefined ? vaultFingerprint :
+      crypto.createHash("sha256").update(vaultFingerprint).update(":local-billing:").update(billingCiphertext).digest("hex");
     const latest = existingRecords[0]?.record ?? null;
     if (latest?.fingerprint === fingerprint) {
       return {
@@ -525,6 +540,7 @@ function createVaultBackupService({ app, safeStorage, shell }) {
       preview,
       payloadEncoding: encoded.encoding,
       payloadData: encoded.data,
+      ...(billingCiphertext === undefined ? {} : { billingCiphertext }),
     };
 
     const filePath = path.join(

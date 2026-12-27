@@ -154,6 +154,8 @@ import {
 } from "./ui/tooltip";
 import { Badge } from "./ui/badge";
 import { HotkeyScheme, KeyBinding } from "../domain/models";
+import { useServerOperationsScope } from "../application/state/serverOperationsScope";
+import { buildVaultGroupDeletion } from "../domain/vaultGroupDeletion";
 import { VaultViewLayout } from "./vault/VaultViewLayout";
 import { useVaultHostCollections } from "./vault/useVaultHostCollections";
 import { useVaultImportHandlers } from "../application/state/useVaultImportHandlers";
@@ -183,6 +185,8 @@ const SnippetsManager = lazy(() => import("./SnippetsManager"));
 
 export type VaultSection =
   | "hosts"
+  | "server-billing"
+  | "server-monitor"
   | "keys"
   | "proxies"
   | "snippets"
@@ -394,10 +398,14 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
   terminalSettings,
 }) => {
   const { t, locale } = useI18n();
+  const {enabled: serverOperationsEnabled, guardHostDeletion} = useServerOperationsScope();
   const rootRef = useRef<HTMLDivElement>(null);
   const hostsRef = useRef(hosts);
   hostsRef.current = hosts;
   const [currentSection, setCurrentSection] = useState<VaultSection>("hosts");
+  useEffect(() => {
+    if (!serverOperationsEnabled && (currentSection === "server-monitor" || currentSection === "server-billing")) setCurrentSection("hosts");
+  }, [serverOperationsEnabled, currentSection]);
   const pluginVault = usePluginVaultPages({ locale, section: currentSection, select: setCurrentSection });
   const activePluginNavIds = useMemo(
     () => pluginVault.pages.map((page) => page.key),
@@ -1135,7 +1143,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
   const deleteSelectedHosts = useCallback(async () => {
     if (selectedHostIds.size === 0) return;
     try {
-      await deleteVaultHosts(selectedHostIds);
+      if (!await guardHostDeletion([...selectedHostIds], () => deleteVaultHosts(selectedHostIds))) return;
       clearHostSelection();
       toast.success(
         t("vault.hosts.deleteMultiple.success", { count: selectedHostIds.size }),
@@ -1143,7 +1151,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
     } catch {
       toast.error(t("common.error"));
     }
-  }, [selectedHostIds, deleteVaultHosts, clearHostSelection, t]);
+  }, [selectedHostIds, deleteVaultHosts, clearHostSelection, guardHostDeletion, t]);
 
   const connectSelectedHosts = useCallback(() => {
     if (selectedHostIds.size === 0) return;
@@ -1390,7 +1398,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
     },
     [selectedGroupPath],
   );
-  const deleteGroupPaths = useVaultGroupDeletion({
+  const performGroupDeletion = useVaultGroupDeletion({
     customGroups,
     hosts,
     groupConfigs,
@@ -1403,8 +1411,13 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
     onDeletedPaths: handleDeletedGroupPaths,
   });
 
-  const deleteGroupPath = (path: string, deleteHosts: boolean = false) =>
-    deleteGroupPaths([path], deleteHosts);
+  const deleteGroupPaths = async (paths: string[], deleteHosts = false, extra: ReadonlySet<string> = new Set()) => {
+    const plan = buildVaultGroupDeletion({selectedPaths: paths, deleteHosts, customGroups, hosts, groupConfigs, managedSources});
+    const retained = new Set(plan.hosts.map(host => host.id));
+    const removed = new Set(hosts.filter(host => !retained.has(host.id) || extra.has(host.id)).map(host => host.id));
+    return guardHostDeletion([...removed], () => performGroupDeletion(paths, deleteHosts, extra, removed));
+  };
+  const deleteGroupPath = (path: string, deleteHosts = false) => deleteGroupPaths([path], deleteHosts);
 
   const moveGroup = async (sourcePath: string, targetParent: string | null) => {
     const name = sourcePath.split("/").filter(Boolean).pop() || "";
@@ -1664,6 +1677,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
           ContextMenuTrigger,
           Copy,
           currentSection,
+          serverOperationsEnabled,
           pluginVault,
           vaultNavConfig,
           handleSelectVaultNavItem,
@@ -1789,6 +1803,7 @@ const VaultViewInner: React.FC<VaultViewProps> = ({
           onUpdateCustomGroups,
           onUpdateGroupConfigs,
           onUpdateHosts,
+          onReadPersistedHosts,
           onUpdateIdentities,
           onUpdateKeys,
           onUpdateProxyProfiles,

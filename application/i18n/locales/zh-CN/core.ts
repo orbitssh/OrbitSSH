@@ -1,6 +1,10 @@
 import type { Messages } from '../types';
 
 export const zhCNCoreMessages: Messages = {
+  'billing.reminder.title': '服务器账单',
+  'billing.reminder.inApp': '有服务器账单需要查看，请核对续费日期。',
+  'billing.reminder.open': '查看账单',
+  'billing.reminder.privateBody': '你在 OrbitSSH 中有一条提醒。',
   "settings.plugins.github.install": "从 GitHub 安装",
   "settings.plugins.github.description": "下载已发布的 .ncpkg 插件包，安装前请审查来源和所需权限。",
   "settings.plugins.github.repository": "GitHub 仓库",
