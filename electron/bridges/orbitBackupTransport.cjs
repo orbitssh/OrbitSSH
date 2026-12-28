@@ -1,4 +1,4 @@
-const { BACKUP_PATH } = require("./orbitCloudAuth.cjs");
+const { BACKUP_PATH, ORBIT_CLOUD_ORIGIN } = require("./orbitCloudAuth.cjs");
 const MAX_BYTES = 12 * 1024 * 1024;
 const STRONG_ETAG = /^"[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}"$/i;
 
@@ -66,6 +66,35 @@ function createOrbitBackupTransport(fetch) {
   }
 
   return {
+    async history(token, revision) {
+      if (typeof token !== "string" || !token ||
+          (revision !== undefined && (typeof revision !== "string" || !STRONG_ETAG.test(`"${revision}"`)))) {
+        throw new Error("Invalid backup request");
+      }
+      const path = "/api/sync/versions" + (revision ? "/" + revision : "");
+      const response = await fetch(ORBIT_CLOUD_ORIGIN + path, {
+        method: "GET", headers: { Authorization: `Bearer ${token}` },
+        redirect: "error", credentials: "omit", cache: "no-store",
+        signal: AbortSignal.timeout(25000),
+      });
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        throw new Error("Backup version unavailable");
+      }
+      const data = await readBackupBody(response);
+      if (revision) {
+        if (!data?.meta || typeof data.meta !== "object") throw new Error("Invalid snapshot");
+        return data;
+      }
+      if (!Array.isArray(data) || data.length > 11 ||
+          data.some(row => !STRONG_ETAG.test(`"${row?.revision}"`) ||
+            !Number.isSafeInteger(row.version) || !Number.isSafeInteger(row.size) ||
+            typeof row.current !== "boolean" || (row.updatedBy != null && typeof row.updatedBy !== "string") ||
+            (row.updatedAt != null && !Number.isSafeInteger(row.updatedAt)))) {
+        throw new Error("Invalid backup history");
+      }
+      return data;
+    },
     async initialize(config) {
       const response = await request(config, "HEAD");
       const accountId = response.headers.get("x-orbit-backup-account");
@@ -99,9 +128,13 @@ function createOrbitBackupTransport(fetch) {
       if (!body || Buffer.byteLength(body) > MAX_BYTES) {
         throw new Error("OrbitSSH Cloud backup exceeds the size limit");
       }
+      const platform = ({ darwin: "Mac", win32: "Windows", linux: "Linux" })[process.platform] || "Desktop";
+      const id = file?.meta?.deviceId;
+      const device = typeof id === "string" && /^[a-f0-9]{8}/i.test(id) ? platform + " " + id.slice(0, 8) : platform;
       const response = await request(config, "PUT", {
         headers: {
           "Content-Type": "application/octet-stream",
+          "X-Orbit-Device": device,
           ...(expected ? { "If-Match": expected } : { "If-None-Match": "*" }),
         },
         body,

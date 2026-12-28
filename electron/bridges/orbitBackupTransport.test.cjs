@@ -109,3 +109,22 @@ test("deleting without a local revision probes metadata and still requires If-Ma
   await assert.rejects(transport.remove(config), /conditional write/);
   assert.deepEqual(calls, ["HEAD", "DELETE"]);
 });
+
+test("history is pinned to Orbit, rejects invalid revisions and never falls back to latest", async () => {
+  const rev = tags[0].slice(1, -1);
+  const rows = [{ revision: rev, version: 3, updatedAt: null, updatedBy: "Mac", size: 128, current: false }];
+  const calls = [];
+  const transport = createOrbitBackupTransport(async (url, options) => {
+    calls.push(url);
+    assert.equal(options.headers.Authorization, "Bearer fake-test-token");
+    assert.equal(options.redirect, "error");
+    return url.endsWith(rev) ? Response.json({ meta: { version: 1 } })
+      : url.endsWith("/versions") ? Response.json(rows) : new Response(null, { status: 404 });
+  });
+  assert.deepEqual(await transport.history(config.token), rows);
+  assert.deepEqual(await transport.history(config.token, rev), { meta: { version: 1 } });
+  await assert.rejects(transport.history(config.token, tags[1].slice(1, -1)), /unavailable/);
+  await assert.rejects(transport.history(config.token, "../vault"), /Invalid/);
+  assert.equal(calls.length, 3);
+  assert.equal(calls[1], "https://orbitssh.com/api/sync/versions/" + rev);
+});

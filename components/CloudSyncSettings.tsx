@@ -12,7 +12,8 @@ import {
     Key,
     ShieldCheck,
 } from 'lucide-react';
-import { isOrbitCloudConnection } from '../domain/orbitCloudBackup';
+import { netcattyBridge } from '../infrastructure/services/netcattyBridge';
+import { isOrbitCloudConnection, type OrbitBackupVersion } from '../domain/orbitCloudBackup';
 import { OrbitAccountButton } from './cloud-sync/OrbitAccountButton';
 import { OrbitCloudLoginDialog } from './cloud-sync/OrbitCloudLoginDialog';
 import { useCloudSync } from '../application/state/useCloudSync';
@@ -248,6 +249,22 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
 
     const [showOrbitCloudLogin, setShowOrbitCloudLogin] = useState(false);
     const [showOrbitRestore, setShowOrbitRestore] = useState(false);
+    const [versions, setVersions] = useState<OrbitBackupVersion[] | null>();
+    const [selectedRevision, selectRevision] = useState('');
+    const restoreToken = orbitConnected ? orbitConfig?.token : undefined;
+    const activeToken = useRef(restoreToken);
+    activeToken.current = restoreToken;
+    useEffect(() => {
+        let active = true;
+        setVersions(undefined);
+        selectRevision('');
+        if (!showOrbitRestore || !restoreToken) return;
+        const load = netcattyBridge.get()?.orbitBackupHistory;
+        if (!load) { setVersions(null); return; }
+        void load(restoreToken).then(rows => { if (active) setVersions(rows); })
+            .catch(() => { if (active) setVersions(null); });
+        return () => { active = false; };
+    }, [showOrbitRestore, restoreToken]);
     const [isOrbitRestoring, setIsOrbitRestoring] = useState(false);
 
     // WebDAV dialog state
@@ -732,7 +749,7 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
             }
 
             if (result.success) {
-                toast.success(t('cloudSync.sync.success', { provider }));
+                toast.success(t('cloudSync.sync.success', { provider: orbitConnected && provider === 'webdav' ? 'OrbitSSH Cloud' : provider }));
             } else if (result.conflictDetected) {
                 // Conflict modal will show automatically
             } else {
@@ -749,11 +766,19 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
         try {
             const restored = await withRestoreBarrier(async (restoreScope) => {
                 const aiSessionBaseline = collectAiSessionsForSync() ?? [];
-                const remote = await sync.downloadFromProvider('webdav');
+                const snapshot = selectedRevision && restoreToken
+                    ? await netcattyBridge.get()?.orbitBackupVersion?.(restoreToken, selectedRevision) : undefined;
+                if (selectedRevision && !snapshot) throw new Error('Snapshot unavailable');
+                const remote = await sync.downloadFromProvider('webdav', snapshot);
+                if (!restoreToken || restoreToken !== activeToken.current) throw new Error('Account changed');
                 if (!remote) return false;
                 const portable = stripSyncPayloadEncryptedCredentials(remote.payload);
                 await onApplyPayload(portable, aiSessionBaseline, restoreScope);
-                await sync.commitRemoteInspection(remote.provider, remote.remoteFile, portable, { recordDownload: true });
+                // Before releasing the cross-window restore barrier, pause automatic
+                // writes so restoring an archive never rewinds other devices.
+                if (selectedRevision) sync.setAutoSync(false);
+                // An older local restore must not claim the current cloud revision.
+                if (!selectedRevision) await sync.commitRemoteInspection(remote.provider, remote.remoteFile, portable, { recordDownload: true });
                 return true;
             });
             if (restored) {
@@ -938,7 +963,7 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
                             <StatusDot status={sync.isUnlocked ? 'connected' : 'connecting'} />
                         </div>
                         <span className="text-xs text-muted-foreground">
-                            {t('cloudSync.header.providersConnected', { count: sync.connectedProviderCount })}
+                            {orbitConnected ? orbitConfig?.username || 'OrbitSSH Cloud' : t('cloudSync.header.providersConnected', { count: sync.connectedProviderCount })}
                         </span>
                     </div>
                 </div>
@@ -1019,11 +1044,32 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
                         <DialogTitle>{t('cloudSync.orbit.restore')}</DialogTitle>
                         <DialogDescription>{t('cloudSync.orbit.restoreConfirm')}</DialogDescription>
                     </DialogHeader>
+                    {selectedRevision && <p role="status" className="text-sm text-muted-foreground">{t('cloudSync.live.archivePause')}</p>}
+                    <div className="max-h-[38vh] space-y-1 overflow-y-auto">
+                        {versions === undefined && <p role="status">…</p>}
+                        {versions === null && <p role="alert">{t('cloudSync.orbit.restoreFailed')}</p>}
+                        {versions?.length === 0 && <p>{t('cloudSync.orbit.noBackup')}</p>}
+                        {versions?.map(row => (
+                            <label key={row.revision} className="flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-sm has-[:checked]:bg-muted">
+                                <input type="radio" name="orbit-version" disabled={isOrbitRestoring}
+                                    checked={row.current ? !selectedRevision : selectedRevision === row.revision}
+                                    onChange={() => selectRevision(row.current ? '' : row.revision)} />
+                                <span className="flex-1">
+                                    <span className="font-medium">v{row.version} · {row.current ? t('cloudSync.orbit.latest') : row.updatedBy || 'OrbitSSH'}</span>
+                                    <span className="block text-xs text-muted-foreground">
+                                        {row.updatedAt ? new Date(row.updatedAt).toLocaleString(resolvedLocale || undefined) : '—'}
+                                        {row.current && row.updatedBy ? ' · ' + row.updatedBy : ''}
+                                    </span>
+                                </span>
+                                <span className="text-xs tabular-nums text-muted-foreground">{(row.size / 1024).toFixed(1)} KB</span>
+                            </label>
+                        ))}
+                    </div>
                     <DialogFooter>
                         <Button variant="ghost" disabled={isOrbitRestoring} onClick={() => setShowOrbitRestore(false)}>
                             {t('common.cancel')}
                         </Button>
-                        <Button disabled={isOrbitRestoring} onClick={() => void restoreOrbitBackup()}>
+                        <Button disabled={isOrbitRestoring || !versions?.length || !restoreToken} onClick={() => void restoreOrbitBackup()}>
                             {t(isOrbitRestoring ? 'cloudSync.orbit.restoring' : 'cloudSync.orbit.restore')}
                         </Button>
                     </DialogFooter>

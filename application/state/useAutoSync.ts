@@ -21,9 +21,10 @@ import {
 } from '../../domain/credentials';
 import { isProviderReadyForSync, SYNC_STORAGE_KEYS, type CloudProvider, type SyncPayload, type WebDAVConfig } from '../../domain/sync';
 import { isOrbitCloudConnection, canUploadOrbitBackup } from '../../domain/orbitCloudBackup';
-import { checkOrbitBackupUpload } from './useOrbitCloudAccount';
+import { createOrbitReconciler, watchOrbit } from './orbitLiveSync';
+import { checkOrbitBackupUpload, useOrbitCloudAccount } from './useOrbitCloudAccount';
 import { mergeSyncPayloads } from '../../domain/syncMerge';
-import { materializeSyncPayloadFromConvergentState } from '../../domain/convergentSync';
+import { cloudSyncPayloadsEqual, materializeSyncPayloadFromConvergentState } from '../../domain/convergentSync';
 import {
   isPreserveDeletionsStrategy,
   resolveCloudSyncConflictAction,
@@ -72,7 +73,7 @@ function isPersistedAutoSyncEnabled(fallback: boolean): boolean {
   }
   const stored = localStorageAdapter.read<{ autoSync?: boolean }>(SYNC_STORAGE_KEYS.SYNC_CONFIG);
   if (!stored || typeof stored !== 'object') return fallback;
-  return Boolean(stored.autoSync);
+  return stored.autoSync === undefined ? fallback : Boolean(stored.autoSync);
 }
 
 interface AutoSyncConfig {
@@ -132,20 +133,22 @@ async function isOrbitSyncAllowed(config: WebDAVConfig | undefined): Promise<boo
 const SYNCABLE_SETTING_STORAGE_KEY_SET = new Set<string>(SYNCABLE_SETTING_STORAGE_KEYS);
 
 const getSyncPayloadDataHash = (payload: SyncPayload): string => {
+  // Three-way merge materializes optional empty collections. Match these to
+  // the local view without changing the actual payload or deletion semantics.
   return JSON.stringify({
-    monitorPanels: payload.monitorPanels,
+    monitorPanels: payload.monitorPanels ?? [],
     hosts: sanitizeHostsForSync(payload.hosts),
     keys: payload.keys,
-    identities: payload.identities,
-    proxyProfiles: payload.proxyProfiles,
+    identities: payload.identities ?? [],
+    proxyProfiles: payload.proxyProfiles ?? [],
     snippets: payload.snippets,
     customGroups: payload.customGroups,
-    snippetPackages: payload.snippetPackages,
-    notes: payload.notes,
-    noteGroups: payload.noteGroups,
-    portForwardingRules: sanitizePortForwardingRulesForSync(payload.portForwardingRules),
-    browserBookmarks: payload.browserBookmarks,
-    groupConfigs: payload.groupConfigs,
+    snippetPackages: payload.snippetPackages ?? [],
+    notes: payload.notes ?? [],
+    noteGroups: payload.noteGroups ?? [],
+    portForwardingRules: sanitizePortForwardingRulesForSync(payload.portForwardingRules) ?? [],
+    browserBookmarks: payload.browserBookmarks ?? [],
+    groupConfigs: payload.groupConfigs ?? [],
     settings: payload.settings,
     pluginSidecars: payload.pluginSidecars,
     aiSessions: payload.aiSessions,
@@ -179,6 +182,24 @@ export const useAutoSync = (config: AutoSyncConfig) => {
   const sync = useCloudSync();
   const convergentSyncPaused = sync.convergentSyncConfig.initialized
     && !sync.convergentSyncConfig.enabled;
+  const orbitConfig = sync.providers.webdav?.config as WebDAVConfig | undefined;
+  const orbitToken = enabled && isOrbitCloudConnection(orbitConfig)
+    && isProviderReadyForSync(sync.providers.webdav) ? orbitConfig?.token : undefined;
+  const account = useOrbitCloudAccount(orbitToken && sync.isUnlocked ? orbitConfig : undefined);
+  const orbitActive = !!orbitToken && account.canUpload && sync.isUnlocked && sync.autoSyncEnabled
+    && !convergentSyncPaused && config.startupReady !== false;
+  const orbitOnly = !!orbitToken && !Object.entries(sync.providers)
+    .some(([key, provider]) => key !== 'webdav' && isProviderReadyForSync(provider));
+  const [orbitTick, setOrbitTick] = useState(0);
+  const retryUpload = useRef({ failures: 0, after: 0 });
+  const dismissedRecovery = useRef(false);
+  const wakeOrbit = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (!orbitOnly || !account.canUpload || sync.autoSyncEnabled || convergentSyncPaused) return;
+    // A deliberate opt-out (including a legacy preference) always wins.
+    if (isPersistedAutoSyncEnabled(true)) getCloudSyncManager().setAutoSync(true);
+  }, [orbitOnly, orbitToken, account.canUpload, sync.autoSyncEnabled, convergentSyncPaused]);
+
   const { onApplyPayload, onApplyConvergentPayload } = config;
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastSyncedDataRef = useRef<string>('');
@@ -324,7 +345,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
   
   // Sync now handler - get fresh state directly from manager
   const syncNow = useCallback(async (options?: SyncNowOptions): Promise<boolean> => {
-    if (!enabled) return false;
+    if (!enabled || (isSyncRunningRef.current && options?.trigger !== 'manual')) return false;
     // Read through the shared external store at the operation boundary too.
     // This closes the small window between a Settings toggle and React
     // committing the subscription update in this hook instance.
@@ -471,6 +492,8 @@ export const useAutoSync = (config: AutoSyncConfig) => {
           throw new Error(t('sync.autoSync.interruptedApplyMessage'));
         }
 
+        if (trigger === 'auto' && orbitToken && (!isPersistedAutoSyncEnabled(manager.getState().autoSyncEnabled)
+          || (manager.getState().providers.webdav?.config as WebDAVConfig | undefined)?.token !== orbitToken)) return false;
         const results = await sync.syncNow(
           payload,
           {
@@ -518,6 +541,8 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         // useCloudSync.syncNow; keep here as defense for this path's merge logic).
         commitPluginSidecarsAfterSuccessfulSync(payload, resultList);
 
+        retryUpload.current = { failures: 0, after: 0 };
+        dismissedRecovery.current = false;
         lastSyncedDataRef.current = dataHash;
         manager.setPendingLocalSync(false);
 
@@ -542,8 +567,13 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       if (trigger === 'manual') {
         throw error;
       }
+      if (orbitToken && (manager.getState().providers.webdav?.config as WebDAVConfig | undefined)?.token === orbitToken) {
+        const failures = retryUpload.current.failures + 1;
+        retryUpload.current = { failures, after: Date.now() + Math.min(60000, 1500 * 2 ** Math.min(failures, 6)) };
+        setOrbitTick(n => n + 1);
+      }
       console.error('[AutoSync] Sync failed:', error);
-      if (options?.notifyOnFailure !== false) {
+      if (options?.notifyOnFailure !== false && (!orbitToken || retryUpload.current.failures <= 1)) {
         notify.error(
           error instanceof Error ? error.message : t('common.unknownError'),
           t('sync.autoSync.failedTitle'),
@@ -553,7 +583,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
     } finally {
       isSyncRunningRef.current = false;
     }
-  }, [enabled, sync, buildPayload, onApplyConvergentPayload, onApplyPayload, t]);
+  }, [enabled, orbitToken, sync, buildPayload, onApplyConvergentPayload, onApplyPayload, t]);
 
   const syncNowRef = useRef(syncNow);
   useEffect(() => {
@@ -683,6 +713,11 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       return;
     }
 
+    const orbit = connectedProvider === 'webdav' && isOrbitCloudConnection(state.providers.webdav.config as WebDAVConfig);
+    if (orbit && !isPersistedAutoSyncEnabled(state.autoSyncEnabled)) return;
+    const sourceToken = orbit ? (state.providers.webdav.config as WebDAVConfig).token : undefined;
+    const stillCurrent = () => !orbit || ((manager.getState().providers.webdav?.config as WebDAVConfig | undefined)?.token === sourceToken
+      && manager.getState().securityState === 'UNLOCKED' && isPersistedAutoSyncEnabled(manager.getState().autoSyncEnabled));
     checkRemoteInFlightRef.current = true;
 
     // Track whether the startup path completed in a state where the anchor/base
@@ -762,8 +797,8 @@ export const useAutoSync = (config: AutoSyncConfig) => {
             && (!replicaPayload || !hasMeaningfulCloudSyncData(replicaPayload))
           );
         }
-        await syncNowRef.current({ notifyOnFailure, allowEmptyConvergentSync });
-        return;
+        if (!stillCurrent()) return;
+        return await syncNowRef.current({ notifyOnFailure, allowEmptyConvergentSync });
       }
 
       await withRestoreBarrier(async (restoreScope) => {
@@ -774,7 +809,17 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         const base = await manager.loadSyncBase(connectedProvider);
         const inspection = await manager.inspectProviderRemote(connectedProvider);
 
+        if (!stillCurrent()) return;
         if (!inspection.payload || !inspection.remoteChanged || !inspection.remoteFile) {
+          // A saved local edit can survive a restart without ever reaching the cloud.
+          // Compare to the last *agreed* snapshot, not the first React render.
+          if (orbit && !remoteCheckDoneRef.current && !inspection.remoteChanged
+            && !(inspection.remoteMissing && base)) {
+            const local = await buildPayloadRef.current();
+            if (hasMeaningfulCloudSyncData(local) && (!base || !cloudSyncPayloadsEqual(base, local))) {
+              markCurrentDataSynced = false;
+            }
+          }
           // Remote unchanged (or empty) — no local mutation needed; anchor/base
           // are already in sync with remote from a previous run.
           startupConsistent = true;
@@ -794,7 +839,10 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         // means the user's data was lost (update, storage corruption, etc.).
         // Pause and ask the user what to do instead of silently merging.
         if (shouldPromptCloudVaultRecovery(localPayload, remotePayload)) {
+          if (orbit && dismissedRecovery.current) return;
           const userAction = await requestEmptyVaultRecovery(remotePayload);
+          if (!stillCurrent()) return;
+          dismissedRecovery.current = orbit && userAction === 'keep-empty';
 
           if (userAction === 'restore') {
             // Apply remote FIRST; only commit anchor/base after the UI-side
@@ -826,6 +874,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
           hasRemoteFile: Boolean(inspection.remoteFile),
         });
 
+        if (!stillCurrent()) return;
         if (conflictAction === 'download-remote') {
           // Apply remote FIRST; only commit anchor/base after the UI-side
           // state has accepted the remote payload, matching the empty-vault
@@ -836,6 +885,10 @@ export const useAutoSync = (config: AutoSyncConfig) => {
           });
           startupConsistent = true;
           markCurrentDataSynced = false;
+          if (orbit && Object.values(state.providers).filter(isProviderReadyForSync).length === 1) {
+            skipNextSyncHashRef.current = getSyncPayloadDataHash(remotePayload);
+            return;
+          }
           const roundTripResults = await manager.syncAllProviders(remotePayload, {
             conflictActionOverride: 'upload-local',
           });
@@ -853,7 +906,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
           } else if (!roundTripFullySynced) {
             console.warn('[AutoSync] Cloud-wins round-trip did not update every provider; leaving next auto-sync enabled for retry.');
           }
-          notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
+          if (!orbit) notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
           return;
         }
 
@@ -901,10 +954,15 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         await Promise.resolve(onApplyPayloadRef.current(portableMerge, localPayload.aiSessions ?? [], restoreScope));
         // Base is the last-agreed remote snapshot; store the portable remote
         // view so future diffs never treat device-bound enc:v1 as cloud truth.
-        await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload);
+        await manager.commitRemoteInspection(connectedProvider, remoteFile, remotePayload, orbit ? { recordDownload: true } : {});
         startupConsistent = true;
         markCurrentDataSynced = false;
-        notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
+        if (orbit && cloudSyncPayloadsEqual(portableMerge, remotePayload)
+          && Object.values(state.providers).filter(isProviderReadyForSync).length === 1) {
+          skipNextSyncHashRef.current = getSyncPayloadDataHash(portableMerge);
+          return;
+        }
+        if (!orbit) notify.success(tRef.current('sync.autoSync.syncedMessage'), tRef.current('sync.autoSync.syncedTitle'));
 
         // If the three-way merge introduced any local-only additions that the
         // remote does not yet have, we MUST round-trip those to the cloud.
@@ -968,7 +1026,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       // Leave hasCheckedRemoteRef=false so the next startup (or the next
       // provider/unlock transition) can retry.
     } finally {
-      if (startupConsistent) {
+      if (startupConsistent && stillCurrent()) {
         if (!isInitializedRef.current) {
           isInitializedRef.current = true;
         }
@@ -990,11 +1048,13 @@ export const useAutoSync = (config: AutoSyncConfig) => {
         // below re-fires checkRemoteVersion on the next provider/
         // unlock/startupReady transition, and a manual sync from
         // Settings remains available as an escape hatch.
+        if (orbit && !remoteCheckDoneRef.current) setOrbitTick(n => n + 1);
         remoteCheckDoneRef.current = true;
         await refreshPendingLocalSyncRef.current();
       }
       checkRemoteInFlightRef.current = false;
     }
+    return startupConsistent;
     // Intentionally minimal deps: `buildPayload`, `config.onApplyPayload`,
     // and `config.startupReady` are read through refs above so their
     // identity flips (every vault edit produces a fresh `buildPayload`
@@ -1041,7 +1101,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       };
     }
     // Skip if not ready
-    if (!sync.hasAnyConnectedProvider || !sync.autoSyncEnabled || !sync.isUnlocked) {
+    if (!sync.hasAnyConnectedProvider || !sync.autoSyncEnabled || !sync.isUnlocked || (orbitToken && !orbitActive)) {
       // Drop any pending debounce when auto-sync (or readiness) turns off so a
       // timer scheduled while enabled cannot fire after the toggle (#2976).
       if (syncTimeoutRef.current) {
@@ -1134,12 +1194,14 @@ export const useAutoSync = (config: AutoSyncConfig) => {
           return;
         }
 
+        if (orbitActive && ['BLOCKED', 'CONFLICT'].includes(manager.getState().syncState)) return;
+        if (orbitActive && checkRemoteInFlightRef.current) { wakeOrbit.current?.(); return; }
         const didSync = await syncNow();
         if (didSync && skipHash !== null && skipNextSyncHashRef.current === skipHash) {
           skipNextSyncHashRef.current = null;
         }
       })();
-    }, 3000);
+    }, orbitActive ? Math.max(650, retryUpload.current.after - Date.now()) : 3000);
     
     return () => {
       cancelled = true;
@@ -1153,6 +1215,8 @@ export const useAutoSync = (config: AutoSyncConfig) => {
     sync.isUnlocked,
     sync.isSyncing,
     getDataHash,
+    orbitTick,
+    orbitToken, orbitActive,
     syncNow,
     config.settingsVersion,
     enabled,
@@ -1194,6 +1258,50 @@ export const useAutoSync = (config: AutoSyncConfig) => {
     syncableSettingsStorageVersion,
   ]);
   
+  // Reset the account-specific baseline even on a direct account switch.
+  useEffect(() => {
+    retryUpload.current = { failures: 0, after: 0 };
+    dismissedRecovery.current = false;
+    if (!orbitToken) return;
+    remoteCheckDoneRef.current = hasCheckedRemoteRef.current = isInitializedRef.current = false;
+    lastSyncedDataRef.current = '';
+    skipNextSyncHashRef.current = null;
+  }, [orbitToken]);
+
+  useEffect(() => {
+    if (!orbitActive || !orbitToken) return;
+    let closed = false;
+    const queue = createOrbitReconciler(async () => {
+      const state = manager.getState();
+      if (state.syncState === 'BLOCKED' || state.syncState === 'CONFLICT' || readInterruptedVaultApply()) return 'ok';
+      if (isSyncRunningRef.current || checkRemoteInFlightRef.current || state.syncState === 'SYNCING') return 'busy';
+      const done = await checkRemoteVersionRef.current({ force: true, notifyOnFailure: false });
+      if (closed || !isPersistedAutoSyncEnabled(manager.getState().autoSyncEnabled)) return 'ok';
+      if (!done) return remoteCheckDoneRef.current && !dismissedRecovery.current ? 'retry' : 'ok';
+      if (manager.getState().pendingLocalSync) setOrbitTick(n => n + 1);
+      return 'ok';
+    });
+    wakeOrbit.current = queue.wake;
+    const stop = watchOrbit(orbitToken, event => {
+      if (event === 'vault' || event === 'all' || event === 'ready') queue.wake();
+    });
+    const resume = () => { if (!document.hidden) queue.wake(); };
+    const online = () => {
+      retryUpload.current.after = 0;
+      queue.wake();
+    };
+    window.addEventListener('online', online);
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      closed = true;
+      wakeOrbit.current = undefined;
+      queue.close();
+      stop?.();
+      window.removeEventListener('online', online);
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [orbitToken, orbitActive]);
+
   // Check remote version on startup/unlock, then retry with backoff
   // while the inspect keeps failing. Without the timer-based retry,
   // a failure that doesn't coincide with a dep change would wedge the
@@ -1207,6 +1315,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       !sync.hasAnyConnectedProvider ||
       !sync.isUnlocked ||
       hasCheckedRemoteRef.current ||
+      (!!orbitToken && !orbitActive) ||
       config.startupReady === false
     ) {
       return;
@@ -1257,7 +1366,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       cancelled = true;
       if (timerId) clearTimeout(timerId);
     };
-  }, [convergentSyncPaused, enabled, sync.hasAnyConnectedProvider, sync.isUnlocked, config.startupReady]);
+  }, [convergentSyncPaused, enabled, sync.hasAnyConnectedProvider, sync.isUnlocked, config.startupReady, orbitActive, orbitToken]);
 
   const runRuntimeRemoteCheck = useCallback(async (options?: { force?: boolean }) => {
     if (!enabled) return;
@@ -1303,15 +1412,18 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       return;
     }
 
-    const intervalMs = getRuntimeRemoteCheckIntervalMs(sync.autoSyncInterval);
+    if (orbitToken && !orbitActive) return;
+    const intervalMs = orbitActive ? 30000 : getRuntimeRemoteCheckIntervalMs(sync.autoSyncInterval);
     const timerId = window.setInterval(() => {
-      void runRuntimeRemoteCheck();
+      if (orbitActive) wakeOrbit.current?.();
+      else void runRuntimeRemoteCheck();
     }, intervalMs);
 
     return () => window.clearInterval(timerId);
   }, [
     convergentSyncPaused,
     enabled,
+    orbitActive, orbitToken,
     runRuntimeRemoteCheck,
     sync.autoSyncEnabled,
     sync.autoSyncInterval,
@@ -1322,7 +1434,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
   // Also re-check when the user returns to the app or the network comes back.
   useEffect(() => {
     if (!enabled) return;
-    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    if (orbitToken || typeof window === 'undefined' || typeof document === 'undefined') return;
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -1339,7 +1451,7 @@ export const useAutoSync = (config: AutoSyncConfig) => {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', handleOnline);
     };
-  }, [enabled, runRuntimeRemoteCheck]);
+  }, [enabled, orbitToken, runRuntimeRemoteCheck]);
   
   // Reset check flags when provider disconnects
   useEffect(() => {

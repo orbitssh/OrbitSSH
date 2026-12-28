@@ -626,6 +626,7 @@ export class CloudSyncManager {
     adapter: CloudAdapter,
     allowNotModified = false,
   ): Promise<{
+    remoteMissing?: boolean;
     remoteChanged: boolean;
     remoteFile: SyncedFile | null;
     error?: string;
@@ -657,6 +658,7 @@ export class CloudSyncManager {
   }
 
   async inspectProviderRemote(provider: CloudProvider): Promise<{
+    remoteMissing?: boolean;
     remoteChanged: boolean;
     remoteFile: SyncedFile | null;
     payload: SyncPayload | null;
@@ -741,8 +743,8 @@ export class CloudSyncManager {
   /**
    * Download and apply data from a provider
    */
-  async downloadFromProvider(provider: CloudProvider): Promise<RemoteSyncPayload | null> {
-    return downloadFromProviderImpl.call(this, provider);
+  async downloadFromProvider(provider: CloudProvider, snapshot?: SyncedFile): Promise<RemoteSyncPayload | null> {
+    return downloadFromProviderImpl.call(this, provider, snapshot);
   }
 
   // ========================================================================

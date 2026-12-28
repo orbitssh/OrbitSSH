@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { History, KeyRound, Plus, RefreshCw, Server, Users } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
+import { watchOrbit } from '../../application/state/orbitLiveSync';
 import { onOrbitTeamLock, runOrbitTeam } from '../../application/state/orbitTeamsBridge';
 import type {
   OrbitInviteRole, OrbitTeam, OrbitTeamCommand, OrbitTeamDetails, OrbitTeamHost, OrbitTeamHostInput,
@@ -164,8 +165,10 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
     if (!loaded || !unlocked || busy) return;
     let stopped = false;
     let pending = false;
+    let queued = false;
     const poll = async () => {
-      if (stopped || pending || document.hidden || operation.current || !active.current) return;
+      if (pending) { queued = true; return; }
+      if (stopped || document.hidden || operation.current || !active.current) return;
       const generation = epoch.current;
       pending = true;
       try {
@@ -203,13 +206,18 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
         setError(code);
       } finally {
         pending = false;
+        if (queued && !stopped) { queued = false; void poll(); }
       }
     };
+    const stop = watchOrbit(token, event => {
+      if (event === 'teams' || event === 'ready' || event === 'all' || event === 'expired') void poll();
+    });
     const timer = window.setInterval(() => void poll(), 15000);
     window.addEventListener('focus', poll);
     document.addEventListener('visibilitychange', poll);
     return () => {
       stopped = true;
+      stop?.();
       window.clearInterval(timer);
       window.removeEventListener('focus', poll);
       document.removeEventListener('visibilitychange', poll);
@@ -269,14 +277,14 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
           <p className="text-sm text-muted-foreground">{t('orbitTeams.desc')}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void perform(() => refresh(selected))}>
+          <Button size="sm" variant="ghost" className="gap-1.5" disabled={busy} onClick={() => void perform(() => refresh(selected))}>
             <RefreshCw size={14} /> {t('orbitTeams.refresh')}
           </Button>
           {unlocked && <>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditor({ kind: 'join' })}>
               {t('orbitTeams.join')}
             </Button>
-            {canCreate && <Button size="sm" disabled={busy} onClick={() => setEditor({ kind: 'create' })}>
+            {canCreate && <Button size="sm" className="gap-1.5" disabled={busy} onClick={() => setEditor({ kind: 'create' })}>
               <Plus size={14} /> {t('orbitTeams.create')}
             </Button>}
           </>}
@@ -293,13 +301,18 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
       )}
 
       {loaded && !unlocked && (
-        <form onSubmit={unlock} className="flex flex-wrap items-end gap-2 rounded-lg border bg-card p-4">
-          <div className="min-w-48 flex-1 space-y-1.5">
-            <Label htmlFor={unlockId}>{t('cloudSync.orbit.password')}</Label>
-            <Input id={unlockId} name="password" type="password" autoComplete="current-password" disabled={busy} required />
-            <p className="text-xs text-muted-foreground">{t('orbitTeams.unlockHelp')}</p>
+        <form onSubmit={unlock} className="@container rounded-lg border bg-card p-4">
+          <div className="grid grid-cols-1 gap-x-2 gap-y-1.5 @min-[30rem]:grid-cols-[minmax(0,1fr)_auto]">
+            <Label className="col-span-full" htmlFor={unlockId}>{t('cloudSync.orbit.password')}</Label>
+            <Input id={unlockId} aria-describedby={unlockId + '-help'} name="password" type="password"
+              autoComplete="current-password" disabled={busy} required />
+            <p id={unlockId + '-help'} className="col-span-full text-xs text-muted-foreground">{t('orbitTeams.unlockHelp')}</p>
+            <Button type="submit" disabled={busy}
+              className="mt-1.5 h-auto min-h-10 gap-1.5 whitespace-normal px-3 @min-[30rem]:col-start-2 @min-[30rem]:row-start-2 @min-[30rem]:mt-0">
+              <KeyRound size={15} aria-hidden="true" className="shrink-0" />
+              <span>{t('orbitTeams.unlock')}</span>
+            </Button>
           </div>
-          <Button type="submit" size="sm" disabled={busy}><KeyRound size={14} /> {t('orbitTeams.unlock')}</Button>
         </form>
       )}
 

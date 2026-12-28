@@ -688,7 +688,7 @@ export async function syncToProviderImpl(this: any,
     }
   }
 
-export async function downloadFromProviderImpl(this: any,provider: CloudProvider): Promise<RemoteSyncPayload | null> {
+export async function downloadFromProviderImpl(this: any, provider: CloudProvider, snapshot?: SyncedFile): Promise<RemoteSyncPayload | null> {
     if (this.state.securityState !== 'UNLOCKED' || !this.masterPassword) {
       throw new Error('Vault is locked');
     }
@@ -698,7 +698,7 @@ export async function downloadFromProviderImpl(this: any,provider: CloudProvider
     try {
       let remoteFile: SyncedFile | null;
       try {
-        remoteFile = await adapter.download({
+        remoteFile = snapshot ?? await adapter.download({
           signal: this.activeSyncAbortSignal,
         });
       } catch (downloadError) {

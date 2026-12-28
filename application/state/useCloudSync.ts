@@ -138,7 +138,7 @@ export interface CloudSyncHook {
     payload: SyncPayload,
     opts?: Pick<CloudSyncRunOptions, 'overrideShrink' | 'applyConvergentPayload' | 'signal' | 'forceSingleProvider'>,
   ) => Promise<SyncResult>;
-  downloadFromProvider: (provider: CloudProvider) => Promise<RemoteSyncPayload | null>;
+  downloadFromProvider: (provider: CloudProvider, snapshot?: SyncedFile) => Promise<RemoteSyncPayload | null>;
   commitRemoteInspection: (provider: CloudProvider, remoteFile: SyncedFile, payload: SyncPayload, opts?: { recordDownload?: boolean }) => Promise<void>;
   resolveConflict: (resolution: ConflictResolution) => Promise<RemoteSyncPayload | null>;
   resolveConvergentConflict: (
@@ -842,9 +842,9 @@ export const useCloudSync = (): CloudSyncHook => {
     }
   }, [ensureUnlocked]);
 
-  const downloadFromProviderWithUnlock = useCallback(async (provider: CloudProvider) => {
+  const downloadFromProviderWithUnlock = useCallback(async (provider: CloudProvider, snapshot?: SyncedFile) => {
     await ensureUnlocked();
-    return await manager.downloadFromProvider(provider);
+    return await manager.downloadFromProvider(provider, snapshot);
   }, [ensureUnlocked]);
 
   const commitRemoteInspectionWithUnlock = useCallback(async (

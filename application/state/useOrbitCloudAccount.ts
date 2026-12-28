@@ -73,10 +73,12 @@ export function useOrbitCloudAccount(config?: WebDAVConfig) {
     void refresh();
     const interval = window.setInterval(() => { void refresh(); }, ACCOUNT_REFRESH_MS);
     window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onFocus);
     return () => {
       active = false;
       window.clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onFocus);
     };
   }, [token]);
 

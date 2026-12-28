@@ -709,6 +709,7 @@ export async function inspectProviderRemoteStateImpl(this: any,
   adapter: CloudAdapter,
   allowNotModified = false,
 ): Promise<{
+  remoteMissing?: boolean;
   remoteChanged: boolean;
   remoteFile: SyncedFile | null;
   error?: string;
@@ -742,6 +743,7 @@ export async function inspectProviderRemoteStateImpl(this: any,
 
       return {
         remoteChanged: decision.remoteChanged,
+        ...(!remoteFile ? { remoteMissing: true } : {}),
         remoteFile,
       };
     } catch (error) {
@@ -777,6 +779,7 @@ export async function checkProviderConflictImpl(this: any,
   }
 
 export async function inspectProviderRemoteImpl(this: any,provider: CloudProvider): Promise<{
+  remoteMissing?: boolean;
   remoteChanged: boolean;
   remoteFile: SyncedFile | null;
   payload: SyncPayload | null;
@@ -794,6 +797,7 @@ export async function inspectProviderRemoteImpl(this: any,provider: CloudProvide
     if (!inspection.remoteFile) {
       return {
         remoteChanged: inspection.remoteChanged,
+        ...(inspection.remoteMissing ? { remoteMissing: true } : {}),
         remoteFile: null,
         payload: null,
       };

@@ -55,6 +55,7 @@ export interface ConvergentSyncPanelProps {
   t: Translate;
   resolvedLocale: string | null;
   config: { enabled: boolean; initialized: boolean };
+  orbit?: boolean;
   preview: ConvergentMigrationPreview | null;
   busy: boolean;
   error: string | null;
@@ -69,6 +70,7 @@ export interface ConvergentSyncPanelProps {
 export const ConvergentSyncPanel: React.FC<ConvergentSyncPanelProps> = ({
   t,
   resolvedLocale,
+  orbit,
   config,
   preview,
   busy,
@@ -146,7 +148,7 @@ export const ConvergentSyncPanel: React.FC<ConvergentSyncPanelProps> = ({
           <div className="divide-y divide-border/40 text-xs">
             {preview.providers.map((provider) => (
               <div key={provider.provider} className="flex items-start justify-between gap-3 px-2 py-1.5">
-                <span className="font-medium">{provider.provider}</span>
+                <span className="font-medium">{orbit && provider.provider === 'webdav' ? 'OrbitSSH Cloud' : provider.provider}</span>
                 <span className="text-right text-muted-foreground">
                   {t(`cloudSync.convergent.preview.status.${provider.status}`)} · {t('cloudSync.convergent.preview.schema')} {provider.schemaVersion}
                   {provider.message ? ` · ${provider.message}` : ''}

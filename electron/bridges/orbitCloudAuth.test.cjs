@@ -76,3 +76,15 @@ test("distinguishes revoked sessions from unverified subscription data", async (
   await assert.rejects(revoked.account("test-token"), { message: "SESSION_EXPIRED" });
   await assert.rejects(partial.account("test-token"), { message: "ORBIT_ACCOUNT_STATUS_UNAVAILABLE" });
 });
+
+test("device summary excludes web sessions and does not expose session IDs", async () => {
+  const auth = createOrbitCloudAuth(async (url, request) => {
+    assert.equal(url, "https://orbitssh.com/api/auth/sessions");
+    assert.equal(request.headers.Authorization, "Bearer fixture");
+    return json({sessions: [
+      { kind: "desktop", deviceName: "Mac", id: "hidden", current: true, lastSeenAt: 123 },
+      { kind: "web", deviceName: "browser", id: "also hidden" },
+    ]});
+  });
+  assert.deepEqual(await auth.devices("fixture"), [{ name: "Mac", current: true, lastSeenAt: 123 }]);
+});
