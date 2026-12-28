@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { connectConfigProviderImpl } from './authMethods.ts';
 import { saveProviderConnectionImpl } from './stateAndSecurityMethods.ts';
@@ -9,7 +10,7 @@ function deferred() { let resolve; const promise=new Promise(r=>{resolve=r;});re
 
 for (const phase of ['initialize','encrypt','commit','changed-record','success']) {
   test('interactive login: '+phase+' is checked at the real adapter/storage boundary', async t => {
-    const initialized=deferred(), encrypted=deferred(), go=deferred(), abort=new AbortController();
+    const initialized=deferred(), encrypted=deferred(), go=deferred(), abort=new globalThis.AbortController();
     const previous={provider:'webdav',status:'connected',account:{id:fresh()},config:{
       endpoint:'https://orbitssh.com/api/sync/desktop/v1/vault',authType:'token',token:fresh()}};
     const storedPrevious={...previous,config:{...previous.config,token:sealed()}};
