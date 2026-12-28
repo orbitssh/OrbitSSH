@@ -362,6 +362,11 @@ test("ET exit handler stops auto-log stream before early-return guard when sessi
     kill() {},
   };
   const sender = makeSender(104);
+  // PTY is mocked, but ET now requires a resolved absolute OpenSSH path.
+  // Provide a private fixture through both platform resolver interfaces.
+  const sshExecutable = path.join(tmpDir, "bin", process.platform === "win32" ? "ssh.exe" : "ssh");
+  writeExecutable(sshExecutable);
+  const resolveSshFixture = (name) => name === "ssh" ? sshExecutable : null;
   const api = createEtSessionApi({
     fs,
     os,
@@ -373,7 +378,8 @@ test("ET exit handler stops auto-log stream before early-return guard when sessi
     randomUUID: require("node:crypto").randomUUID,
     sessions,
     bundledEtClient: () => "/fake/et",
-    findExecutable: () => null,
+    findExecutable: resolveSshFixture,
+    resolvePosixExecutable: resolveSshFixture,
     pty: { spawn: () => proc },
     electronModule: { webContents: { fromId: () => sender } },
     openTerminalOutputSession: () => {},
@@ -405,6 +411,7 @@ test("ET exit handler stops auto-log stream before early-return guard when sessi
     sessionLog: { enabled: true, directory: logDir, format: "raw" },
   });
   const session = sessions.get(sessionId);
+  assert.equal(session.sshExecutable, sshExecutable);
   assert.ok(session.logStreamToken, "ET session should persist logStreamToken");
   assert.equal(sessionLogStreamManager.hasStream(sessionId), true);
 

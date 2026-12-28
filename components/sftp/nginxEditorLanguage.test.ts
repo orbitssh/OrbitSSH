@@ -86,7 +86,11 @@ test('SFTP modal uses full paths, preserves manual selection and saves exact con
     await act(async () => { await ops!.onEditFileLeft(file, '/etc/nginx/conf.d/site.conf'); });
     assert.equal(paneProps!.languageId, 'nginx');
     await act(async () => { paneProps!.onLanguageChange('ini'); });
-    await act(async () => { paneProps!.onSave(); });
+    // The modal computes a real SHA-256 digest before calling its writer.
+    // Await the callback's completion instead of relying on an act() microtask flush.
+    await act(async () => { await paneProps!.onSave(); });
+    assert.equal(paneProps!.saving, false);
+    assert.equal(paneProps!.saveError, null);
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0].slice(0, 4), [connection.id, connection.hostId, '/etc/nginx/conf.d/site.conf', original]);
     await act(async () => { paneProps!.onPromoteToTab!(); });

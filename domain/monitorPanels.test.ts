@@ -42,7 +42,7 @@ test("drag ordering moves either direction without mutating saved references", (
   assert.equal(reorderMonitorHosts(saved, "a", "a"), saved);
 });
 test("monitor intervals include each supported cadence and default to five seconds", () => {
-  assert.deepEqual(MONITOR_INTERVALS, [1, 2, 3, 5, 10, 30, 60]);
+  assert.deepEqual(MONITOR_INTERVALS, [1, 2, 3, 5, 10, 15, 30, 60]);
   for (const interval of MONITOR_INTERVALS)
     assert.equal(normalizeMonitorPanels([{ ...panel, interval }])[0].interval, interval);
   assert.equal(normalizeMonitorPanels([{ ...panel, interval: undefined }])[0].interval, 5);

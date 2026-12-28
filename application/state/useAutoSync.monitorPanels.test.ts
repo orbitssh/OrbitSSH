@@ -437,7 +437,7 @@ test("an in-flight sync keeps the restore operation lock until remote write fini
   }
 });
 
-test("Orbit cloud reconciles a saved edit, coalesces local changes and applies remote hints without echo", async () => {
+test("Orbit cloud reconciles a saved edit, coalesces local changes and applies remote hints without echo", async (t) => {
   const manager = getCloudSyncManager();
   const state = manager.getState();
   const snapshot = { ...state, securityState: "UNLOCKED" as const, syncState: "IDLE" as const, autoSyncEnabled: true,
@@ -454,6 +454,7 @@ test("Orbit cloud reconciles a saved edit, coalesces local changes and applies r
   let base: SyncPayload | null = null;
   let missing = false;
   let checks = 0;
+  let pendingUpdates = 0;
   const mocks = {
     getState: () => snapshot,
     loadSyncBase: async () => base,
@@ -468,45 +469,72 @@ test("Orbit cloud reconciles a saved edit, coalesces local changes and applies r
       uploads.push(base);
       return new Map<CloudProvider, SyncResult>([["webdav", { provider: "webdav", success: true, action: "upload" }]]);
     },
-    setPendingLocalSync: (value: boolean) => { snapshot.pendingLocalSync = value; },
+    setPendingLocalSync: (value: boolean) => { snapshot.pendingLocalSync = value; pendingUpdates++; },
     setAvailablePluginSyncProviders: () => {},
   };
   const originals = Object.fromEntries(Object.keys(mocks).map(key => [key, manager[key as keyof typeof mocks]]));
   Object.assign(manager, mocks);
   let setGroups: React.Dispatch<React.SetStateAction<string[]>>;
+  let renderedGroups: string[] = [];
   const Probe = () => {
     const [groups, update] = React.useState(["saved offline"]);
     setGroups = update;
+    renderedGroups = groups;
     useAutoSync({ hosts: [], keys: [], snippets: [], customGroups: groups, startupReady: true,
       onApplyPayload: async (p) => { update(p.customGroups ?? []); }, onApplyConvergentPayload: async () => {} });
     return null;
   };
-  const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
+  // Virtualize debounce timers independently of CI wall time. Still yield
+  // the real event loop for asynchronous vault collection, then wait for an
+  // observed action/settled state rather than an arbitrary elapsed delay.
+  const realSetTimeout = setTimeout;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const advance = (ms: number) => act(async () => {
+    t.mock.timers.tick(ms);
+    await new Promise<void>(resolve => realSetTimeout(resolve, 5));
+  });
+  const waitFor = async (condition: () => boolean, message: string) => {
+    const deadline = Date.now() + 10_000;
+    while (!condition() && Date.now() < deadline) await advance(50);
+    assert.ok(condition(), message);
+  };
   let renderer: ReactTestRenderer | undefined;
   try {
     store.clear();
     await act(async () => { renderer = create(React.createElement(Probe)); });
-    assert.ok(notify);
-    await wait(950);
+    await waitFor(() => !!notify, "Orbit watch must subscribe");
+    await waitFor(() => uploads.length >= 1 && snapshot.pendingLocalSync === false, "the saved edit must upload and settle");
     assert.deepEqual(uploads.map(p => p.customGroups), [["saved offline"]]);
     await act(async () => { setGroups(["draft"]); });
-    await wait(100);
+    await advance(100);
+    assert.equal(uploads.length, 1, "the unsettled draft must not upload before the debounce");
     await act(async () => { setGroups(["final"]); });
-    await wait(950);
+    await waitFor(() => uploads.length >= 2 && snapshot.pendingLocalSync === false, "the final edit must upload and settle");
     assert.deepEqual(uploads.map(p => p.customGroups), [["saved offline"], ["final"]]);
     const before = checks;
+    const pendingBeforeRemote = pendingUpdates;
     remote = { ...uploads[1], customGroups: ["final", "other device"] };
-    notify("vault"); notify("vault");
-    await wait(350);
+    notify!("vault"); notify!("vault");
+    await waitFor(() => remote === undefined
+      && renderedGroups.includes("other device")
+      && pendingUpdates > pendingBeforeRemote
+      && snapshot.pendingLocalSync === false, "the remote hint must commit, apply and settle");
     assert.equal(checks, before + 1);
-    assert.equal(remote, undefined);
-    await wait(950);
+    assert.deepEqual(renderedGroups, ["final", "other device"]);
+    await advance(1_000); // run any trailing auto-upload timer after the applied state
+    await advance(0); // drain collection's asynchronous continuations
     assert.equal(uploads.length, 2, "receiving an update must not create another cloud version");
     await act(async () => { renderer!.unmount(); });
     assert.equal(notify, undefined);
     missing = true;
+    const beforeRestart = checks;
+    const pendingBeforeRestart = pendingUpdates;
     await act(async () => { renderer = create(React.createElement(Probe)); });
-    await wait(950);
+    await waitFor(() => checks > beforeRestart
+      && pendingUpdates > pendingBeforeRestart
+      && snapshot.pendingLocalSync === false, "restart must inspect the missing backup and settle");
+    await advance(1_000); // run any scheduled reconciliation after the missing-remote check
+    await advance(0);
     assert.equal(uploads.length, 2, "a missing cloud backup with a prior base must not be recreated by restart");
   } finally {
     await act(async () => { renderer?.unmount(); });
