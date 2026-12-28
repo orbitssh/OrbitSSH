@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { fingerprint, verifyInviteTag } = require("./orbitTeamCrypto.cjs");
+const { isCredentialProtectionAvailable } = require("./credentialBridge.cjs");
 
 function createTeamTrustStore({ directory, safeStorage, platform = process.platform }) {
   function fileFor(id) {
@@ -11,6 +12,9 @@ function createTeamTrustStore({ directory, safeStorage, platform = process.platf
   }
 
   function read(id) {
+    if (!isCredentialProtectionAvailable(safeStorage, true, platform)) {
+      throw new Error("TEAM_KEYCHAIN_UNAVAILABLE");
+    }
     let bytes;
     try {
       const file = fileFor(id);
@@ -28,8 +32,7 @@ function createTeamTrustStore({ directory, safeStorage, platform = process.platf
   }
 
   function update(id, change) {
-    if (!safeStorage?.isEncryptionAvailable?.() ||
-      (platform === "linux" && safeStorage.getSelectedStorageBackend?.() === "basic_text")) {
+    if (!isCredentialProtectionAvailable(safeStorage, true, platform)) {
       throw new Error("TEAM_KEYCHAIN_UNAVAILABLE");
     }
     const data = read(id);

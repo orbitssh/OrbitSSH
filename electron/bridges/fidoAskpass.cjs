@@ -11,7 +11,7 @@
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, randomBytes, timingSafeEqual } = require("node:crypto");
 const fidoPromptHandler = require("./fidoPromptHandler.cjs");
 
 const FIDO_ASKPASS_SCRIPT = String.raw`#!/usr/bin/env node
@@ -20,6 +20,7 @@ const net = require("node:net");
 const fs = require("node:fs");
 
 const sockPath = process.env.NETCATTY_FIDO_ASKPASS_SOCK;
+const authToken = process.env.NETCATTY_FIDO_ASKPASS_TOKEN;
 const leaseId = process.env.NETCATTY_FIDO_ASKPASS_LEASE || "";
 const prompt = process.argv.slice(2).join(" ") || process.env.SSH_ASKPASS_PROMPT || "";
 
@@ -27,9 +28,9 @@ function fail(code) {
   process.exit(code == null ? 1 : code);
 }
 
-if (!sockPath) fail(1);
+if (!sockPath || !authToken) fail(1);
 
-const payload = JSON.stringify({ prompt, type: "askpass", leaseId,
+const payload = JSON.stringify({ prompt, type: "askpass", leaseId, authToken,
   mode: process.env.SSH_ASKPASS_PROMPT || "" }) + "\n";
 const client = net.createConnection(sockPath);
 
@@ -75,6 +76,7 @@ setTimeout(() => finish(false), 170000);
 let askpassServer = null;
 /** @type {string|null} */
 let askpassSocketPath = null;
+let askpassAuthToken = null;
 /** @type {string|null} */
 let askpassScriptPath = null;
 /** @type {string|null} */
@@ -97,6 +99,7 @@ let lastLeasedSigningLeaseId = null;
 let activeSigningLeaseId = null;
 const signingQueue = [];
 let helperTimeoutMs = 30000;
+const MAX_IPC_FRAME_BYTES = 16 * 1024;
 
 function setHelperTimeoutForTests(value) {
   if (value != null && (!Number.isFinite(value) || value <= 0)) throw new Error("Invalid FIDO helper timeout");
@@ -118,6 +121,7 @@ function observeSkHelper(socket, entry, initial = "") {
   entry.controller.signal.addEventListener("abort", onAbort, { once: true });
   const consume = chunk => {
     buffer += chunk;
+    if (Buffer.byteLength(buffer) > MAX_IPC_FRAME_BYTES) { socket.destroy(); return; }
     const nl = buffer.indexOf("\n");
     if (nl === -1) return;
     let result;
@@ -180,7 +184,7 @@ function isWindowsNamedPipePath(socketPath) {
  */
 function resolveFidoAskpassSocketPath(baseDir, platform = process.platform) {
   if (platform === "win32") {
-    return `\\\\.\\pipe\\netcatty-fido-askpass-${randomUUID().slice(0, 8)}`;
+    return `\\\\.\\pipe\\netcatty-fido-askpass-${randomUUID()}`;
   }
   const normal = path.posix.join(baseDir, "askpass.sock");
   if (Buffer.byteLength(normal) <= 103) return normal;
@@ -251,7 +255,7 @@ function resolveSharedAgentPromptSender() {
     || liveSenderFromResolver(resolveWebContents);
 }
 
-function handleAskpassClient(socket, platform = process.platform) {
+function handleAskpassClient(socket, platform = process.platform, authToken = askpassAuthToken) {
   let buf = "";
   let handled = false;
   const controller = new AbortController();
@@ -259,10 +263,19 @@ function handleAskpassClient(socket, platform = process.platform) {
   // Dismiss that prompt even when the renderer has not clicked Continue.
   socket.once("close", () => controller.abort());
   socket.on("error", () => controller.abort());
+  // Unauthenticated/idle local connections must neither prompt the user nor
+  // consume unbounded memory or remain open indefinitely.
+  socket.setTimeout?.(10000);
+  socket.once("timeout", () => socket.destroy());
   socket.setEncoding("utf8");
   socket.on("data", async (chunk) => {
     if (handled) return;
     buf += chunk;
+    if (Buffer.byteLength(buf) > MAX_IPC_FRAME_BYTES) {
+      handled = true;
+      socket.end('{"ok":false,"error":"invalid_frame"}\n');
+      return;
+    }
     const nl = buf.indexOf("\n");
     if (nl === -1) return;
     handled = true;
@@ -273,8 +286,20 @@ function handleAskpassClient(socket, platform = process.platform) {
       socket.end(`${JSON.stringify({ ok: false, error: "bad_json" })}\n`);
       return;
     }
+    const presented = typeof msg?.authToken === "string" ? msg.authToken : "";
+    if (!authToken || authToken !== askpassAuthToken ||
+        !/^[0-9a-f]{64}$/.test(presented) ||
+        !timingSafeEqual(Buffer.from(presented, "ascii"), Buffer.from(authToken, "ascii"))) {
+      socket.end('{"ok":false,"error":"unauthorized"}\n');
+      return;
+    }
+    socket.setTimeout?.(0);
     if (msg?.type === "sk-helper") {
       observeSkHelper(socket, signingQueue[0], buf.slice(nl + 1));
+      return;
+    }
+    if (msg?.type !== "askpass") {
+      socket.end('{"ok":false,"error":"invalid_frame"}\n');
       return;
     }
     const prompt = String(msg?.prompt || "");
@@ -286,6 +311,12 @@ function handleAskpassClient(socket, platform = process.platform) {
       : fidoPromptHandler.classifyAskpassPrompt(prompt);
     const leaseId = typeof msg?.leaseId === "string" ? msg.leaseId : "";
     const leaseResolver = leaseId ? askpassLeases.get(leaseId) : null;
+    // A helper explicitly bound to a released/invalid lease must never be
+    // treated as an agent-spawned leaseless request and routed elsewhere.
+    if (leaseId && !leaseResolver) {
+      socket.end('{"ok":false,"error":"invalid_lease"}\n');
+      return;
+    }
     // Caller-bound leases (ssh-add) win and mark the active signing window.
     // Agent-spawned ssh-sk-helper has no lease (shared agent must not inherit a
     // starter lease) — route to that signing window, not the last acquire.
@@ -411,7 +442,9 @@ function ensureFidoAskpass(options = {}) {
     try { fs.unlinkSync(askpassSocketPath); } catch { /* ignore */ }
   }
 
-  askpassServer = net.createServer(handleAskpassClient);
+  const authToken = randomBytes(32).toString("hex");
+  askpassAuthToken = authToken;
+  askpassServer = net.createServer(socket => handleAskpassClient(socket, process.platform, authToken));
   askpassServer.on("error", (err) => {
     console.error("[FidoAskpass] server error:", err instanceof Error ? err.message : err);
   });
@@ -459,14 +492,14 @@ function selectFidoAskpassWrapper(wrapperPath, binaryPath, platform = process.pl
  */
 function buildFidoAskpassEnv(options = {}) {
   const artifacts = ensureFidoAskpass(options);
-  const leaseId = randomUUID().slice(0, 12);
-  if (typeof options.resolveWebContents === "function") {
-    askpassLeases.set(leaseId, options.resolveWebContents);
-  }
+  const leaseId = randomUUID();
+  askpassLeases.set(leaseId, typeof options.resolveWebContents === "function"
+    ? options.resolveWebContents : (resolveWebContents || defaultResolveWebContents));
   const env = {
     SSH_ASKPASS: selectFidoAskpassWrapper(artifacts.wrapperPath, options.sshBinaryPath, process.platform, options.env),
     SSH_ASKPASS_REQUIRE: "force",
     NETCATTY_FIDO_ASKPASS_SOCK: artifacts.socketPath,
+    NETCATTY_FIDO_ASKPASS_TOKEN: askpassAuthToken,
     NETCATTY_FIDO_ASKPASS_LEASE: leaseId,
     // OpenSSH only runs askpass when no TTY unless REQUIRE=force; still set DISPLAY on Linux.
     ...(process.platform === "linux" && !process.env.DISPLAY
@@ -511,6 +544,7 @@ function shutdownFidoAskpass() {
   }
   askpassServer = null;
   askpassSocketPath = null;
+  askpassAuthToken = null;
   askpassScriptPath = null;
   askpassWrapperPath = null;
   const outstandingLeaseIds = [...askpassLeases.keys()];

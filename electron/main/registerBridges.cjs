@@ -2,6 +2,7 @@
 
 let cloudSyncSessionPassword = null;
 const perfTrace = require("../perfTrace.cjs");
+const { isCredentialProtectionAvailable } = require("../bridges/credentialBridge.cjs");
 const { readClipboardFiles, readClipboardImage, readClipboardImagePngBytes, hasClipboardImage } = require("../bridges/clipboardFiles.cjs");
 const { registerSystemNotificationHandlers } = require("../bridges/systemNotification.cjs");
 const {
@@ -545,7 +546,7 @@ function createBridgeRegistrar(context) {
   
     const readPersistedCloudSyncPassword = () => {
       try {
-        if (!safeStorage?.isEncryptionAvailable?.()) return null;
+        if (!isCredentialProtectionAvailable(safeStorage, true)) return null;
         const filePath = getCloudSyncPasswordPath();
         if (!filePath || !fs.existsSync(filePath)) return null;
         const base64 = fs.readFileSync(filePath, "utf8");
@@ -561,11 +562,17 @@ function createBridgeRegistrar(context) {
   
     const persistCloudSyncPassword = (password) => {
       try {
-        if (!safeStorage?.isEncryptionAvailable?.()) return false;
+        if (!isCredentialProtectionAvailable(safeStorage, true)) return false;
         const filePath = getCloudSyncPasswordPath();
         if (!filePath) return false;
         const encrypted = safeStorage.encryptString(password);
-        fs.writeFileSync(filePath, encrypted.toString("base64"), { mode: 0o600 });
+        const staged = `${filePath}.${require("node:crypto").randomUUID()}`;
+        try {
+          fs.writeFileSync(staged, encrypted.toString("base64"), { mode: 0o600, flag: "wx" });
+          fs.renameSync(staged, filePath);
+        } finally {
+          try { fs.rmSync(staged, { force: true }); } catch { /* preserve original error */ }
+        }
         return true;
       } catch (err) {
         console.warn("[CloudSync] Failed to persist password:", err?.message || err);
@@ -1135,7 +1142,9 @@ function createBridgeRegistrar(context) {
     ipcMain.handle("netcatty:cloudSync:session:setPassword", async (_event, password) => {
       cloudSyncSessionPassword = typeof password === "string" && password.length ? password : null;
       if (cloudSyncSessionPassword) {
-        persistCloudSyncPassword(cloudSyncSessionPassword);
+        if (!persistCloudSyncPassword(cloudSyncSessionPassword)) {
+          console.warn("[CloudSync] Secure password persistence unavailable; this unlock is in memory only. Re-enter the password after restart.");
+        }
         // Peer renderers may have observed MASTER_KEY_CONFIG before the
         // settings renderer finished unlocking and shared this password.
         for (const win of BrowserWindow.getAllWindows()) {

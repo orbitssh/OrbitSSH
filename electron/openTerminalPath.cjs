@@ -21,8 +21,12 @@ function expandHomePath(targetPath, { osHomedir = os.homedir } = {}) {
  * Handles leftover quotes, trailing dots from the Windows shell `"%1."` trick,
  * and drive-root trailing separators.
  */
-function normalizeOpenTerminalPathToken(rawPath) {
+function normalizeOpenTerminalPathToken(rawPath, platform = process.platform) {
   if (typeof rawPath !== "string") return "";
+  // POSIX argv is already split by the calling shell. Whitespace, single
+  // quotes, backslashes, and final dots can all be literal filename bytes.
+  // Only Windows Explorer's shell verb needs the historical cleanup.
+  if (platform !== "win32") return rawPath;
   let value = rawPath.trim();
   if (!value) return "";
 
@@ -36,17 +40,15 @@ function normalizeOpenTerminalPathToken(rawPath) {
 
   // Windows shell verbs use `"%1."` / `"%V."` so drive roots don't break quoting.
   // Drop a single trailing dot when it is not part of a `..` segment.
-  if (process.platform === "win32" || /^[A-Za-z]:[\\/]/.test(value) || value.includes("\\")) {
-    if (value.length > 1 && value.endsWith(".") && !value.endsWith("..")) {
-      value = value.slice(0, -1);
-    }
-    // Normalize trailing separators except for drive roots like `C:\`.
-    if (/^[A-Za-z]:\\$/.test(value) || /^[A-Za-z]:\/$/.test(value)) {
-      return value;
-    }
-    while (value.length > 1 && (value.endsWith("\\") || value.endsWith("/"))) {
-      value = value.slice(0, -1);
-    }
+  if (value.length > 1 && value.endsWith(".") && !value.endsWith("..")) {
+    value = value.slice(0, -1);
+  }
+  // Normalize trailing separators except for drive roots like `C:\`.
+  if (/^[A-Za-z]:\\$/.test(value) || /^[A-Za-z]:\/$/.test(value)) {
+    return value;
+  }
+  while (value.length > 1 && (value.endsWith("\\") || value.endsWith("/"))) {
+    value = value.slice(0, -1);
   }
 
   return value;
@@ -61,11 +63,18 @@ function isOpenTerminalFlag(arg) {
     ));
 }
 
-function readOpenTerminalFlagValue(argv, index, flag) {
+function hasFlagValue(value, flag, platform) {
+  return typeof value === "string" && (
+    flag === OPEN_TERMINAL_PATH_ARG && platform !== "win32"
+      ? value.length > 0 : value.trim().length > 0
+  );
+}
+
+function readOpenTerminalFlagValue(argv, index, flag, platform) {
   const arg = argv[index];
   if (arg === flag) {
     const next = argv[index + 1];
-    if (typeof next !== "string" || !next.trim() || isOpenTerminalFlag(next)) {
+    if (!hasFlagValue(next, flag, platform) || isOpenTerminalFlag(next)) {
       return { value: "", consumed: 0 };
     }
     return { value: next, consumed: 1 };
@@ -96,7 +105,7 @@ function sanitizeOpenTerminalShell(rawShell) {
  * Group adjacent path and shell flags into launch requests.
  * A second path or shell starts a new request. Either field may be absent.
  */
-function collectOpenTerminalRequests(argv) {
+function collectOpenTerminalRequests(argv, { platform = process.platform } = {}) {
   if (!Array.isArray(argv)) return [];
   const requests = [];
   let current = null;
@@ -111,10 +120,10 @@ function collectOpenTerminalRequests(argv) {
     const arg = argv[index];
     if (typeof arg !== "string") continue;
 
-    const pathFlag = readOpenTerminalFlagValue(argv, index, OPEN_TERMINAL_PATH_ARG);
+    const pathFlag = readOpenTerminalFlagValue(argv, index, OPEN_TERMINAL_PATH_ARG, platform);
     if (pathFlag) {
       if (current?.path) flush();
-      const normalized = normalizeOpenTerminalPathToken(pathFlag.value);
+      const normalized = normalizeOpenTerminalPathToken(pathFlag.value, platform);
       if (normalized) {
         if (!current) current = {};
         current.path = normalized;
@@ -123,7 +132,7 @@ function collectOpenTerminalRequests(argv) {
       continue;
     }
 
-    const shellFlag = readOpenTerminalFlagValue(argv, index, OPEN_TERMINAL_SHELL_ARG);
+    const shellFlag = readOpenTerminalFlagValue(argv, index, OPEN_TERMINAL_SHELL_ARG, platform);
     if (shellFlag) {
       if (current?.shell) flush();
       const shell = sanitizeOpenTerminalShell(shellFlag.value);
@@ -140,29 +149,29 @@ function collectOpenTerminalRequests(argv) {
   return requests;
 }
 
-function collectOpenTerminalPathArgs(argv) {
-  return collectOpenTerminalRequests(argv)
+function collectOpenTerminalPathArgs(argv, options = {}) {
+  return collectOpenTerminalRequests(argv, options)
     .map((request) => request.path)
     .filter(Boolean);
 }
 
-function hasOpenTerminalLaunchArgs(argv) {
+function hasOpenTerminalLaunchArgs(argv, { platform = process.platform } = {}) {
   if (!Array.isArray(argv)) return false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (typeof arg !== "string") continue;
     if (arg === OPEN_TERMINAL_PATH_ARG || arg === OPEN_TERMINAL_SHELL_ARG) {
       const next = argv[index + 1];
-      if (typeof next === "string" && next.trim() && !isOpenTerminalFlag(next)) return true;
+      if (hasFlagValue(next, arg, platform) && !isOpenTerminalFlag(next)) return true;
       continue;
     }
     const pathPrefix = `${OPEN_TERMINAL_PATH_ARG}=`;
     const shellPrefix = `${OPEN_TERMINAL_SHELL_ARG}=`;
     if (arg.startsWith(pathPrefix) || arg.startsWith(shellPrefix)) {
-      const value = arg.startsWith(pathPrefix)
-        ? arg.slice(pathPrefix.length)
-        : arg.slice(shellPrefix.length);
-      if (value.trim()) return true;
+      const isPath = arg.startsWith(pathPrefix);
+      const value = isPath ? arg.slice(pathPrefix.length) : arg.slice(shellPrefix.length);
+      const flag = isPath ? OPEN_TERMINAL_PATH_ARG : OPEN_TERMINAL_SHELL_ARG;
+      if (hasFlagValue(value, flag, platform)) return true;
     }
   }
   return false;
@@ -172,9 +181,10 @@ function resolveOpenTerminalPath(rawPath, {
   baseDirectory,
   fsModule = fs,
   pathModule = path,
+  platform = process.platform,
   logWarn = console.warn,
 } = {}) {
-  const normalized = normalizeOpenTerminalPathToken(rawPath);
+  const normalized = normalizeOpenTerminalPathToken(rawPath, platform);
   if (!normalized) return null;
 
   try {
@@ -194,7 +204,7 @@ function resolveOpenTerminalPath(rawPath, {
 
 function resolveOpenTerminalRequestsFromArgs(argv, options = {}) {
   const requests = [];
-  for (const raw of collectOpenTerminalRequests(argv)) {
+  for (const raw of collectOpenTerminalRequests(argv, options)) {
     if (raw.path) {
       const resolvedPath = resolveOpenTerminalPath(raw.path, options);
       // A requested directory that does not resolve must not fall open in the

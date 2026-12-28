@@ -5,7 +5,7 @@ import { FileType, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import React, { useCallback, useMemo, useState } from "react";
 import { useI18n } from "../../../application/i18n/I18nProvider";
 import { useSftpFileAssociations } from "../../../application/state/useSftpFileAssociations";
-import { useSettingsState } from "../../../application/state/useSettingsState";
+import type { useSettingsState } from "../../../application/state/useSettingsState";
 import { useStoredString } from "../../../application/state/useStoredString";
 import {
   STORAGE_KEY_SFTP_DEFAULT_DOWNLOAD_DIR,
@@ -50,7 +50,22 @@ const getOpenerLabel = (
   return openerType;
 };
 
-export default function SettingsFileAssociationsTab() {
+type FileAssociationsSettings = Pick<ReturnType<typeof useSettingsState>,
+  | 'sftpDoubleClickBehavior' | 'setSftpDoubleClickBehavior'
+  | 'sftpAutoSync' | 'setSftpAutoSync'
+  | 'sftpShowHiddenFiles' | 'setSftpShowHiddenFiles'
+  | 'sftpUseCompressedUpload' | 'setSftpUseCompressedUpload'
+  | 'sftpSkipUnchanged' | 'setSftpSkipUnchanged'
+  | 'sftpAutoOpenSidebar' | 'setSftpAutoOpenSidebar'
+  | 'sftpFollowTerminalCwd' | 'setSftpFollowTerminalCwd'
+  | 'sftpDefaultViewMode' | 'setSftpDefaultViewMode'
+  | 'sftpTransferConcurrency' | 'setSftpTransferConcurrency'
+  | 'sshTransportIdleTtlMs' | 'setSshTransportIdleTtlMs'
+>;
+
+// Reuse the Settings window's settings owner; this tab should never create a
+// second copy of the app's global settings effects just to edit SFTP options.
+export default function SettingsFileAssociationsTab({ settings }: { settings: FileAssociationsSettings }) {
   const { t } = useI18n();
   const [packedDownload, setPackedDownload] = useStoredString<string>(STORAGE_KEY_SFTP_USE_PACKED_DOWNLOAD, "true");
   const [storedDownloadDir, setStoredDownloadDir] = useStoredString<string>(STORAGE_KEY_SFTP_DEFAULT_DOWNLOAD_DIR, "");
@@ -74,7 +89,7 @@ export default function SettingsFileAssociationsTab() {
     sftpDefaultViewMode, setSftpDefaultViewMode,
     sftpTransferConcurrency, setSftpTransferConcurrency,
     sshTransportIdleTtlMs, setSshTransportIdleTtlMs,
-  } = useSettingsState();
+  } = settings;
   const associations = getAllAssociations();
   const defaultOpener = getDefaultOpener();
   const [editingExtension, setEditingExtension] = useState<string | null>(null);

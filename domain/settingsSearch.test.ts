@@ -331,8 +331,11 @@ test("platform-gated entries never hide cross-platform settings", () => {
 
 test("resolveSettingsPlatform maps Electron-style platform strings", () => {
   assert.equal(resolveSettingsPlatform("MacIntel"), "mac");
+  assert.equal(resolveSettingsPlatform("darwin"), "mac");
   assert.equal(resolveSettingsPlatform("Win32"), "win");
   assert.equal(resolveSettingsPlatform("Linux x86_64"), "linux");
+  assert.equal(resolveSettingsPlatform("Wayland"), "linux");
+  assert.equal(resolveSettingsPlatform("Android"), "linux");
   assert.equal(resolveSettingsPlatform(""), "linux");
 });
 

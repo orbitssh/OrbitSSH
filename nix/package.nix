@@ -34,21 +34,42 @@ let
   sshWrapped = writeShellScriptBin "ssh" ''
     real_ssh="${openssh}/bin/ssh"
     config="''${HOME}/.ssh/config"
+    fail() { echo "OrbitSSH Nix SSH config: $*" >&2; exit 1; }
     if [ -e "$config" ]; then
-      owner="$(stat -c %u -L "$config" 2>/dev/null || true)"
+      owner="$(stat -c %u -L -- "$config" 2>/dev/null || true)"
       me="$(id -u)"
-      if [ -n "$owner" ] && [ "$owner" != "$me" ] && [ "$owner" != 0 ]; then
+      # The bwrap user namespace maps a root-owned immutable Nix store file
+      # to the kernel overflow uid. Do not bypass OpenSSH's owner checks for
+      # arbitrary other-user files or files outside the store.
+      if [ "$owner" = 65534 ] && [ "$owner" != "$me" ]; then
+        target="$(readlink -f -- "$config")" || fail "cannot resolve ~/.ssh/config"
+        case "$target" in
+          /nix/store/*) ;;
+          *) fail "refusing a config outside the Nix store with unmapped ownership" ;;
+        esac
+        [ -f "$target" ] || fail "resolved SSH config is not a regular file"
+        [ "$(stat -c %u -- "$target" 2>/dev/null)" = 65534 ] || fail "resolved SSH config ownership changed"
+        mode="$(stat -c %a -- "$target" 2>/dev/null)" || fail "cannot check SSH config permissions"
+        case "$mode" in "") fail "invalid SSH config permissions" ;; *[!0-7]*) fail "invalid SSH config permissions" ;; esac
+        (( (8#$mode & 0022) == 0 )) || fail "SSH config is writable by group or others"
+
+        umask 077
         cache="''${XDG_CACHE_HOME:-$HOME/.cache}/orbitssh"
         snap="$cache/ssh_config"
-        mkdir -p "$cache"
-        # Always refresh: nix store files have frozen old mtimes, so -nt
-        # never sees a newer home-manager generation after the first copy.
-        # Publish via a unique staging file + mv so a concurrent ssh -F
-        # reader never sees a truncated snapshot (cp truncates first).
-        snap_tmp="$snap.tmp.$$"
-        cp -L "$config" "$snap_tmp"
-        chmod 600 "$snap_tmp"
-        mv -f "$snap_tmp" "$snap"
+        [ ! -L "$cache" ] || fail "refusing a symlink at the private cache directory"
+        mkdir -p -m 700 -- "$cache" || fail "cannot create the private cache"
+        [ ! -L "$cache" ] && [ -d "$cache" ] &&
+          [ "$(stat -c %u -- "$cache" 2>/dev/null)" = "$me" ] ||
+          fail "private cache is not owned by the current user"
+        chmod 700 -- "$cache" || fail "cannot secure the private cache"
+        # Always refresh: Nix store mtimes are frozen. A failed copy must not
+        # silently run OpenSSH with the previous generation's cached config.
+        snap_tmp="$(mktemp -- "$cache/.ssh_config.XXXXXXXX")" || fail "cannot stage config"
+        trap 'rm -f -- "$snap_tmp"' EXIT
+        cat -- "$target" > "$snap_tmp" || fail "cannot read Nix store config"
+        chmod 600 -- "$snap_tmp" || fail "cannot secure staged config"
+        mv -fT -- "$snap_tmp" "$snap" || fail "cannot publish staged config"
+        trap - EXIT
         exec "$real_ssh" -F "$snap" "$@"
       fi
     fi
@@ -61,14 +82,18 @@ appimageTools.wrapType2 {
   extraPkgs = pkgs: [ sshWrapped ];
 
   extraInstallCommands = ''
-    desktopSource="$(find ${appimageContents} -maxdepth 3 -name '*.desktop' -print -quit)"
-    if [ -n "$desktopSource" ]; then
-      desktopFile="$out/share/applications/orbitssh.desktop"
-      install -Dm444 "$desktopSource" "$desktopFile"
-      substituteInPlace "$desktopFile" \
-        --replace "Exec=AppRun" "Exec=orbitssh" \
-        --replace "Exec=OrbitSSH" "Exec=orbitssh"
+    # The filename is the Electron desktop/portal identity, not the executable
+    # name. Copy exactly one matching entry from the verified AppImage.
+    desktopSource="$(find ${appimageContents} -maxdepth 3 -name 'com.orbitssh.desktop.desktop' -print -quit)"
+    if [ -z "$desktopSource" ]; then
+      echo "The OrbitSSH AppImage does not contain the expected desktop identity" >&2
+      exit 1
     fi
+    desktopFile="$out/share/applications/com.orbitssh.desktop.desktop"
+    install -Dm444 "$desktopSource" "$desktopFile"
+    substituteInPlace "$desktopFile" \
+      --replace "Exec=AppRun" "Exec=orbitssh" \
+      --replace "Exec=OrbitSSH" "Exec=orbitssh"
 
     if [ -d "${appimageContents}/usr/share/icons" ]; then
       mkdir -p "$out/share"

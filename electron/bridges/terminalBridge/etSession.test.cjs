@@ -60,7 +60,7 @@ function makeApi(t, overrides = {}) {
     trackSessionIdlePrompt: () => {},
     createPtyOutputBuffer: overrides.createPtyOutputBuffer
       || (() => ({ bufferData() {}, flush() {}, flushPaced() {} })),
-    findExecutable: (name) => (name === "ssh" ? fakeSsh : name),
+    findExecutable: overrides.findExecutable || ((name) => (name === "ssh" ? fakeSsh : name)),
     bundledEtClient,
   });
   return { api, base, sessions };
@@ -1406,6 +1406,34 @@ test("prepareEtSshEnvironment prepends ssh wrapper onto session PATH", (t) => {
   const pathKey = Object.keys(env.env).find((k) => k.toLowerCase() === "path");
   assert.ok(pathKey);
   assert.match(env.env[pathKey], /^[^:]+\/bin:\/custom\/bin:\/usr\/bin$/);
+});
+
+test("ET resolves POSIX OpenSSH with the session PATH and pins that binary for follow-up exec", {skip:process.platform==="win32"}, async (t) => {
+  const seen=[];
+  let absolute;
+  const {api,base}=makeApi(t,{
+    resolvePosixExecutable:(name,opts)=>{seen.push({name,path:opts.pathOverride});return absolute;},
+    execFile:(cmd,args,opts,cb)=>{seen.push({cmd,path:opts.env.PATH});cb(null,"ok","");return {};},
+  });
+  absolute=path.join(base,"nix custom","bin","ssh");
+  fs.mkdirSync(path.dirname(absolute),{recursive:true});
+  fs.writeFileSync(absolute,"#!/bin/sh\n",{mode:0o700});
+  const env=api.prepareEtSshEnvironment("fixture",{hostname:"target.example",username:"alice",
+    env:{PATH:path.dirname(absolute)},jumpHosts:[{hostname:"jump.example",username:"ops"}]});
+  assert.equal(seen[0].path,path.dirname(absolute));
+  assert.equal(env.sshExecutable,absolute);
+  const wrapper=path.join(env.env.PATH.split(path.delimiter)[0],"ssh");
+  assert.ok(fs.readFileSync(wrapper,"utf8").includes(absolute));
+  await api.execOnEtSession({sshUserHost:env.userHost,sshOptions:env.sshOptions,sshEnv:env.env,sshExecutable:env.sshExecutable},"echo ok");
+  assert.equal(seen[1].cmd,absolute);
+  assert.equal(seen[1].path,env.env.PATH);
+});
+
+test("ET fails before writing authentication artifacts when real OpenSSH is unavailable", {skip:process.platform==="win32"}, (t) => {
+  const {api,base}=makeApi(t,{resolvePosixExecutable:()=>null});
+  assert.throws(()=>api.prepareEtSshEnvironment("fixture",{hostname:"target.example",username:"alice",
+    password:"fixture secret",jumpHosts:[{hostname:"jump.example",username:"ops"}]}),/OpenSSH client not found/);
+  assert.ok(!fs.readdirSync(base).some(name=>name.startsWith("et-ssh-home-")));
 });
 
 test("execOnEtSession requireTrustedHost uses strict host-key checking", async (t) => {

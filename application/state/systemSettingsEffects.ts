@@ -105,13 +105,12 @@ export function useSystemSettingsEffects({
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
-    let didRegister = false;
-    // Register/unregister the global hotkey in main process (needed on mount)
+    // The shortcut belongs to the app's main process, not an individual
+    // settings/tray/main renderer. Explicit setting changes register or disable it.
     const bridge = netcattyBridge.get();
     if (bridge?.registerGlobalHotkey) {
       if (toggleWindowHotkey && globalHotkeyEnabled) {
         setHotkeyRegistrationError(null);
-        didRegister = true;
         bridge
           .registerGlobalHotkey(toggleWindowHotkey)
           .then((result) => {
@@ -134,19 +133,15 @@ export function useSystemSettingsEffects({
       }
     }
     localStorageAdapter.writeString(STORAGE_KEY_TOGGLE_WINDOW_HOTKEY, toggleWindowHotkey);
-    // Skip settings-sync IPC on initial mount; still return cleanup below.
+    // Skip settings-sync IPC on initial mount.
     if (persistMountedRef.current) {
       notifySettingsChanged(STORAGE_KEY_TOGGLE_WINDOW_HOTKEY, toggleWindowHotkey);
     }
     return () => {
       cancelled = true;
-      // Drop Mount1's registration before Mount2 re-registers (StrictMode), and
-      // release the accelerator on real unmount / disable transitions.
-      if (didRegister) {
-        bridge?.unregisterGlobalHotkey?.().catch((err) => {
-          console.warn('[GlobalHotkey] Failed to unregister hotkey on cleanup', err);
-        });
-      }
+      // A settings tab/window disappearing (or StrictMode remounting) must
+      // not revoke the app-global registration used by another open window.
+      // The disabled preference above and main-process quit cleanup release it.
     };
   }, [
     toggleWindowHotkey,

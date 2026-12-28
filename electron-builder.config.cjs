@@ -349,16 +349,11 @@ module.exports = {
             '!node_modules/@vscode/windows-process-tree/**/*',
             '!electron/bridges/windowsCredentialManager.ps1',
         ],
-        target: [
-            {
-                target: 'dmg',
-                arch: ['arm64', 'x64']
-            },
-            {
-                target: 'zip',
-                arch: ['arm64', 'x64']
-            }
-        ],
+        // The release command explicitly requests both architectures.
+        // Hard-coding arches here unions them into single-architecture CLI
+        // builds too (just like the Windows target map), which can cause a local
+        // test build to rebuild and ship an unwanted architecture.
+        target: ['dmg', 'zip'],
         category: 'public.app-category.developer-tools',
         // Explicit ad-hoc CI artifacts are not notarized and are never released.
         ...(macTestBuild ? { identity: '-' } : {}),
@@ -432,6 +427,11 @@ module.exports = {
     },
     linux: {
         executableName: 'orbitssh',
+        // Electron's Wayland app_id and X11 WM_CLASS must match the installed
+        // freedesktop entry for portal/global-shortcut identity. The package's
+        // desktopName has a .desktop suffix; the appId itself also ends in
+        // '.desktop'. Keep executableName/icon keys unchanged.
+        syncDesktopName: true,
         maintainer: 'OrbitSSH contributors <333259354+orbitssh@users.noreply.github.com>',
         // Linux .deb/.rpm/AppImage icons come from build/icons/* (see
         // scripts/generate-linux-icons.sh). Point at the icons directory

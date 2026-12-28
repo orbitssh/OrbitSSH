@@ -39,7 +39,7 @@ try {
   control = net.createConnection(process.env.NETCATTY_FIDO_ASKPASS_SOCK);
   control.on("connect", () => {
     connected = true;
-    control.write(JSON.stringify({ type: "sk-helper" }) + "\n");
+    control.write(JSON.stringify({ type: "sk-helper", authToken: process.env.NETCATTY_FIDO_ASKPASS_TOKEN }) + "\n");
     report();
   });
   control.setEncoding("utf8");

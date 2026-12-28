@@ -6,6 +6,40 @@ const { createOrbitCloudAuth } = require("./orbitCloudAuth.cjs");
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const account = { token: "test-token", user: { id: "test-id", email: "dev@example.test" } };
 
+test("Orbit login and MFA recheck secure storage before any provider call", async () => {
+  const handlers = new Map();
+  let ready = true;
+  let backend = "gnome_libsecret";
+  let calls = 0;
+  require("./cloudSyncBridge.cjs").registerHandlers({ handle: (name, fn) => handlers.set(name, fn) }, {
+    safeStorage: { isEncryptionAvailable: () => ready, getSelectedStorageBackend: () => backend },
+    net: { fetch: async (url) => {
+      calls++;
+      return new URL(url).pathname === "/api/auth/login"
+        ? json({ totpRequired: true, challenge: "test-challenge", mfaMethods: ["totp"] })
+        : json(account);
+    } },
+  });
+  const login = handlers.get("netcatty:cloudSync:orbit:login");
+  const verify = handlers.get("netcatty:cloudSync:orbit:verify");
+  const input = { email: "dev@example.test", password: "fixture" };
+  const challenge = await login({}, input);
+  ready = false;
+  assert.throws(() => login({}, input), /ORBIT_STORAGE_UNAVAILABLE/);
+  assert.throws(() => verify({}, { ...challenge, method: "totp", code: "123456" }), /ORBIT_STORAGE_UNAVAILABLE/);
+  ready = true;
+  if (process.platform === "linux") {
+    for (backend of ["unknown", "basic_text", "unrecognized"]) {
+      assert.throws(() => login({}, input), /ORBIT_STORAGE_UNAVAILABLE/);
+      assert.throws(() => verify({}, { ...challenge, method: "totp", code: "123456" }), /ORBIT_STORAGE_UNAVAILABLE/);
+    }
+    backend = "gnome_libsecret";
+  }
+  assert.equal(calls, 1);
+  assert.equal((await verify({}, {...challenge, method:"totp", code:"123456"})).token,"test-token");
+  assert.equal(calls, 2);
+});
+
 test("login derives the Orbit auth key and only sends it to the configured origin", async () => {
   const auth = createOrbitCloudAuth(async (url, request) => {
     assert.equal(url, "https://orbitssh.com/api/auth/login");

@@ -84,6 +84,14 @@ if (!app || !BrowserWindow) {
   throw new Error("Failed to load Electron runtime. Ensure the app is launched with the Electron binary.");
 }
 
+// Match the NSIS Start Menu/taskbar identity before Electron creates any
+// BrowserWindow. Windows toast delivery and attribution depend on this ID.
+try {
+  require("./main/windowsAppIdentity.cjs").configureWindowsAppIdentity(app);
+} catch (err) {
+  logProcessWarning("[Main] Failed to set Windows app identity:", err?.message || err);
+}
+
 const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs");

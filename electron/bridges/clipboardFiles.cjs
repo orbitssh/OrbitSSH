@@ -5,7 +5,12 @@ const fs = require("node:fs");
 const { fileURLToPath } = require("node:url");
 
 const HDROP_FORMATS = ["CF_HDROP", "FileDrop"];
-const URI_LIST_FORMATS = ["text/uri-list", "text/x-moz-url"];
+const GNOME_COPIED_FILES = "x-special/gnome-copied-files";
+const URI_LIST_FORMATS = ["text/uri-list", GNOME_COPIED_FILES, "text/x-moz-url"];
+
+function osClipboardMime(format) {
+  return `electron application/osclipboard;format="${format}"`;
+}
 
 function decodeWindowsFileNameW(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) return [];
@@ -43,18 +48,19 @@ function decodeFileUri(value, { windows = process.platform === "win32" } = {}) {
   try {
     return fileURLToPath(value, { windows });
   } catch {
-    return value;
+    // Invalid or non-local URI is not an operating-system path.
+    return null;
   }
 }
 
-function toClipboardFile(filePath, { fsImpl = fs, pathImpl = path } = {}) {
+function toClipboardFile(filePath, { fsImpl = fs, pathImpl = path, windows = process.platform === "win32" } = {}) {
   if (!filePath || !fsImpl.existsSync(filePath)) return null;
 
   try {
     const stat = fsImpl.statSync(filePath);
     const isDirectory = stat.isDirectory();
     if (!isDirectory && !stat.isFile()) return null;
-    const name = filePath.includes("\\")
+    const name = windows
       ? path.win32.basename(filePath)
       : pathImpl.basename(filePath);
     return {
@@ -80,10 +86,33 @@ function collectExistingFiles(paths, options = {}) {
   return files;
 }
 
+function decodeNativeClipboardText(buffer, format) {
+  if (!Buffer.isBuffer(buffer)) return "";
+  // Mozilla's raw URL flavor may be UTF-16 rather than ordinary MIME UTF-8.
+  if (format === "text/x-moz-url" && buffer.length >= 2) {
+    if (buffer[0] === 0xff && buffer[1] === 0xfe) return buffer.subarray(2).toString("utf16le");
+    if (buffer[0] === 0xfe && buffer[1] === 0xff) {
+      return new TextDecoder("utf-16be").decode(buffer);
+    }
+    if (buffer[1] === 0 && buffer[0] !== 0) return buffer.toString("utf16le");
+    if (buffer[0] === 0 && buffer[1] !== 0) return new TextDecoder("utf-16be").decode(buffer);
+  }
+  return buffer.toString("utf8");
+}
+
 function parseClipboardTextFilePaths(text, options = {}) {
-  if (!text) return [];
-  const candidates = text
-    .split(/\r?\n/)
+  if (typeof text !== "string" || text.length === 0) return [];
+  // Native Linux file managers may offer either an RFC 2483 uri-list or a
+  // GNOME copied-files payload starting with "copy" / "cut". Mozilla uses
+  // alternating URL/title records (title text must not be parsed as a URI).
+  let lines = text.replace(/^\uFEFF/, "").replace(/\0+$/, "").split(/\r?\n/);
+  if (options.format === GNOME_COPIED_FILES) {
+    const action = lines.shift()?.trim();
+    if (action !== "copy" && action !== "cut") return [];
+  } else if (options.format === "text/x-moz-url") {
+    lines = lines.filter((_line, index) => index % 2 === 0);
+  }
+  const candidates = lines
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith("#") && line.startsWith("file://"))
     .map((line) => decodeFileUri(line, options));
@@ -101,22 +130,31 @@ async function readClipboardFilesAsync(clipboard, options) {
 
       // Electron 44+ maps native file references (CF_HDROP on Windows,
       // NSFilenamesPboardType on macOS, text/uri-list on Linux) to text/uri-list.
-      for (const mime of URI_LIST_FORMATS) {
-        if (!types.includes(mime)) continue;
-        const blob = await item.getType(mime);
-        const text = typeof blob?.text === "function" ? await blob.text() : "";
-        const files = parseClipboardTextFilePaths(text, options);
-        if (files.length > 0) return files;
+      for (const format of URI_LIST_FORMATS) {
+        // Electron exposes custom OS formats via an osclipboard MIME wrapper.
+        for (const mime of [format, osClipboardMime(format)]) {
+          if (!types.includes(mime)) continue;
+          try {
+            const blob = await item.getType(mime);
+            const text = format === "text/x-moz-url" && typeof blob?.arrayBuffer === "function"
+              ? decodeNativeClipboardText(Buffer.from(await blob.arrayBuffer()), format)
+              : typeof blob?.text === "function" ? await blob.text() : "";
+            const files = parseClipboardTextFilePaths(text, { ...options, format });
+            if (files.length > 0) return files;
+          } catch {
+            // One inaccessible advertised format must not hide another.
+          }
+        }
       }
 
       for (const rawFormat of HDROP_FORMATS) {
-        const osMime = `electron application/osclipboard;format="${rawFormat}"`;
+        const osMime = osClipboardMime(rawFormat);
         if (!types.includes(osMime)) continue;
         const blob = await item.getType(osMime);
         if (typeof blob?.arrayBuffer !== "function") continue;
         const files = collectExistingFiles(
           decodeWindowsHDrop(Buffer.from(await blob.arrayBuffer())),
-          options,
+          { ...options, windows: true },
         );
         if (files.length > 0) return files;
       }
@@ -127,7 +165,7 @@ async function readClipboardFilesAsync(clipboard, options) {
         if (typeof blob?.arrayBuffer === "function") {
           const files = collectExistingFiles(
             decodeWindowsFileNameW(Buffer.from(await blob.arrayBuffer())),
-            options,
+            { ...options, windows: true },
           );
           if (files.length > 0) return files;
         }
@@ -139,7 +177,7 @@ async function readClipboardFilesAsync(clipboard, options) {
         if (typeof blob?.arrayBuffer === "function") {
           const files = collectExistingFiles(
             decodeWindowsFileName(Buffer.from(await blob.arrayBuffer())),
-            options,
+            { ...options, windows: true },
           );
           if (files.length > 0) return files;
         }
@@ -155,10 +193,11 @@ function readClipboardFiles({
   clipboard,
   fsImpl = fs,
   pathImpl = path,
+  windows = process.platform === "win32",
 } = {}) {
   if (!clipboard) return [];
 
-  const options = { fsImpl, pathImpl };
+  const options = { fsImpl, pathImpl, windows };
   // Electron 44+ removed availableFormats/readBuffer and replaced clipboard.read
   // with the async W3C ClipboardItem[] API.
   if (typeof clipboard.availableFormats !== "function" && typeof clipboard.read === "function") {
@@ -173,26 +212,44 @@ function readClipboardFiles({
     if (typeof clipboard.readBuffer === "function") {
       for (const format of HDROP_FORMATS) {
         if (!formats.includes(format)) continue;
-        const files = collectExistingFiles(decodeWindowsHDrop(clipboard.readBuffer(format)), options);
+        const files = collectExistingFiles(decodeWindowsHDrop(clipboard.readBuffer(format)), { ...options, windows: true });
         if (files.length > 0) return files;
       }
     }
 
     if (formats.includes("FileNameW") && typeof clipboard.readBuffer === "function") {
-      const files = collectExistingFiles(decodeWindowsFileNameW(clipboard.readBuffer("FileNameW")), options);
+      const files = collectExistingFiles(decodeWindowsFileNameW(clipboard.readBuffer("FileNameW")), { ...options, windows: true });
       if (files.length > 0) return files;
     }
 
     if (formats.includes("FileName") && typeof clipboard.readBuffer === "function") {
-      const files = collectExistingFiles(decodeWindowsFileName(clipboard.readBuffer("FileName")), options);
+      const files = collectExistingFiles(decodeWindowsFileName(clipboard.readBuffer("FileName")), { ...options, windows: true });
       if (files.length > 0) return files;
     }
 
-    if (
-      typeof clipboard.readText === "function" &&
-      formats.some((format) => URI_LIST_FORMATS.includes(format))
-    ) {
-      return parseClipboardTextFilePaths(clipboard.readText(), options);
+    // Read the advertised native file format itself, not text/plain (which
+    // may contain an unrelated display name or textual clipboard payload).
+    for (const format of URI_LIST_FORMATS) {
+      if (!formats.includes(format)) continue;
+      let raw = "";
+      try {
+        if (typeof clipboard.readBuffer === "function") {
+          const buffer = clipboard.readBuffer(format);
+          if (Buffer.isBuffer(buffer)) raw = decodeNativeClipboardText(buffer, format);
+        }
+      } catch {
+        // Older clipboard implementations may support only read(format).
+      }
+      if (!raw && typeof clipboard.read === "function") {
+        try {
+          const value = clipboard.read(format);
+          if (typeof value === "string") raw = value;
+        } catch {
+          // Try the next advertised native format.
+        }
+      }
+      const files = parseClipboardTextFilePaths(raw, { ...options, format });
+      if (files.length > 0) return files;
     }
 
     if (typeof clipboard.read === "function") {

@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const zlib = require("node:zlib");
+const { isCredentialProtectionAvailable } = require("./credentialBridge.cjs");
 
 const BACKUP_DIR_NAME = "vault-backups";
 const BACKUP_FILE_PREFIX = "vault-backup-";
@@ -208,7 +209,7 @@ async function compressPayloadForBackup(payload) {
 class VaultBackupEncryptionUnavailableError extends Error {
   constructor() {
     super(
-      "Secure storage is unavailable on this platform; vault backups cannot be created or read safely.",
+      "Secure storage is unavailable. Unlock or enable your system keychain and try again. Existing backups have not been changed.",
     );
     this.name = "VaultBackupEncryptionUnavailableError";
     this.code = "VAULT_BACKUP_ENCRYPTION_UNAVAILABLE";
@@ -225,12 +226,12 @@ class VaultBackupTooLargeError extends Error {
   }
 }
 
-function isSafeStorageAvailable(safeStorage) {
-  return Boolean(safeStorage?.isEncryptionAvailable?.());
+function isSafeStorageAvailable(safeStorage, platform = process.platform) {
+  return isCredentialProtectionAvailable(safeStorage, true, platform);
 }
 
-function encodePayload(compressed, safeStorage) {
-  if (!isSafeStorageAvailable(safeStorage)) {
+function encodePayload(compressed, safeStorage, platform) {
+  if (!isSafeStorageAvailable(safeStorage, platform)) {
     throw new VaultBackupEncryptionUnavailableError();
   }
   return {
@@ -240,7 +241,10 @@ function encodePayload(compressed, safeStorage) {
 }
 
 function decryptRecord(record, safeStorage) {
-  if (!safeStorage?.decryptString || !isSafeStorageAvailable(safeStorage)) {
+  // An old Linux basic_text backup may be the user's only recoverable copy.
+  // Allow explicit legacy restore if Chromium can still decrypt it, but never
+  // write a new backup through that backend.
+  if (!safeStorage?.decryptString || !isCredentialProtectionAvailable(safeStorage)) {
     throw new VaultBackupEncryptionUnavailableError();
   }
   try {
@@ -363,7 +367,7 @@ async function pruneBackupRecords(dirPath, maxCount, records = null) {
   };
 }
 
-function createVaultBackupService({ app, safeStorage, shell }) {
+function createVaultBackupService({ app, safeStorage, shell, platform = process.platform }) {
   if (!app?.getPath) {
     throw new Error("Electron app is unavailable.");
   }
@@ -391,7 +395,7 @@ function createVaultBackupService({ app, safeStorage, shell }) {
 
   return {
     isEncryptionAvailable() {
-      return isSafeStorageAvailable(safeStorage);
+      return isSafeStorageAvailable(safeStorage, platform);
     },
 
     async createBackup(options = {}) {
@@ -504,7 +508,7 @@ function createVaultBackupService({ app, safeStorage, shell }) {
 
     // Refuse before doing anything side-effectful so callers get a clear
     // error rather than a silently-weakened plaintext backup.
-    if (!isSafeStorageAvailable(safeStorage)) {
+    if (!isSafeStorageAvailable(safeStorage, platform)) {
       throw new VaultBackupEncryptionUnavailableError();
     }
 
@@ -527,7 +531,7 @@ function createVaultBackupService({ app, safeStorage, shell }) {
     lastCreatedAt = createdAt;
     const id = crypto.randomUUID();
     const preview = buildPreview(payload);
-    const encoded = encodePayload(compressedPayload, safeStorage);
+    const encoded = encodePayload(compressedPayload, safeStorage, platform);
     const record = {
       formatVersion: 1,
       id,

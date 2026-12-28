@@ -1435,7 +1435,7 @@ function getEtSessionApi() {
       randomUUID, execFile, execFileSync, StringDecoder,
       sessionLogStreamManager, tempDirBridge,
       createZmodemSentry, trackSessionIdlePrompt, createPtyOutputBuffer,
-      findExecutable,
+      findExecutable, resolvePosixExecutable,
       openTerminalOutputSession, closeTerminalOutputSession,
       getAvailableAgentSocket: getNativeOpenSshAgentSocket,
       getAvailableForwardingAgentSocket: getNativeOpenSshForwardingAgentSocket,

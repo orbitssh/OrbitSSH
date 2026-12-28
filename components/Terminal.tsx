@@ -102,7 +102,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { toast } from "./ui/toast";
 import { useAvailableFonts } from "../application/state/fontStore";
 import { composeFontFamilyStack, type SupportedPlatform } from "../infrastructure/config/cjkFonts";
-import { resolveTerminalFontFamilyId } from "../infrastructure/config/fonts";
+import { detectFontPlatform, resolveTerminalFontFamilyId } from "../infrastructure/config/fonts";
 import { getBuiltinTerminalThemeById } from "../infrastructure/config/terminalThemes";
 import {
   STORAGE_KEY_TERMINAL_COMPOSE_BAR_OPEN,
@@ -1542,17 +1542,10 @@ const TerminalComponent: React.FC<TerminalProps> = ({
     const hostFontId = hasFontFamilyOverride && host.fontFamily
       ? host.fontFamily
       : fontFamilyId;
-    const resolvedFontId = resolveTerminalFontFamilyId(
-      hostFontId,
-      typeof navigator !== "undefined" ? navigator.platform : "",
-    );
+    const navigatorPlatform = typeof navigator !== "undefined" ? navigator.platform : "";
+    const resolvedFontId = resolveTerminalFontFamilyId(hostFontId, navigatorPlatform);
     const selectedFont = availableFonts.find((f) => f.id === resolvedFontId) || availableFonts[0];
-    const platform: SupportedPlatform =
-      typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)
-        ? "darwin"
-        : typeof navigator !== "undefined" && /Win/i.test(navigator.platform)
-          ? "win32"
-          : "linux";
+    const platform: SupportedPlatform = detectFontPlatform(navigatorPlatform);
     return composeFontFamilyStack({
       primaryFamily: selectedFont.family,
       userFallback: terminalSettings?.fallbackFont ?? "",

@@ -43,7 +43,7 @@ An optional duress password disconnects active sessions and opens a separate wor
 
 ## Run from source
 
-Use Node.js 22 or later, npm and the native build tools for your platform. OrbitSSH uses Electron, React, TypeScript and xterm.js.
+Use Node.js 22.13+ in the 22.x line or Node.js 24+, npm and the native build tools for your platform. OrbitSSH uses Electron, React, TypeScript and xterm.js.
 
 ```sh
 git clone https://github.com/orbitssh/OrbitSSH.git
@@ -51,6 +51,8 @@ cd OrbitSSH
 npm ci
 npm run dev
 ```
+
+See the [platform build instructions](CONTRIBUTING.md#build--package) for local installers and the macOS ad-hoc test commands.
 
 Run `npm run verify:orbit` for the OrbitSSH regression suite. When [reporting an issue](https://github.com/orbitssh/OrbitSSH/issues), include your OS, app version and steps to reproduce. Remove credentials and identifying host details from logs and screenshots.
 

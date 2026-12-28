@@ -3,6 +3,8 @@
  * Includes general-purpose fonts suitable for application interface
  */
 
+import { detectDesktopPlatform } from "../../lib/localShell";
+
 export interface UIFont {
   id: string;
   name: string;
@@ -50,9 +52,7 @@ export const withUiCjkFallback = (family: string) => {
 };
 
 export function detectUiPlatform(userAgent: string): UiPlatform {
-  if (/Win/i.test(userAgent)) return 'win32';
-  if (/Mac|iPod|iPhone|iPad/i.test(userAgent)) return 'darwin';
-  return 'linux';
+  return detectDesktopPlatform(userAgent) ?? 'linux';
 }
 
 export function withWindowsEmojiFallback(

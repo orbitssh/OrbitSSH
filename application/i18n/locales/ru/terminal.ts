@@ -529,7 +529,7 @@ export const ruTerminalMessages: Messages = {
   'cloudSync.localBackups.restoreConfirmButton': 'Восстановить',
   'cloudSync.localBackups.restoreConfirmCancel': 'Отмена',
   'cloudSync.localBackups.unavailableTitle': 'Локальные резервные копии недоступны',
-  'cloudSync.localBackups.unavailableDesc': 'Эта платформа не предоставляет OrbitSSH безопасное хранилище ключей, поэтому локальные резервные копии нельзя записывать безопасно. Установите OrbitSSH в систему с поддерживаемым keychain, чтобы включить историю локальных резервных копий.',
+  'cloudSync.localBackups.unavailableDesc': 'Безопасное системное хранилище ключей недоступно. Существующие резервные копии не удалены. Включите или разблокируйте хранилище и перезапустите OrbitSSH перед созданием или восстановлением копий.',
   'cloudSync.localBackups.lockedTitle': 'Требуется мастер-ключ',
   'cloudSync.localBackups.lockedDesc': 'Настройте или разблокируйте мастер-ключ перед восстановлением резервной копии, чтобы восстановленные учётные данные оставались зашифрованными.',
   'cloudSync.revisionHistory.viewButton': 'История',

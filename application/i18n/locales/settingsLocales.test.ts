@@ -324,3 +324,15 @@ test("localized settings include autocomplete show code snippets labels across a
     }
   }
 });
+
+
+test("RDP launcher hints reflect the native platform and avoid claiming mstsc exists on Linux", () => {
+  const base = "settings.jmsDeepLink.rdpLaunchMode.";
+  for (const {name, messages} of ALL_SETTINGS_LOCALES) {
+    assert.match(messages[base + "builtinHint"], /IronRDP/, name);
+    assert.match(messages[base + "systemHintMac"], /Microsoft Remote Desktop/, name);
+    assert.match(messages[base + "systemHintWindows"], /mstsc\.exe/, name);
+    assert.match(messages[base + "systemHintDefault"], /\.rdp/, name);
+    assert.doesNotMatch(messages[base + "systemHintDefault"], /mstsc/i, name);
+  }
+});

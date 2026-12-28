@@ -707,7 +707,7 @@ export const enTerminalMessages: Messages = {
   'cloudSync.localBackups.restoreConfirmButton': 'Restore',
   'cloudSync.localBackups.restoreConfirmCancel': 'Cancel',
   'cloudSync.localBackups.unavailableTitle': 'Local backups unavailable',
-  'cloudSync.localBackups.unavailableDesc': 'This platform does not expose a secure keychain to OrbitSSH, so local backups cannot be written safely. Install OrbitSSH on a system with a supported keychain to enable the local backup history.',
+  'cloudSync.localBackups.unavailableDesc': 'Secure system keychain access is unavailable. Existing backups have not been removed. Enable or unlock your system keychain and restart OrbitSSH before creating or restoring backups.',
   'cloudSync.localBackups.lockedTitle': 'Master key required',
   'cloudSync.localBackups.lockedDesc': 'Set up or unlock your master key to restore a backup.',
   'cloudSync.revisionHistory.viewButton': 'History',

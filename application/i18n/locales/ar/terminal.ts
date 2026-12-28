@@ -500,7 +500,7 @@ export const arTerminalMessages: Messages = {
   "cloudSync.localBackups.restoreConfirmButton": "استعادة",
   "cloudSync.localBackups.restoreConfirmCancel": "إلغاء",
   "cloudSync.localBackups.unavailableTitle": "النسخ الاحتياطية المحلية غير متاحة",
-  "cloudSync.localBackups.unavailableDesc": "لا يوفّر هذا النظام سلسلة مفاتيح آمنة لـ OrbitSSH، لذا لا يمكن كتابة النسخ الاحتياطية المحلية بأمان. ثبّت OrbitSSH على نظام يحتوي على سلسلة مفاتيح مدعومة لتفعيل سجل النسخ الاحتياطية المحلية.",
+  "cloudSync.localBackups.unavailableDesc": "لا يتوفر وصول آمن إلى سلسلة مفاتيح النظام. لم تُحذف النسخ الاحتياطية الحالية. فعّل سلسلة المفاتيح أو افتح قفلها وأعد تشغيل OrbitSSH قبل إنشاء النسخ الاحتياطية أو استعادتها.",
   "cloudSync.localBackups.lockedTitle": "المفتاح الرئيسي مطلوب",
   "cloudSync.localBackups.lockedDesc": "أعدّ مفتاحك الرئيسي أو ألغِ قفله قبل استعادة نسخة احتياطية، حتى تبقى بيانات الاعتماد المستعادة مشفّرة.",
   "cloudSync.revisionHistory.viewButton": "السجل",

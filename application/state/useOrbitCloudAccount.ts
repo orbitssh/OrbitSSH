@@ -56,6 +56,17 @@ export function openOrbitCloudAccount() {
   return netcattyBridge.get()?.openExternal?.(ORBIT_CLOUD_ACCOUNT_URL);
 }
 
+// Backup history and archive reads stay behind the application boundary, just
+// like account reads. The bridge remains responsible for token authorization;
+// missing bridge methods deliberately return undefined for the UI's fallback.
+export function listOrbitBackupHistory(token: string) {
+  return netcattyBridge.get()?.orbitBackupHistory?.(token);
+}
+
+export function readOrbitBackupVersion(token: string, revision: string) {
+  return netcattyBridge.get()?.orbitBackupVersion?.(token, revision);
+}
+
 export function useOrbitCloudAccount(config?: WebDAVConfig) {
   const token = orbitToken(config);
   const [state, setState] = useState<{ token: string; result: AccountResult }>();

@@ -22,7 +22,7 @@ function createTempRoot() {
 // All tests default to encrypted=true because the bridge now refuses to
 // write plaintext backups (I1). Individual tests opt out to verify the
 // refusal path.
-function createService(rootDir, { encrypted = true } = {}) {
+function createService(rootDir, { encrypted = true, platform = process.platform, backend = "gnome_libsecret" } = {}) {
   const app = {
     getPath(key) {
       if (key !== "userData") throw new Error(`Unexpected path key: ${key}`);
@@ -34,6 +34,9 @@ function createService(rootDir, { encrypted = true } = {}) {
     ? {
         isEncryptionAvailable() {
           return true;
+        },
+        getSelectedStorageBackend() {
+          return backend;
         },
         encryptString(value) {
           return Buffer.from(`enc:${value}`, "utf8");
@@ -53,6 +56,7 @@ function createService(rootDir, { encrypted = true } = {}) {
   return createVaultBackupService({
     app,
     safeStorage,
+    platform,
     shell: {
       openPath: async () => "",
     },
@@ -251,6 +255,23 @@ test("isEncryptionAvailable reports safeStorage state accurately", () => {
   } finally {
     fs.rmSync(rootDir, { recursive: true, force: true });
   }
+});
+
+test("Linux weak or unrecognized keychain cannot create backups, preserves existing recoverable copies", async (t) => {
+  const rootDir = createTempRoot();
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const mac = createService(rootDir, { platform: "darwin", backend: undefined });
+  assert.equal(mac.isEncryptionAvailable(), true);
+  const original = samplePayload();
+  const { backup } = await mac.createBackup({ payload: original });
+  for (const backend of ["basic_text", "unknown", "unexpected"]) {
+    const linux = createService(rootDir, { platform: "linux", backend });
+    assert.equal(linux.isEncryptionAvailable(), false);
+    await assert.rejects(linux.createBackup({ payload: samplePayload({ hosts: [] }) }), /Secure storage is unavailable/);
+    assert.equal((await linux.listBackups()).length, 1);
+    assert.deepEqual((await linux.readBackup({ id: backup.id })).payload, original);
+  }
+  assert.equal(createService(rootDir, { platform: "win32" }).isEncryptionAvailable(), true);
 });
 
 // ============================================================================

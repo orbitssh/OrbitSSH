@@ -13,6 +13,8 @@
  * - convert non-breaking spaces like xterm's selectionText path
  */
 
+import { detectDesktopPlatform } from "../lib/localShell";
+
 export type SelectionBufferCell = {
   getChars?: () => string;
   getCode?: () => number;
@@ -417,9 +419,11 @@ function normalizeClipboardText(text: string): string {
 
 function isWindowsPlatform(): boolean {
   if (typeof navigator !== "undefined") {
-    const platform = navigator.platform || "";
-    const ua = navigator.userAgent || "";
-    if (/Win/i.test(platform) || /Windows/i.test(ua)) return true;
+    const detected = detectDesktopPlatform(navigator.platform, navigator.userAgent);
+    if (detected) return detected === "win32";
+    // A non-desktop browser is not Windows just because its underlying test
+    // runner happens to be. Node without a useful navigator falls back below.
+    if (navigator.userAgent && !/^Node\.js/i.test(navigator.userAgent)) return false;
   }
   if (typeof process !== "undefined" && typeof process.platform === "string") {
     return process.platform === "win32";

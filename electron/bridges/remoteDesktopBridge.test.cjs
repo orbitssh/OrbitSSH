@@ -359,6 +359,13 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
       handle: (channel, fn) => handlers.set(channel, fn),
     };
     const fakeFs = {
+      statSync: (candidate) => {
+        if (!overrides.linuxExecutables?.includes(candidate)) throw Object.assign(new Error("missing"),{code:"ENOENT"});
+        return { isFile:()=>true, mode:0o100755 };
+      },
+      accessSync: (candidate) => {
+        if (!overrides.linuxExecutables?.includes(candidate)) throw Object.assign(new Error("missing"),{code:"EACCES"});
+      },
       promises: {
         writeFile: async (filePath, content, opts) => {
           writtenFiles.push({ filePath, content: String(content), opts });
@@ -944,7 +951,8 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
     assert.equal(hMac.openPathCalls.length, 1);
 
     const hLinux = setupSystemClientHarness({
-      processImpl: { platform: "linux", env: {} },
+      processImpl: { platform: "linux", env: {DISPLAY:":0",PATH:"/usr/bin"} },
+      linuxExecutables:["/usr/bin/remmina"],
     });
     const resLinux = await hLinux.openSystemClient({}, {
       protocol: "rdp",
@@ -957,6 +965,82 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
     assert.equal(resLinux.ok, true);
     assert.equal(hLinux.writtenFiles[0].content, supplied);
     assert.equal(hLinux.writtenFiles[0].content.includes("linux-secret"), false);
+    assert.equal(hLinux.spawnCalls[0].cmd,"/usr/bin/remmina");
+    assert.deepEqual(hLinux.spawnCalls[0].args,["-c",resLinux.filePath]);
+    assert.equal(hLinux.openPathCalls.length,0);
+  });
+
+  it("selects an interactive Linux FreeRDP client for X11 and Wayland without passing passwords", async()=>{
+    for (const [display,clients,expected] of [
+      [{DISPLAY:":0"},["/usr/bin/xfreerdp3","/usr/bin/xterm"],["/usr/bin/xterm","-e","/usr/bin/xfreerdp3"]],
+      [{WAYLAND_DISPLAY:"wayland-0"},["/usr/bin/wlfreerdp3","/usr/bin/gnome-terminal"],["/usr/bin/gnome-terminal","--wait","--","/usr/bin/wlfreerdp3"]],
+    ]) {
+      const h=setupSystemClientHarness({processImpl:{platform:"linux",env:{...display,PATH:"/usr/bin"}},linuxExecutables:clients});
+      const result=await h.openSystemClient({}, {protocol:"rdp",hostname:"server.example",port:3390,username:"alice",password:"fixture-secret"});
+      assert.equal(result.ok,true);
+      const {cmd,args}=h.spawnCalls[0];
+      assert.deepEqual([cmd,...args.slice(0,-1)],expected);
+      assert.equal(args.at(-1),result.filePath);
+      assert.equal(h.writtenFiles[0].content.includes("fixture-secret"),false);
+      assert.equal(JSON.stringify(h.spawnCalls[0].args).includes("fixture-secret"),false);
+      assert.equal(h.openPathCalls.length,0);
+    }
+  });
+
+  it("tracks native tunnel lifetimes and rewrites both RDP endpoint fields", async()=>{
+    for(const platform of ["win32","linux"]) {
+      const stopped=[];
+      const h=setupSystemClientHarness({processImpl:{platform,env:{DISPLAY:":0",PATH:"/usr/bin",SystemRoot:"C:\\Windows"}},
+        linuxExecutables:["/usr/bin/xfreerdp3","/usr/bin/xterm"],
+        portForwardingBridge:{startPortForward:async()=>({success:true,localPort:44991}),
+          stopPortForward:async(_event,{tunnelId})=>{stopped.push(tunnelId);return {ok:true};}}});
+      const result=await h.openSystemClient({sender:{id:9}},{protocol:"rdp",hostname:"server.example",port:3390,
+        jumpHosts:[{hostname:"gateway.example"}],rdpContent:"full address:s:server.example:3390\r\nserver port:i:3390\r\n"});
+      assert.equal(result.ok,true);
+      assert.match(h.writtenFiles[0].content,/full address:s:127\.0\.0\.1:44991/);
+      assert.match(h.writtenFiles[0].content,/server port:i:44991/);
+      assert.equal(h.openPathCalls.length,0);
+      h.spawnedChildren[0].emit("exit",0,null);
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(stopped,[result.tunnelId]);
+    }
+  });
+
+  it("rejects unknown Linux clients and mismatching/unsupported RDP content without falling back to arbitrary handlers",async()=>{
+    const h=setupSystemClientHarness({processImpl:{platform:"linux",env:{DISPLAY:":0",PATH:"/usr/bin"}}});
+    assert.equal((await h.openSystemClient({}, {protocol:"rdp",hostname:"server.example"})).ok,false);
+    assert.equal((await h.openSystemClient({}, {protocol:"vnc",hostname:"server.example"})).ok,false);
+    assert.equal(h.openPathCalls.length,0);assert.equal(h.openExternalCalls.length,0);
+    const supported=setupSystemClientHarness({processImpl:{platform:"linux",env:{DISPLAY:":0",PATH:"/usr/bin"}},linuxExecutables:["/usr/bin/remmina"]});
+    for(const content of ["full address:s:other.example:3389\n", "full address:s:server.example:3389\nunsupported:i:1\n", "full address:s:server.example:3389\ninvalid-line\n"]) {
+      assert.equal((await supported.openSystemClient({}, {protocol:"rdp",hostname:"server.example",rdpContent:content})).ok,false);
+    }
+    assert.equal(supported.spawnCalls.length,0);
+  });
+
+  it("Linux TigerVNC uses a real port, honors disabled clipboard and never inherits a password",async()=>{
+    const h=setupSystemClientHarness({processImpl:{platform:"linux",env:{DISPLAY:":0",PATH:"/usr/bin",VNC_PASSWORD:"unrelated-secret"}},linuxExecutables:["/usr/bin/xtigervncviewer","/usr/bin/remmina"]});
+    const result=await h.openSystemClient({}, {protocol:"vnc",hostname:"[::1]",port:5905,username:"alice",password:"fixture-secret",clipboardSync:false});
+    assert.equal(result.ok,true);
+    const {cmd,args,opts}=h.spawnCalls[0];
+    assert.equal(cmd,"/usr/bin/xtigervncviewer");
+    assert.deepEqual(args,["-AcceptClipboard=0","-SendClipboard=0","[::1]::5905"]);
+    assert.equal(opts.env.VNC_USERNAME,"alice");
+    assert.equal(opts.env.VNC_PASSWORD,undefined);
+    assert.equal(h.openExternalCalls.length,0);
+  });
+
+  it("rejects malformed external destinations and explicit alternate RDP routes for every desktop OS",async()=>{
+    for(const platform of ["win32","darwin","linux"]) {
+      let started=0;
+      const h=setupSystemClientHarness({processImpl:{platform,env:{}},portForwardingBridge:{startPortForward:async()=>{started++;return {success:true,localPort:44000};}}});
+      assert.equal((await h.openSystemClient({}, {protocol:"vnc",hostname:"server.example@other.example",port:5900})).ok,false);
+      assert.equal((await h.openSystemClient({}, {protocol:"rdp",hostname:"server.example",port:70000})).ok,false);
+      assert.equal((await h.openSystemClient({}, {protocol:"rdp",hostname:"server.example",jumpHosts:[{hostname:"gateway.example"}],
+        rdpContent:"full address:s:server.example\r\nalternate full address:s:other.example\r\n"})).ok,false);
+      assert.equal(started,0);
+      assert.equal(h.spawnCalls.length,0);
+    }
   });
 
   function createStatefulCredManager(initial = {}) {

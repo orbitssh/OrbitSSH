@@ -3,6 +3,7 @@ const { createOrbitCloudAuth } = require("./orbitCloudAuth.cjs");
 const { createOrbitBackupTransport, isOrbitBackup } = require("./orbitBackupTransport.cjs");
 const { createOrbitTeams } = require("./orbitTeams.cjs");
 const { createTeamTrustStore } = require("./orbitTeamTrust.cjs");
+const { isCredentialProtectionAvailable } = require("./credentialBridge.cjs");
 const {
   resolveOutboundHttpAgent,
 } = require("./httpNetworkProxyAgent.cjs");
@@ -587,15 +588,19 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     if (!allowed()) throw new Error("Backup access denied");
     return result;
   });
-  ipcMain.handle("netcatty:cloudSync:orbit:login", (_event, input) => {
-    const storage = electronModuleRef?.safeStorage;
-    const insecureLinuxStorage = process.platform === "linux" && storage?.getSelectedStorageBackend?.() === "basic_text";
-    if (!storage?.isEncryptionAvailable?.() || insecureLinuxStorage) {
+  const requireOrbitKeychain = () => {
+    if (!isCredentialProtectionAvailable(electronModuleRef?.safeStorage, true)) {
       throw new Error("ORBIT_STORAGE_UNAVAILABLE");
     }
+  };
+  ipcMain.handle("netcatty:cloudSync:orbit:login", (_event, input) => {
+    requireOrbitKeychain();
     return orbitCloudAuth.login(input);
   });
-  ipcMain.handle("netcatty:cloudSync:orbit:verify", (_event, input) => orbitCloudAuth.verify(input));
+  ipcMain.handle("netcatty:cloudSync:orbit:verify", (_event, input) => {
+    requireOrbitKeychain();
+    return orbitCloudAuth.verify(input);
+  });
   ipcMain.handle("netcatty:cloudSync:orbit:devices", ({ sender, senderFrame }, token) => {
     if (!senderFrame || senderFrame !== sender?.mainFrame || !teamOptions.isTrustedWindow?.(sender, senderFrame.url)
       || teamOptions.isLocked?.()) throw new Error("SESSION_EXPIRED");

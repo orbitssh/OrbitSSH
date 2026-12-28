@@ -43,7 +43,7 @@ OrbitSSH 是一款適用於 macOS、Windows 和 Linux 的開放原始碼 SSH 用
 
 ## 從原始碼執行
 
-請準備 Node.js 22 或更新版本、npm 及作業系統所需的原生編譯工具。用戶端採用 Electron、React、TypeScript 和 xterm.js。
+請準備 Node.js 22.13 以上的 22.x 版本，或 Node.js 24 及以上版本、npm 及作業系統所需的原生編譯工具。用戶端採用 Electron、React、TypeScript 和 xterm.js。
 
 ```sh
 git clone https://github.com/orbitssh/OrbitSSH.git
@@ -51,6 +51,8 @@ cd OrbitSSH
 npm ci
 npm run dev
 ```
+
+本機安裝套件及 macOS 臨時簽章測試命令請參閱[各平台建置說明](CONTRIBUTING.md#build--package)。
 
 執行 `npm run verify:orbit` 進行 OrbitSSH 回歸測試。[回報問題](https://github.com/orbitssh/OrbitSSH/issues)時，請附上作業系統、用戶端版本及重現步驟，並隱去記錄和螢幕截圖中的憑證與主機資訊。
 

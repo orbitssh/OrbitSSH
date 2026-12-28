@@ -1,5 +1,6 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
+import { detectDesktopPlatform } from "./localShell"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -30,7 +31,7 @@ export function wrapBracketedPaste(text: string): string {
  */
 export function isMacPlatform(): boolean {
   if (typeof navigator !== 'undefined') {
-    return /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+    return detectDesktopPlatform(navigator.platform, navigator.userAgent) === "darwin";
   }
   return false;
 }

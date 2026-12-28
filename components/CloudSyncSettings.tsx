@@ -12,12 +12,11 @@ import {
     Key,
     ShieldCheck,
 } from 'lucide-react';
-import { netcattyBridge } from '../infrastructure/services/netcattyBridge';
 import { isOrbitCloudConnection, type OrbitBackupVersion } from '../domain/orbitCloudBackup';
 import { OrbitAccountButton } from './cloud-sync/OrbitAccountButton';
 import { OrbitCloudLoginDialog } from './cloud-sync/OrbitCloudLoginDialog';
 import { useCloudSync } from '../application/state/useCloudSync';
-import { useOrbitCloudAccount } from '../application/state/useOrbitCloudAccount';
+import { listOrbitBackupHistory, readOrbitBackupVersion, useOrbitCloudAccount } from '../application/state/useOrbitCloudAccount';
 import { collectAiSessionsForSync, type AiSessionSyncBaseline } from '../application/syncPayload';
 import {
     withRestoreBarrier,
@@ -259,9 +258,9 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
         setVersions(undefined);
         selectRevision('');
         if (!showOrbitRestore || !restoreToken) return;
-        const load = netcattyBridge.get()?.orbitBackupHistory;
+        const load = listOrbitBackupHistory(restoreToken);
         if (!load) { setVersions(null); return; }
-        void load(restoreToken).then(rows => { if (active) setVersions(rows); })
+        void load.then(rows => { if (active) setVersions(rows); })
             .catch(() => { if (active) setVersions(null); });
         return () => { active = false; };
     }, [showOrbitRestore, restoreToken]);
@@ -767,7 +766,7 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
             const restored = await withRestoreBarrier(async (restoreScope) => {
                 const aiSessionBaseline = collectAiSessionsForSync() ?? [];
                 const snapshot = selectedRevision && restoreToken
-                    ? await netcattyBridge.get()?.orbitBackupVersion?.(restoreToken, selectedRevision) : undefined;
+                    ? await readOrbitBackupVersion(restoreToken, selectedRevision) : undefined;
                 if (selectedRevision && !snapshot) throw new Error('Snapshot unavailable');
                 const remote = await sync.downloadFromProvider('webdav', snapshot);
                 if (!restoreToken || restoreToken !== activeToken.current) throw new Error('Account changed');

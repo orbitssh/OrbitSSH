@@ -140,6 +140,7 @@ test("tool output signing key reloads when the temp root inode is replaced", asy
     'const secret = process.env.FAKE_SAFE_STORAGE_SECRET;',
     'const safeStorage = {',
     '  isEncryptionAvailable: () => true,',
+    '  getSelectedStorageBackend: () => "gnome_libsecret",',
     '  encryptString: value => Buffer.from(`${secret}:${value}`, "utf8"),',
     '  decryptString: value => {',
     '    const text = value.toString("utf8");',
@@ -208,6 +209,7 @@ test("tool output write retries when the temp root is replaced after key loading
     'const secret = process.env.FAKE_SAFE_STORAGE_SECRET;',
     'const safeStorage = {',
     '  isEncryptionAvailable: () => true,',
+    '  getSelectedStorageBackend: () => "gnome_libsecret",',
     '  encryptString: value => Buffer.from(`${secret}:${value}`, "utf8"),',
     '  decryptString: value => {',
     '    const text = value.toString("utf8");',
@@ -279,6 +281,7 @@ test("tool output restore retries when the temp root is replaced during content 
     'const secret = process.env.FAKE_SAFE_STORAGE_SECRET;',
     'const safeStorage = {',
     '  isEncryptionAvailable: () => true,',
+    '  getSelectedStorageBackend: () => "gnome_libsecret",',
     '  encryptString: value => Buffer.from(`${secret}:${value}`, "utf8"),',
     '  decryptString: value => {',
     '    const text = value.toString("utf8");',
@@ -350,6 +353,7 @@ test("tool output write keeps the loaded key during a temporary keychain failure
     'let keychainLocked = false;',
     'const safeStorage = {',
     '  isEncryptionAvailable: () => true,',
+    '  getSelectedStorageBackend: () => "gnome_libsecret",',
     '  encryptString: value => Buffer.from(`${secret}:${value}`, "utf8"),',
     '  decryptString: value => {',
     '    if (keychainLocked) throw new Error("keychain locked");',
@@ -939,6 +943,7 @@ test("tool output signing key survives a real process restart", async () => {
     'let keychainLocked = process.env.PHASE === "unlock";',
     'const safeStorage = {',
     '  isEncryptionAvailable: () => true,',
+    '  getSelectedStorageBackend: () => "gnome_libsecret",',
     '  encryptString: value => Buffer.from(`${secret}:${value}`, "utf8"),',
     '  decryptString: value => {',
     '    if (keychainLocked) throw new Error("keychain locked");',
@@ -1082,6 +1087,8 @@ test("Linux basic_text and unknown backends are not treated as secure storage", 
 
   assert.equal(tempDirBridge.isSecureToolOutputStorageAvailable(storage("basic_text"), "linux"), false);
   assert.equal(tempDirBridge.isSecureToolOutputStorageAvailable(storage("unknown"), "linux"), false);
+  assert.equal(tempDirBridge.isSecureToolOutputStorageAvailable(storage("unexpected"), "linux"), false);
+  assert.equal(tempDirBridge.isSecureToolOutputStorageAvailable({ isEncryptionAvailable: () => true }, "linux"), false);
   assert.equal(tempDirBridge.isSecureToolOutputStorageAvailable(storage("gnome_libsecret"), "linux"), true);
   assert.equal(tempDirBridge.isSecureToolOutputStorageAvailable(storage("basic_text"), "darwin"), true);
 });

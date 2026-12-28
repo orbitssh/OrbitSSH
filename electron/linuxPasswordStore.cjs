@@ -80,17 +80,39 @@ function parseNameHasOwnerOutput(stdout) {
   return false;
 }
 
+// Query the bus daemon, not Secret Service itself: this only lists registered
+// activatable names and does not start or unlock a password store.
+function activatableCommand(command) {
+  return {
+    file: command.file,
+    args: command.args.flatMap((arg) => {
+      if (arg === "NameHasOwner") return ["ListActivatableNames"];
+      if (arg === "org.freedesktop.DBus.NameHasOwner") return ["org.freedesktop.DBus.ListActivatableNames"];
+      if (arg === "s" || arg === SECRET_SERVICE_NAME || arg === `string:${SECRET_SERVICE_NAME}`) return [];
+      return [arg];
+    }),
+  };
+}
+
+function containsActivatableSecretService(stdout) {
+  // busctl, gdbus and dbus-send format lists differently. Match a whole bus
+  // name, never a prefix/suffix of another service.
+  return String(stdout ?? "").split(/[^A-Za-z0-9_.-]+/).includes(SECRET_SERVICE_NAME);
+}
+
 function defaultProbeSecretService(options = {}) {
   const run = options.execFileSync ?? execFileSync;
   const timeout = options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
   for (const command of SECRET_SERVICE_PROBE_COMMANDS) {
     try {
-      const stdout = run(command.file, command.args, {
+      const opts = {
         encoding: "utf8",
         timeout,
         stdio: ["ignore", "pipe", "ignore"],
-      });
-      return parseNameHasOwnerOutput(stdout);
+      };
+      if (parseNameHasOwnerOutput(run(command.file, command.args, opts))) return true;
+      const activatable = activatableCommand(command);
+      return containsActivatableSecretService(run(activatable.file, activatable.args, opts));
     } catch {
       // Missing binary, timeout, or D-Bus error: try the next helper.
     }
@@ -135,5 +157,6 @@ module.exports = {
   applyLinuxPasswordStore,
   isKdePlasmaDesktop,
   parseNameHasOwnerOutput,
+  containsActivatableSecretService,
   defaultProbeSecretService,
 };

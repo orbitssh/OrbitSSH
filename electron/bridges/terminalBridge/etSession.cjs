@@ -28,6 +28,28 @@ const { fanoutSessionExit } = require("../terminalAttachRestore.cjs");
 // ssh itself rather than exposing the prompts for us to type into.
 function createEtSessionApi(ctx) {
   with (ctx) {
+    // Windows env keys are case-insensitive: distinguish caller PATH overrides
+    // from the parent Path and forward only one effective key to native SSH.
+    function mergeEtEnv(...layers) {
+      const merged = {};
+      for (const layer of layers) {
+        for (const [key,value] of Object.entries(layer || {})) {
+          merged[process.platform === "win32" && key.toLowerCase() === "path" ? "PATH" : key] = value;
+        }
+      }
+      return merged;
+    }
+
+    function resolveEtOpenSsh(pathOverride) {
+      const opts = { pathOverride };
+      let resolved = process.platform !== "win32" && typeof ctx.resolvePosixExecutable === "function"
+        ? ctx.resolvePosixExecutable("ssh",opts)
+        : findExecutable("ssh",opts);
+      if (!resolved || !path.isAbsolute(String(resolved))) {
+        throw new Error("OpenSSH client not found. Install OpenSSH or configure a valid local PATH before connecting with EternalTerminal.");
+      }
+      return String(resolved);
+    }
     // Node script invoked by ssh as SSH_ASKPASS. It reads the prompt text from
     // argv, matches it against the entries in NETCATTY_ET_ASKPASS_MAP, and
     // prints the matching secret. Written to the session's private .ssh dir.
@@ -423,6 +445,11 @@ main();
       if (jumpHosts.length > 1) {
         throw new Error("EternalTerminal currently supports at most one jump host in OrbitSSH.");
       }
+
+      const effectiveEnv = mergeEtEnv(process.env,options.env);
+      const effectivePath = typeof effectiveEnv.PATH === "string" ? effectiveEnv.PATH : "";
+      // Resolve before prepending our own wrapper or persisting any credentials.
+      const realSsh = resolveEtOpenSsh(effectivePath);
 
       const tempDir = tempDirBridge.getTempFilePath(`et-ssh-home-${sessionId}`);
       const sshDir = path.join(tempDir, ".ssh");
@@ -916,47 +943,6 @@ main();
       const pathEnv = {};
       if (configPath) {
         try {
-          // Resolve the real OpenSSH binary to an absolute path BEFORE we
-          // prepend the wrapper directory to PATH. Embedding a bare `ssh`
-          // name would recurse into the wrapper forever. findExecutable
-          // returns that bare name off Windows, so only an absolute result
-          // is usable; otherwise fall back to command -v and well-known paths.
-          let realSsh = "";
-          try {
-            const found = typeof findExecutable === "function" ? findExecutable("ssh") : "";
-            if (found && path.isAbsolute(String(found))) realSsh = String(found);
-          } catch {
-            // Fall through to command -v / well-known paths.
-          }
-          if (!realSsh || !path.isAbsolute(realSsh)) {
-            try {
-              const lookup = execFileSync(
-                process.platform === "win32" ? "where" : "sh",
-                process.platform === "win32" ? ["ssh"] : ["-c", "command -v ssh"],
-                {
-                  encoding: "utf8",
-                  timeout: 2000,
-                  windowsHide: true,
-                  env: process.env,
-                },
-              );
-              const resolved = String(lookup ?? "").trim().split(/\r?\n/).find(Boolean) || "";
-              if (resolved && path.isAbsolute(resolved)) realSsh = resolved;
-            } catch {
-              // Fall through to common absolute locations.
-            }
-          }
-          if (!realSsh || !path.isAbsolute(String(realSsh))) {
-            const candidates = process.platform === "win32"
-              ? []
-              : ["/usr/bin/ssh", "/bin/ssh", "/usr/local/bin/ssh"];
-            realSsh = candidates.find((candidate) => {
-              try { return fs.existsSync(candidate); } catch { return false; }
-            }) || realSsh || "ssh";
-          }
-          if (!path.isAbsolute(String(realSsh))) {
-            throw new Error("unable to resolve absolute OpenSSH path for wrapper");
-          }
           const wrapperDir = path.join(sshDir, "bin");
           fs.mkdirSync(wrapperDir, { recursive: true });
           if (process.platform === "win32") {
@@ -979,20 +965,18 @@ main();
           // Prepend the wrapper to the effective session PATH (options.env),
           // not bare process.env — host/session PATH may carry ProxyCommand
           // helpers that must remain visible (Codex P2).
-          const sessionEnv = options.env && typeof options.env === "object" ? options.env : {};
-          const pathKey = Object.keys(sessionEnv).find((k) => k.toLowerCase() === "path")
-            || Object.keys(process.env).find((k) => k.toLowerCase() === "path")
-            || "PATH";
-          const currentPath = sessionEnv[pathKey]
-            || sessionEnv.PATH
-            || sessionEnv.Path
-            || process.env[pathKey]
-            || process.env.PATH
-            || "";
-          pathEnv[pathKey] = currentPath ? `${wrapperDir}${path.delimiter}${currentPath}` : wrapperDir;
+          pathEnv.PATH = effectivePath ? `${wrapperDir}${path.delimiter}${effectivePath}` : wrapperDir;
         } catch {
-          // Wrapper is best-effort; destination --ssh-option still applies.
+          // The wrapper enforces per-hop credentials and host-key policy. Its
+          // failure is not a reason to silently connect without that config.
+          try { fs.rmSync(tempDir, { recursive:true, force:true }); } catch { /* best effort */ }
+          throw new Error("Unable to prepare the required EternalTerminal SSH configuration. The connection was not started.");
         }
+      } else {
+        // The native ET binary resolves bare ssh itself; expose the exact
+        // executable we selected even when a GUI launch PATH was incomplete.
+        const sshDirName=path.dirname(realSsh);
+        pathEnv.PATH=effectivePath ? `${sshDirName}${path.delimiter}${effectivePath}` : sshDirName;
       }
 
       const userHost = `${options.username || os.userInfo().username}@${options.hostname}`;
@@ -1002,6 +986,7 @@ main();
         sshOptions,
         identityFilePaths: identityPaths,
         etJumpArgs,
+        sshExecutable: realSsh,
         env: {
           // Set HOME/USERPROFILE so helpers that honor $HOME still find the
           // session config; the PATH wrapper above is the enforceable path.
@@ -1158,7 +1143,9 @@ main();
       const requireTrustedHost = execOpts.requireTrustedHost === true;
       const knownHosts = execOpts.knownHosts ?? session.etStatsAuth?.knownHosts;
 
-      const sshCmd = process.platform === "win32" ? findExecutable("ssh") : "ssh";
+      let sshCmd;
+      try { sshCmd = session.sshExecutable || resolveEtOpenSsh(mergeEtEnv(process.env,session.sshEnv).PATH || ""); }
+      catch (error) { return Promise.resolve({ success:false,error:error.message }); }
       const args = ["-o", "BatchMode=no"];
       // OpenSSH resolves the user config from the account home directory, not
       // $HOME. Force the session-generated config (ProxyJump + jump Host-key
@@ -1200,7 +1187,7 @@ main();
       return new Promise((resolve) => {
         const { buildTerminalProcessEnv } = require("../httpNetworkProxyBridge.cjs");
         const execFileOptions = {
-          env: { ...buildTerminalProcessEnv(process.env), ...session.sshEnv },
+          env: mergeEtEnv(buildTerminalProcessEnv(process.env),session.sshEnv),
           timeout: timeoutMs,
           encoding: "utf8",
           windowsHide: true,
@@ -1285,9 +1272,7 @@ main();
 
       const { buildTerminalProcessEnv } = require("../httpNetworkProxyBridge.cjs");
       const env = {
-        ...buildTerminalProcessEnv(process.env),
-        ...(options.env || {}),
-        ...(sshEnvironment?.env || {}),
+        ...mergeEtEnv(buildTerminalProcessEnv(process.env),options.env,sshEnvironment?.env),
         TERM: "xterm-256color",
         // et prints a 3-line telemetry notice to stdout on first run. The
         // "first run" flag is tracked per-HOME, and prepareEtSshEnvironment
@@ -1337,7 +1322,8 @@ main();
           externalAuthArtifacts: sshEnvironment?.artifacts || [],
           externalAuthArtifactsCleaned: false,
           // SSH environment for remote command execution (stats, distro detection)
-          sshEnv: sshEnvironment?.env || {},
+          sshEnv: mergeEtEnv(options.env,sshEnvironment?.env),
+          sshExecutable: sshEnvironment?.sshExecutable,
           sshOptions: sshEnvironment?.sshOptions || [],
           sshUserHost: sshEnvironment?.userHost || "",
           etStatsAuth: {

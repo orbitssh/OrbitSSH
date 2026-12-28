@@ -34,13 +34,38 @@ function getCursorSdkVersion(projectDir) {
   return typeof spec === "string" ? spec.replace(/^[^\d]*/, "") : null;
 }
 
-function npmExecutable() {
-  return process.platform === "win32" ? "npm.cmd" : "npm";
+function npmInvocation({
+  hostPlatform = process.platform,
+  env = process.env,
+  execPath = process.execPath,
+  existsSync = fs.existsSync,
+} = {}) {
+  if (hostPlatform !== "win32") return { command: "npm", args: [] };
+  // Windows .cmd shims are not executable via execFileSync without a shell.
+  // npm run supplies the real npm-cli.js; standard Node/npm installations
+  // provide it beside node.exe or in the user's global npm directory.
+  const candidates = [
+    env.npm_execpath,
+    path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js"),
+    env.APPDATA && path.join(env.APPDATA, "npm", "node_modules", "npm", "bin", "npm-cli.js"),
+  ].filter(Boolean);
+  const npmCli = candidates.find((candidate) =>
+    path.isAbsolute(candidate) && path.basename(candidate).toLowerCase() === "npm-cli.js"
+      && existsSync(candidate));
+  if (!npmCli) {
+    throw new Error("[beforePackCursorSdk] npm-cli.js not found; use npm run pack:win-x64 with a working Node/npm installation");
+  }
+  // Invoke Node directly with a separate script argument; no cmd.exe/shell,
+  // even when the npm or project path contains whitespace.
+  return { command: execPath, args: [npmCli] };
 }
 
 function ensureCursorSdkPlatformPackages({
   projectDir,
   platform,
+  hostPlatform = process.platform,
+  env = process.env,
+  execPath = process.execPath,
   run = execFileSync,
   logger = console,
 }) {
@@ -60,7 +85,8 @@ function ensureCursorSdkPlatformPackages({
 
   const packageSpecs = missingPackages.map((packageName) => `${packageName}@${version}`);
   logger.log(`[beforePackCursorSdk] Installing Cursor SDK platform packages: ${packageSpecs.join(", ")}`);
-  run(npmExecutable(), ["install", "--no-save", "--force", "--ignore-scripts", ...packageSpecs], {
+  const invocation = npmInvocation({ hostPlatform, env, execPath });
+  run(invocation.command, [...invocation.args, "install", "--no-save", "--force", "--ignore-scripts", ...packageSpecs], {
     cwd: projectDir,
     stdio: "inherit",
   });
@@ -72,9 +98,9 @@ function beforePackCursorSdk(context = {}) {
   const projectDir = context.appDir || process.cwd();
   const platform = context.electronPlatformName || process.platform;
   const hostPlatform = context.hostPlatform || process.platform;
-  const arch = normalizeWindowsHelperArch(context.arch || process.env.npm_config_arch || process.arch);
+  const arch = normalizeWindowsHelperArch(context.arch ?? process.env.npm_config_arch ?? process.arch);
   const ensureCursor = context.ensureCursorSdkPlatformPackages || ensureCursorSdkPlatformPackages;
-  ensureCursor({ projectDir, platform });
+  ensureCursor({ projectDir, platform, hostPlatform });
   const buildHelper = context.buildWindowsHelloHelper || buildWindowsHelloHelper;
   if (platform === "win32") {
     if (hostPlatform !== "win32" || process.env.NETCATTY_SKIP_WINDOWS_HELLO_HELPER === "1") {
@@ -93,3 +119,4 @@ module.exports.default = beforePackCursorSdk;
 module.exports.beforePackCursorSdk = beforePackCursorSdk;
 module.exports.ensureCursorSdkPlatformPackages = ensureCursorSdkPlatformPackages;
 module.exports.CURSOR_PLATFORM_PACKAGES = CURSOR_PLATFORM_PACKAGES;
+module.exports.npmInvocation = npmInvocation;

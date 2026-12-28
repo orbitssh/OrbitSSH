@@ -43,7 +43,7 @@ OrbitSSH は macOS、Windows、Linux 向けのオープンソース SSH クラ�
 
 ## ソースから起動する
 
-Node.js 22 以降、npm、お使いの OS 用のネイティブビルドツールを用意してください。クライアントは Electron、React、TypeScript、xterm.js を使用しています。
+Node.js 22.13 以降の 22.x 系、または Node.js 24 以降、npm、お使いの OS 用のネイティブビルドツールを用意してください。クライアントは Electron、React、TypeScript、xterm.js を使用しています。
 
 ```sh
 git clone https://github.com/orbitssh/OrbitSSH.git
@@ -51,6 +51,8 @@ cd OrbitSSH
 npm ci
 npm run dev
 ```
+
+ローカルのパッケージ作成と macOS のアドホック署名テストについては、[各 OS のビルド手順](CONTRIBUTING.md#build--package)を参照してください。
 
 `npm run verify:orbit` で OrbitSSH の回帰テストを実行できます。[問題を報告する](https://github.com/orbitssh/OrbitSSH/issues)際は、OS、アプリのバージョン、再現手順を記載し、ログやスクリーンショットから認証情報とホストを特定できる情報を削除してください。
 

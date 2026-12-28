@@ -327,8 +327,23 @@ function bringMainWindowToForeground(win) {
   return focused;
 }
 
+function mainWindowForToggle() {
+  // With the production create/reuse callback available, never mistake a
+  // settings/editor/plugin window for a missing main window.
+  return getTrackedMainWindow() || (typeof ensureMainWindow !== "function" ? getMainWindow() : null);
+}
+
 function openMainWindow() {
-  bringMainWindowToForeground(getMainWindow());
+  const win = mainWindowForToggle();
+  if (win) {
+    bringMainWindowToForeground(win);
+  } else if (typeof ensureMainWindow === "function") {
+    // macOS keeps the process alive after the last main window closes. Reuse
+    // the main startup path (security gate, app lock, concurrent create guard).
+    void openMainWindowReady().catch((err) => {
+      console.warn("[GlobalShortcut] Failed to reopen main window:", err);
+    });
+  }
 }
 
 function getTrackedMainWindow() {
@@ -827,7 +842,7 @@ function hideWindowRespectingMacFullscreen(win) {
  *       "Alt + Space" -> "Alt+Space"
  */
 function toElectronAccelerator(hotkeyStr) {
-  if (!hotkeyStr || hotkeyStr === "Disabled" || hotkeyStr === "") {
+  if (typeof hotkeyStr !== "string" || !hotkeyStr || hotkeyStr === "Disabled") {
     return null;
   }
 
@@ -879,8 +894,11 @@ function toElectronAccelerator(hotkeyStr) {
  * Toggle the main window visibility
  */
 function toggleWindowVisibility() {
-  const win = getMainWindow();
-  if (!win) return;
+  const win = mainWindowForToggle();
+  if (!win) {
+    openMainWindow();
+    return;
+  }
 
   try {
     // Check if window is minimized first - minimized windows may still report isVisible() = true
@@ -909,7 +927,18 @@ function toggleWindowVisibility() {
 function registerGlobalHotkey(hotkeyStr) {
   const { globalShortcut } = electronModule;
 
-  // Unregister existing hotkey first
+  // Multiple renderer owners and StrictMode often reapply the same setting.
+  // Keep a working registration rather than racing with another application
+  // for the same accelerator during a needless unregister/re-register cycle.
+  const desired = toElectronAccelerator(hotkeyStr);
+  if (desired && hotkeyEnabled && desired === toElectronAccelerator(currentHotkey)) {
+    try {
+      if (typeof globalShortcut.isRegistered !== "function" || globalShortcut.isRegistered(desired)) {
+        currentHotkey = hotkeyStr;
+        return { success: true, enabled: true, accelerator: desired };
+      }
+    } catch { /* Re-register if native registration status is unavailable. */ }
+  }
   unregisterGlobalHotkey();
 
   if (!hotkeyStr || hotkeyStr === "Disabled" || hotkeyStr === "") {
@@ -918,7 +947,7 @@ function registerGlobalHotkey(hotkeyStr) {
     return { success: true, enabled: false };
   }
 
-  const accelerator = toElectronAccelerator(hotkeyStr);
+  const accelerator = desired;
   if (!accelerator) {
     hotkeyEnabled = false;
     currentHotkey = null;

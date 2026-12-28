@@ -7,6 +7,8 @@
  * one chosen automatically per Latin font.
  */
 
+import { detectDesktopPlatform } from "../../lib/localShell";
+
 export interface TerminalFont {
   id: string;
   name: string;
@@ -90,14 +92,11 @@ export function getDefaultTerminalFontIdForPlatform(platform: FontPlatform): str
 
 /**
  * Normalize a `navigator.platform` string to the coarse OS buckets used
- * by getDefaultTerminalFontIdForPlatform. Mirrors the detection already
- * used for the CJK fallback stack in Terminal.tsx (Mac/Win regex on
- * navigator.platform); anything else — including Linux — is `linux`.
+ * by getDefaultTerminalFontIdForPlatform. Keep this in sync with shell and
+ * renderer platform detection; unknown agents use the generic Linux default.
  */
 export function detectFontPlatform(navigatorPlatform: string): FontPlatform {
-  if (/Win/i.test(navigatorPlatform)) return 'win32';
-  if (/Mac|iPhone|iPad|iPod/i.test(navigatorPlatform)) return 'darwin';
-  return 'linux';
+  return detectDesktopPlatform(navigatorPlatform) ?? 'linux';
 }
 
 /**

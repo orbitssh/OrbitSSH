@@ -1,7 +1,9 @@
 type SharedLocalShellType = "posix" | "fish" | "powershell" | "cmd" | "unknown";
 type SharedLocalOs = "linux" | "macos" | "windows";
+type SharedDesktopPlatform = "darwin" | "win32" | "linux";
 
 declare module "./localShell.cjs" {
+  export function detectDesktopPlatform(platformLike?: string, userAgent?: string): SharedDesktopPlatform | undefined;
   export function detectLocalOs(platformLike?: string): SharedLocalOs;
   export function classifyLocalShellType(
     shellPath: string | undefined,
@@ -13,6 +15,7 @@ declare module "./localShell.cjs" {
 }
 
 declare module "@/lib/localShell.cjs" {
+  export function detectDesktopPlatform(platformLike?: string, userAgent?: string): SharedDesktopPlatform | undefined;
   export function detectLocalOs(platformLike?: string): SharedLocalOs;
   export function classifyLocalShellType(
     shellPath: string | undefined,

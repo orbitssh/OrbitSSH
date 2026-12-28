@@ -8,6 +8,7 @@ const {
   CURSOR_PLATFORM_PACKAGES,
   beforePackCursorSdk,
   ensureCursorSdkPlatformPackages,
+  npmInvocation,
 } = require("./beforePackCursorSdk.cjs");
 const {
   copyPatchedNodePtyToPackagedApp,
@@ -29,13 +30,14 @@ test("ensureCursorSdkPlatformPackages installs both macOS Cursor runtime package
   const installed = ensureCursorSdkPlatformPackages({
     projectDir: tempDir,
     platform: "darwin",
+    hostPlatform: "linux",
     run: (...args) => calls.push(args),
     logger: { log() {}, warn() {} },
   });
 
   assert.deepEqual(installed, ["@cursor/sdk-darwin-x64"]);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], process.platform === "win32" ? "npm.cmd" : "npm");
+  assert.equal(calls[0][0], "npm");
   assert.deepEqual(calls[0][1], [
     "install",
     "--no-save",
@@ -229,4 +231,40 @@ test("node-pty patch matches bundled ConPTY clear ABI and preserves the cursor r
   assert.match(patch, /PFNCLEARPSEUDOCONSOLE\)\(HPCON hpc, BOOL keepCursorRow\)/);
   assert.match(patch, /pfnClearPseudoConsole\(handle->hpc, TRUE\)/);
   assert.doesNotMatch(patch, /node_modules\/node-pty\/build\//);
+});
+
+
+test("Windows Cursor platform install invokes npm JS directly without a shell", (t) => {
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), "orbitssh cursor npm path "));
+  t.after(() => fs.rmSync(projectDir, { recursive: true, force: true }));
+  const npmCli = path.join(projectDir, "node_modules", "npm", "bin", "npm-cli.js");
+  writeJson(path.join(projectDir, "node_modules", "@cursor", "sdk", "package.json"), { version: "1.0.18" });
+  fs.mkdirSync(path.dirname(npmCli), { recursive: true });
+  fs.writeFileSync(npmCli, "// fixture; never executed");
+  const calls = [];
+  const installed = ensureCursorSdkPlatformPackages({
+    projectDir, platform: "win32", hostPlatform: "win32",
+    env: { npm_execpath: npmCli }, execPath: process.execPath,
+    run: (...args) => calls.push(args), logger: { log() {}, warn() {} },
+  });
+  assert.deepEqual(installed, ["@cursor/sdk-win32-x64"]);
+  assert.equal(calls[0][0], process.execPath);
+  assert.deepEqual(calls[0][1], [
+    npmCli, "install", "--no-save", "--force", "--ignore-scripts",
+    "@cursor/sdk-win32-x64@1.0.18",
+  ]);
+  assert.equal(calls[0][2].shell, undefined);
+  assert.equal(calls[0][2].cwd, projectDir);
+});
+
+test("Windows npm invocation falls back to the CLI beside Node, not a cmd shim", () => {
+  const execPath = path.resolve("fixture-node", "node.exe");
+  const npmCli = path.join(path.dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
+  assert.deepEqual(npmInvocation({
+    hostPlatform: "win32", env: { npm_execpath: path.resolve("npm.cmd") }, execPath,
+    existsSync: (candidate) => candidate === npmCli,
+  }), { command: execPath, args: [npmCli] });
+  assert.throws(() => npmInvocation({
+    hostPlatform: "win32", env: {}, execPath, existsSync: () => false,
+  }), /npm-cli.js not found/);
 });

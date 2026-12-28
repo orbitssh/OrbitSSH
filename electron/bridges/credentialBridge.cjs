@@ -158,9 +158,13 @@ function decryptCredentialValue(value, storage = safeStorage) {
 
 /** Strict consumers must reject Linux's fallback cipher with a public hardcoded key. */
 function isCredentialProtectionAvailable(storage, requireSecureBackend = false, platform = process.platform) {
-  if (!storage?.isEncryptionAvailable?.()) return false;
-  if (!requireSecureBackend || platform !== "linux") return true;
-  return ["gnome_libsecret", "kwallet", "kwallet5", "kwallet6"].includes(storage.getSelectedStorageBackend?.());
+  try {
+    if (!storage?.isEncryptionAvailable?.()) return false;
+    if (!requireSecureBackend || platform !== "linux") return true;
+    return ["gnome_libsecret", "kwallet", "kwallet5", "kwallet6"].includes(storage.getSelectedStorageBackend?.());
+  } catch {
+    return false;
+  }
 }
 
 /**

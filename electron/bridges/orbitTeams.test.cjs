@@ -133,6 +133,7 @@ test("checks an invite's membership proof and blocks changed keys until fingerpr
     directory: () => dir,
     safeStorage: {
       isEncryptionAvailable: () => true,
+      getSelectedStorageBackend: () => "gnome_libsecret",
       encryptString(value) { return Buffer.from(seal(storageKey, value)); },
       decryptString(value) { return unseal(storageKey, value.toString()).toString(); },
     },
@@ -152,6 +153,30 @@ test("checks an invite's membership proof and blocks changed keys until fingerpr
   trust.trustPeer(owner.id, changed);
   assert.equal(trust.observe(owner.id, teamId, [changed])[0].pinState, "verified");
   assert.deepEqual(trust.read(randomUUID()).pins, {});
+});
+
+test("team trust never reads or rewrites pins through an unknown or weak Linux backend", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbitssh-team-weak-"));
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  let backend = "gnome_libsecret";
+  const storage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => backend,
+    encryptString: value => Buffer.from(value),
+    decryptString: value => value.toString(),
+  };
+  const account = randomUUID();
+  const trust = createTeamTrustStore({ directory: () => dir, safeStorage: storage, platform: "linux" });
+  trust.setRotationRequired(account, "fixture-team", true);
+  const file = fs.readdirSync(dir)[0];
+  const before = fs.readFileSync(path.join(dir, file));
+  for (backend of ["basic_text", "unknown", "unrecognized", undefined]) {
+    assert.throws(() => trust.read(account), /TEAM_KEYCHAIN_UNAVAILABLE/);
+    assert.throws(() => trust.setRotationRequired(account, "fixture-team", false), /TEAM_KEYCHAIN_UNAVAILABLE/);
+    assert.deepEqual(fs.readFileSync(path.join(dir, file)), before);
+  }
+  backend = "gnome_libsecret";
+  assert.equal(trust.read(account).rotation["fixture-team"], true);
 });
 
 test("new identity verifies the password and only revokes the additional login session", async () => {

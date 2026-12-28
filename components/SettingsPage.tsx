@@ -649,7 +649,7 @@ const SettingsPageContent: React.FC<{ settings: SettingsState; appLock?: AppLock
 
                     {mountedTabs.has("file-associations") && (
                         <SettingsLazyTab value="file-associations">
-                            <LazySettingsFileAssociationsTab />
+                            <LazySettingsFileAssociationsTab settings={settings} />
                         </SettingsLazyTab>
                     )}
 

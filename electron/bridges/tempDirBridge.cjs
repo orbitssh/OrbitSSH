@@ -45,10 +45,7 @@ const toolOutputChatDeletionGenerations = new Map();
 const closedToolOutputTerminalSessions = new Set();
 
 function isSecureToolOutputStorageAvailable(safeStorage, platform = process.platform) {
-  if (!safeStorage?.isEncryptionAvailable?.()) return false;
-  if (platform !== "linux" || typeof safeStorage.getSelectedStorageBackend !== "function") return true;
-  const backend = safeStorage.getSelectedStorageBackend();
-  return backend !== "basic_text" && backend !== "unknown";
+  return require("./credentialBridge.cjs").isCredentialProtectionAvailable(safeStorage, true, platform);
 }
 
 function getToolOutputChatDeletionGeneration(chatSessionId) {

@@ -502,3 +502,28 @@ test("real xterm keeps a wrap-boundary space after an untrimmed string-cache pri
     xterm.dispose();
   }
 });
+
+
+test("clipboard newline uses CRLF only for Windows, including native Darwin and mobile fallbacks", () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const term = makeTerm([], null, { rawSelection: "first\nsecond" });
+  try {
+    const cases = [
+      ["Win32", "Windows NT 10.0", "first\r\nsecond"],
+      ["", "Mozilla/5.0 (Windows NT 10.0; Win64)", "first\r\nsecond"],
+      ["darwin", "Darwin", "first\nsecond"],
+      ["MacIntel", "Macintosh", "first\nsecond"],
+      ["Linux x86_64", "X11; Linux", "first\nsecond"],
+      ["Wayland", "Linux; Wayland", "first\nsecond"],
+      ["Linux armv8l", "Linux; Android 15", "first\nsecond"],
+      ["", "unknown", "first\nsecond"],
+    ];
+    for (const [platform, userAgent, expected] of cases) {
+      Object.defineProperty(globalThis, "navigator", { configurable: true, value: { platform, userAgent } });
+      assert.equal(getNormalizedTerminalSelection(term), expected, platform || userAgent);
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "navigator", previous);
+    else Reflect.deleteProperty(globalThis, "navigator");
+  }
+});

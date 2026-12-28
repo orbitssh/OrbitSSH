@@ -509,7 +509,7 @@ export const esTerminalMessages: Messages = {
   'cloudSync.localBackups.restoreConfirmButton': 'Restaurar',
   'cloudSync.localBackups.restoreConfirmCancel': 'Cancelar',
   'cloudSync.localBackups.unavailableTitle': 'Copias de seguridad locales no disponibles',
-  'cloudSync.localBackups.unavailableDesc': 'Esta plataforma no expone un keychain seguro a OrbitSSH, por lo que las copias de seguridad locales no se pueden escribir de forma segura. Instala OrbitSSH en un sistema con un keychain compatible para habilitar el historial de copias de seguridad locales.',
+  'cloudSync.localBackups.unavailableDesc': 'No hay acceso seguro al llavero del sistema. Las copias existentes no se han eliminado. Activa o desbloquea el llavero y reinicia OrbitSSH antes de crear o restaurar copias de seguridad.',
   'cloudSync.localBackups.lockedTitle': 'Se requiere clave maestra',
   'cloudSync.localBackups.lockedDesc': 'Configura o desbloquea tu clave maestra antes de restaurar una copia de seguridad, para que las credenciales restauradas permanezcan cifradas.',
   'cloudSync.revisionHistory.viewButton': 'Historial',

@@ -1,55 +1,49 @@
-# Netcatty Code Signing Policy
+# OrbitSSH Code Signing and Release Policy
 
-## Status
+## Official artifacts
 
-Netcatty is applying to the SignPath Foundation open-source program. Once the
-application and artifact scope are approved, covered Windows release artifacts
-will use **Free code signing provided by SignPath.io, certificate by SignPath Foundation**.
-Until that approval and integration are complete, Windows release artifacts may
-remain unsigned.
+- Source repository: [orbitssh/OrbitSSH](https://github.com/orbitssh/OrbitSSH)
+- Release downloads: [OrbitSSH GitHub Releases](https://github.com/orbitssh/OrbitSSH/releases)
+- Platform packaging scripts do not publish a release by themselves.
+- The project derives from open-source Netcatty. Upstream project information
+  and attribution are listed in [NOTICE.md](NOTICE.md); upstream signing
+  arrangements do not imply approval or certification of OrbitSSH.
 
-SignPath eligibility and the permitted artifact scope are still subject to
-SignPath Foundation review, including review of separately licensed third-party
-components bundled with optional integrations. Netcatty will not represent an
-artifact as SignPath-signed until that review is complete.
+## Signing status and local testing
 
-## Source and release provenance
+- **macOS production:** the public release workflow runs a distinct
+  Developer ID signing and Apple notarization path. It requires its configured
+  signing/notarization credentials and verifies the resulting distribution
+  before publication. A test artifact is not a verified production release.
+- **macOS test builds:** the local `pack:mac:test`, `pack:mac-arm64:test` and
+  `pack:mac-x64:test` commands explicitly select ad-hoc signing without Apple
+  notarization. They are intended for local testing and must not be represented
+  as Developer ID-signed or notarized distributions.
+- **Windows:** the current package workflow does not configure publisher code
+  signing. Test or release artifacts may be unsigned; OrbitSSH does not claim
+  an approved SignPath certificate or signing affiliation based on upstream
+  arrangements. Users should obtain artifacts from the official release page
+  and verify available checksums and signatures before installing.
+- **Linux:** use packages for the matching architecture from the official
+  releases. Binary compatibility and checksum/signature verification are
+  separate from Windows/macOS publisher signing.
 
-- Official source repository:
-  [binaricat/Netcatty](https://github.com/binaricat/Netcatty)
-- Official releases:
-  [GitHub Releases](https://github.com/binaricat/Netcatty/releases)
-- Release artifacts are built from the official repository with GitHub
-  Actions.
-- Signing requests must originate from the approved build workflow and source
-  revision.
-- A maintainer must approve every production signing request.
-- Third-party binaries are outside the Netcatty publisher-signing scope unless
-  SignPath Foundation explicitly approves them. They retain their upstream
-  signatures or remain unsigned.
+Separate test builds from production releases. Do not publish unofficial
+artifacts under a production update channel or disable operating-system
+security checks to distribute them.
 
-## Roles
+## Maintenance and key protection
 
-The project is currently maintained by an individual maintainer.
+Production signing and release changes require maintainer review. Signing
+credentials belong in protected secret storage, never in the repository,
+logs, issue reports, or chat. The source revision and artifact provenance
+must be checked before approving a production signing request. Third-party
+binaries retain their own signatures and licenses; no upstream certificate
+is assumed to cover them.
 
-- Committer and reviewer: [binaricat](https://github.com/binaricat)
-- Signing approver: [binaricat](https://github.com/binaricat)
+If a release workflow, artifact, signing credential or maintainer account
+may be compromised, pause publication, investigate, rotate or revoke
+affected credentials through the appropriate service, and replace affected
+artifacts only after verification.
 
-Changes from other contributors are accepted through pull requests and must be
-reviewed before merge. Changes to release workflows, signing policy, artifact
-configuration, or signing permissions require maintainer review.
-
-## Key protection and revocation
-
-Netcatty maintainers do not receive or store the SignPath Foundation private
-key. Signing is performed by SignPath.io under the approved project and
-artifact policies.
-
-If a signed artifact, release workflow, maintainer account, or signing request
-is suspected to be compromised, the project will stop signing and publishing,
-investigate the incident, notify SignPath Foundation, and request revocation
-when appropriate.
-
-## Privacy
-
-See the [Netcatty Privacy Policy](PRIVACY.md).
+See [PRIVACY.md](PRIVACY.md) for the OrbitSSH privacy policy.

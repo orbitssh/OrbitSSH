@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
 const path = require("node:path");
+const { domainToASCII } = require("node:url");
 const { performance } = require("node:perf_hooks");
 const {
   computeCertSha256Fingerprint,
@@ -18,6 +19,7 @@ const { createProxySocket } = require("./proxyUtils.cjs");
 const { safeSend } = require("./ipcUtils.cjs");
 const { openBoundedForwardOutCallback } = require("./boundedSshChannelOpen.cjs");
 const { probeRemoteDesktop } = require("./remoteDesktopProbe.cjs");
+const { canLaunchLinuxRdpContent, resolveLinuxRemoteDesktopCommand } = require("./linuxRemoteDesktopClient.cjs");
 const {
   buildTermsRVTarget,
   formatWindowsCredentialUsername,
@@ -1989,10 +1991,48 @@ function buildDefaultRdpFileContent({
 function rewriteRdpFullAddress(rdpContent, host, port) {
   const hostPort = host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;
   const line = `full address:s:${hostPort}`;
-  if (/^full address:s:.*$/im.test(rdpContent)) {
-    return rdpContent.replace(/^full address:s:.*$/im, line);
+  const content = rdpContent.replace(/^server port:i:[^\r\n]*/gim, () => `server port:i:${port}`);
+  if (/^full address:s:[^\r\n]*/im.test(content)) {
+    return content.replace(/^full address:s:[^\r\n]*/gim, () => line);
   }
-  return `${line}\r\n${rdpContent}`;
+  return `${line}\r\n${content}`;
+}
+
+function normalizeSystemDesktopHost(value) {
+  let host=String(value || "").trim();
+  if (host.startsWith("[") && host.endsWith("]")) host=host.slice(1,-1);
+  if (!host || /[\x00-\x20\x7f@/?#\\%]/.test(host) || host.startsWith("-") || host.includes("[") || host.includes("]")) return null;
+  if (net.isIP(host)) return host;
+  if (host.includes(":")) return null;
+  const ascii=domainToASCII(host);
+  if (!ascii || !/^[a-z0-9_][a-z0-9_.-]*$/i.test(ascii)) return null;
+  // Preserve an ordinary ASCII host's spelling for Windows Credential Manager
+  // (its matching is case-insensitive, but cleanup must retain the target used).
+  return host.toLowerCase()===ascii.toLowerCase()?host:ascii;
+}
+
+function rdpHasRouteOverride(content) {
+  if (typeof content!=="string") return false;
+  return /^(?:alternate full address|gatewayhostname):s:[ \t]*\S/im.test(content)
+    || /^gatewayusagemethod:i:[ \t]*(?!0[ \t]*(?:\r?$))\d+/im.test(content);
+}
+
+function rdpMatchesLinuxEndpoint(content,host,port) {
+  content=content.replace(/^\uFEFF/,"");
+  const addr=extractRdpStringProperty(content,"full address");
+  const separate=content.match(/^server port:i:(\d+)\r?$/im);
+  let selectedHost=addr;
+  let selectedPort=separate?Number(separate[1]):3389;
+  const bracket=/^\[([^\]]+)\](?::(\d+))?$/.exec(addr);
+  const common=/^([^:]+):(\d+)$/.exec(addr);
+  if (bracket) {
+    selectedHost=bracket[1];
+    if (bracket[2]) selectedPort=Number(bracket[2]);
+  } else if (common) {
+    selectedHost=common[1];selectedPort=Number(common[2]);
+  }
+  if (separate && Number(separate[1])!==selectedPort) return false;
+  return normalizeSystemDesktopHost(selectedHost)?.toLowerCase()===host.toLowerCase() && selectedPort===port;
 }
 
 function setRdpPromptForCredentials(rdpContent, promptForCredentials) {
@@ -2018,13 +2058,17 @@ async function launchMstscWithCredentialCleanup({
   processImpl,
   spawnImpl,
 }) {
-  const mstscExe = resolveMstscExecutable(processImpl);
+  return launchTrackedSystemExecutable({command:resolveMstscExecutable(processImpl),args:[rdpPath],onExitCleanup,spawnImpl});
+}
+
+async function launchTrackedSystemExecutable({ command,args,onExitCleanup,spawnImpl,env }) {
   let child;
   try {
-    child = spawnImpl(mstscExe, [rdpPath], {
+    child = spawnImpl(command, args, {
       detached: true,
       stdio: "ignore",
       windowsHide: false,
+      ...(env ? {env} : {}),
     });
   } catch {
     return false;
@@ -2108,7 +2152,9 @@ async function launchMstscWithCredentialCleanup({
 }
 
 function buildSystemVncUrl(host, port, username) {
-  const hostPart = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const normalized=normalizeSystemDesktopHost(host);
+  if (!normalized || !Number.isInteger(port) || port<1 || port>65535) throw new Error("Invalid external VNC destination");
+  const hostPart = normalized.includes(":") ? `[${normalized}]` : normalized;
   const userPart = typeof username === "string" && username.trim()
     ? `${encodeURIComponent(username.trim())}@`
     : "";
@@ -2493,8 +2539,15 @@ function registerMainOsHandlers(ipcMain, options = {}) {
       return { ok: false, error: `Unsupported protocol for system client: ${payload?.protocol}` };
     }
 
-    let targetHost = String(payload.hostname || payload.host || "").trim();
-    let targetPort = Number(payload.port) || (protocol === "rdp" ? 3389 : 5900);
+    let targetHost = normalizeSystemDesktopHost(payload.hostname || payload.host);
+    let targetPort = payload.port===undefined || payload.port===null || payload.port==="" ? (protocol === "rdp" ? 3389 : 5900) : Number(payload.port);
+    if (!targetHost || !Number.isInteger(targetPort) || targetPort<1 || targetPort>65535) {
+      return {ok:false,error:"Invalid external remote desktop destination"};
+    }
+    if (typeof payload.username==="string" && /[\x00-\x1f\x7f]/.test(payload.username)) return {ok:false,error:"Invalid external remote desktop username"};
+    if (protocol==="rdp" && [payload.domain,payload.loadBalanceInfo,payload.alternateShell,payload.shellWorkingDir].some(value=>typeof value==="string" && /[\r\n\x00]/.test(value))) {
+      return {ok:false,error:"Invalid external RDP configuration field"};
+    }
     let ephemeralTunnelId = null;
 
     // Spin up ephemeral local port forward on 127.0.0.1:0 when SSH jump chain or companion SSH tunnel is present.
@@ -2509,6 +2562,9 @@ function registerMainOsHandlers(ipcMain, options = {}) {
     }
     if (payload.tunnelViaHostSsh === true && !payload.sshTunnelConfig) {
       return { ok: false, error: "The configured SSH tunnel is unavailable. Use OrbitSSH's built-in remote desktop instead." };
+    }
+    if (protocol==="rdp" && needsTunnel && rdpHasRouteOverride(payload.rdpContent)) {
+      return {ok:false,error:"The external RDP file specifies a separate gateway or alternate destination. Use OrbitSSH's built-in remote desktop for this SSH route."};
     }
 
     const startAndLaunch = async () => {
@@ -2620,6 +2676,17 @@ function registerMainOsHandlers(ipcMain, options = {}) {
           .slice(0, 64);
         const rdpPath = tempDirBridge.getTempFilePath(`${labelSlug}.rdp`);
 
+        if (platform==="linux") {
+          if (!canLaunchLinuxRdpContent(baseContent) || !rdpMatchesLinuxEndpoint(baseContent,targetHost,targetPort)) {
+            return {ok:false,error:"This RDP file contains an unsupported or unsafe external-client option. Use OrbitSSH's built-in remote desktop instead."};
+          }
+          const launcher=resolveLinuxRemoteDesktopCommand({protocol,rdpPath,env:processImpl.env||{},fs:fsImpl});
+          if (!launcher) return {ok:false,error:"No supported Linux RDP client with an available graphical terminal was found. Install Remmina or FreeRDP, or use OrbitSSH's built-in remote desktop."};
+          await fsImpl.promises.writeFile(rdpPath,baseContent,{encoding:"utf8",mode:0o600});
+          const launched=await launchTrackedSystemExecutable({...launcher,spawnImpl,onExitCleanup:launcher.tracksSession && ephemeralTunnelId?()=>{void stopEphemeralSystemTunnel(ephemeralTunnelId);}:null});
+          return launched?{ok:true,filePath:rdpPath,tunnelId:ephemeralTunnelId}:{ok:false,error:"Could not start the supported Linux RDP client. Use OrbitSSH's built-in remote desktop."};
+        }
+
         const password = typeof payload.password === "string" && payload.password.length > 0
           ? payload.password
           : "";
@@ -2700,6 +2767,13 @@ function registerMainOsHandlers(ipcMain, options = {}) {
           ? setRdpPromptForCredentials(baseContent, true)
           : baseContent;
         await fsImpl.promises.writeFile(rdpPath, fallbackContent, { encoding: "utf8", mode: 0o600 });
+        // A tunneled Windows RDP connection still needs lifecycle tracking when
+        // the user will type credentials into mstsc instead of using CredMan.
+        if (platform==="win32" && ephemeralTunnelId) {
+          const launched=await launchMstscWithCredentialCleanup({rdpPath,processImpl,spawnImpl,
+            onExitCleanup:()=>{void stopEphemeralSystemTunnel(ephemeralTunnelId);}});
+          if (launched) return {ok:true,filePath:rdpPath,tunnelId:ephemeralTunnelId};
+        }
         const openErr = await shell.openPath(rdpPath);
         if (openErr) {
           return { ok: false, error: openErr, filePath: rdpPath, tunnelId: ephemeralTunnelId };
@@ -2709,6 +2783,13 @@ function registerMainOsHandlers(ipcMain, options = {}) {
 
       // VNC system client (macOS Screen Sharing / OS vnc:// handler)
       const vncUrl = buildSystemVncUrl(targetHost, targetPort, payload.username);
+      if (platform==="linux") {
+        const launcher=resolveLinuxRemoteDesktopCommand({protocol,host:targetHost,port:targetPort,username:payload.username,
+          vncUrl,clipboardSync:payload.clipboardSync,env:processImpl.env||{},fs:fsImpl});
+        if (!launcher) return {ok:false,error:"No supported Linux VNC client was found for these settings. Install Remmina or TigerVNC, or use OrbitSSH's built-in remote desktop."};
+        const launched=await launchTrackedSystemExecutable({...launcher,spawnImpl,onExitCleanup:launcher.tracksSession && ephemeralTunnelId?()=>{void stopEphemeralSystemTunnel(ephemeralTunnelId);}:null});
+        return launched?{ok:true,url:vncUrl,tunnelId:ephemeralTunnelId}:{ok:false,error:"Could not start the supported Linux VNC client. Use OrbitSSH's built-in remote desktop."};
+      }
       await shell.openExternal(vncUrl);
       return { ok: true, url: vncUrl, tunnelId: ephemeralTunnelId };
     };

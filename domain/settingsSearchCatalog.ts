@@ -3,6 +3,8 @@
  * Each entry maps to a tab (and optional AI sub-tab) plus a DOM anchor id.
  */
 
+import { detectDesktopPlatform } from "../lib/localShell";
+
 export const SETTINGS_TAB_IDS = [
   "application",
   "appearance",
@@ -66,10 +68,13 @@ export type SettingsSearchEntry = {
 export function resolveSettingsPlatform(
   platform?: string,
 ): SettingsPlatform {
-  const value = platform
-    ?? (typeof navigator !== "undefined" ? navigator.platform : "");
-  if (/mac|iphone|ipad/i.test(value)) return "mac";
-  if (/win/i.test(value)) return "win";
+  const detected = platform !== undefined
+    ? detectDesktopPlatform(platform)
+    : typeof navigator !== "undefined"
+      ? detectDesktopPlatform(navigator.platform, navigator.userAgent)
+      : undefined;
+  if (detected === "darwin") return "mac";
+  if (detected === "win32") return "win";
   return "linux";
 }
 

@@ -466,7 +466,7 @@ function removeSshBridgeConfig(options = {}) {
 // Cross-platform editor auto-detection
 // ---------------------------------------------------------------------------
 
-function findExecutableInPath(names, env = process.env, platform = process.platform, existsSync = fs.existsSync) {
+function findExecutableInPath(names, env = process.env, platform = process.platform, isUsablePath = fs.existsSync) {
   const pathEnv = env.PATH || env.Path || "";
   if (!pathEnv) return null;
   const delimiter = platform === "win32" ? ";" : ":";
@@ -482,7 +482,7 @@ function findExecutableInPath(names, env = process.env, platform = process.platf
       for (const candidateName of candidates) {
         const full = path.join(dir, candidateName);
         try {
-          if (existsSync(full)) return full;
+          if (isUsablePath(full)) return full;
         } catch {
           // ignore
         }
@@ -623,15 +623,31 @@ function detectInstalledEditors(options = {}) {
   const env = options.env || process.env;
   const homedir = options.homedir || os.homedir();
   const existsSync = options.existsSync || fs.existsSync;
+  const statSync = options.statSync || fs.statSync;
+  const accessSync = options.accessSync || fs.accessSync;
+  const isUsablePath = (candidate) => {
+    if (!existsSync(candidate)) return false;
+    // Linux / BSD PATH directories may contain a same-named directory,
+    // non-executable stub, or stale symlink. Those are not launchable editors.
+    // Preserve the established Windows native EXE and macOS .app discovery.
+    if (platform === "win32" || platform === "darwin") return true;
+    try {
+      if (!statSync(candidate).isFile()) return false;
+      accessSync(candidate, fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   const result = {};
   for (const editorId of ["zed", "vscode", "cursor", "windsurf"]) {
     const { pathNames, explicitPaths } = getEditorCandidatePaths(editorId, { platform, env, homedir });
-    let detected = findExecutableInPath(pathNames, env, platform, existsSync);
+    let detected = findExecutableInPath(pathNames, env, platform, isUsablePath);
     if (!detected) {
       for (const candidate of explicitPaths) {
         try {
-          if (existsSync(candidate)) {
+          if (isUsablePath(candidate)) {
             detected = candidate;
             break;
           }

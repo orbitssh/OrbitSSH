@@ -546,3 +546,44 @@ test("buildLaunchSpec resolves bundled CLI inside macOS .app bundles and avoids 
   assert.equal(zedFallback.command, "open");
   assert.deepEqual(zedFallback.args, ["-a", "/Applications/Zed.app", "ssh://prod-1234abcd.netcatty/srv/app"]);
 });
+
+test("Linux editor discovery skips non-executable files and directories before a valid executable symlink", (t) => {
+  // Windows does not implement POSIX execute mode and may require elevated
+  // privileges to create a symlink. This regression exercises Linux semantics.
+  if (process.platform === "win32") return t.skip("requires POSIX permissions");
+  const root = makeTempDir("orbitssh-editor-discovery-");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dirs = ["first", "second", "third"].map((part) => path.join(root, part));
+  for (const dir of dirs) fs.mkdirSync(dir);
+  fs.mkdirSync(path.join(dirs[0], "code"));
+  fs.writeFileSync(path.join(dirs[1], "code"), "#!/bin/sh\n", { mode: 0o644 });
+  const actual = path.join(root, "actual-code");
+  fs.writeFileSync(actual, "#!/bin/sh\n", { mode: 0o700 });
+  const symlink = path.join(dirs[2], "code");
+  fs.symlinkSync(actual, symlink);
+  const detected = detectInstalledEditors({
+    platform: "linux",
+    env: { PATH: dirs.join(":") },
+    homedir: root,
+  });
+  assert.equal(detected.vscode.available, true);
+  assert.equal(detected.vscode.detectedPath, symlink);
+});
+
+test("Linux explicit fallback candidates must also be executable regular files", () => {
+  const existing = new Set(["/usr/bin/zed", "/opt/bin/cursor", "/usr/local/bin/zed"]);
+  const detected = detectInstalledEditors({
+    platform: "linux",
+    env: { PATH: "/opt/bin" },
+    homedir: "/missing/home",
+    existsSync: (file) => existing.has(file),
+    statSync: (file) => ({ isFile: () => file !== "/opt/bin/cursor" }),
+    accessSync: (file, mode) => {
+      assert.equal(mode, fs.constants.X_OK);
+      if (file === "/usr/local/bin/zed") throw new Error("Permission denied");
+    },
+  });
+  assert.equal(detected.zed.available, true);
+  assert.equal(detected.zed.detectedPath, "/usr/bin/zed");
+  assert.equal(detected.cursor.available, false);
+});

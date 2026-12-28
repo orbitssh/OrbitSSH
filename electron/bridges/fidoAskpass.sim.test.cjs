@@ -94,7 +94,7 @@ test("simulated FIDO askpass returns PIN through helper subprocess", async () =>
       wrapperPath: artifacts.wrapperPath,
       socketPath: artifacts.socketPath,
       prompt: "Enter PIN for authenticator:",
-      envExtra: { NETCATTY_FIDO_ASKPASS_LEASE: env.NETCATTY_FIDO_ASKPASS_LEASE },
+      envExtra: { NETCATTY_FIDO_ASKPASS_TOKEN: env.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: env.NETCATTY_FIDO_ASKPASS_LEASE },
     });
 
     assert.equal(result.code, 0, `stderr=${result.stderr}`);
@@ -151,6 +151,7 @@ test("askpass leases route prompts to the originating resolver", async () => {
       prompt: "Enter PIN for authenticator:",
       // Override lease to A's env lease id.
       envExtra: {
+        NETCATTY_FIDO_ASKPASS_TOKEN: envA.NETCATTY_FIDO_ASKPASS_TOKEN,
         NETCATTY_FIDO_ASKPASS_LEASE: envA.NETCATTY_FIDO_ASKPASS_LEASE,
       },
     });
@@ -187,7 +188,7 @@ test("simulated FIDO askpass touch prompt returns empty confirmation", async () 
       wrapperPath: artifacts.wrapperPath,
       socketPath: artifacts.socketPath,
       prompt: "Confirm user presence for key ED25519-SK",
-      envExtra: { NETCATTY_FIDO_ASKPASS_LEASE: env.NETCATTY_FIDO_ASKPASS_LEASE },
+      envExtra: { NETCATTY_FIDO_ASKPASS_TOKEN: env.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: env.NETCATTY_FIDO_ASKPASS_LEASE },
     });
 
     assert.equal(result.code, 0, `stderr=${result.stderr}`);
@@ -240,7 +241,7 @@ test("leaseless agent prompts route to the last leased signing window", async ()
       wrapperPath: artifacts.wrapperPath,
       socketPath: artifacts.socketPath,
       prompt: "Enter PIN for authenticator:",
-      envExtra: { NETCATTY_FIDO_ASKPASS_LEASE: envA.NETCATTY_FIDO_ASKPASS_LEASE },
+      envExtra: { NETCATTY_FIDO_ASKPASS_TOKEN: envA.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: envA.NETCATTY_FIDO_ASKPASS_LEASE },
     });
     assert.equal(leased.code, 0, `stderr=${leased.stderr}`);
     assert.equal(leased.stdout.trim(), "pin-a");
@@ -250,7 +251,7 @@ test("leaseless agent prompts route to the last leased signing window", async ()
       wrapperPath: artifacts.wrapperPath,
       socketPath: artifacts.socketPath,
       prompt: "Enter PIN for authenticator:",
-      envExtra: { NETCATTY_FIDO_ASKPASS_LEASE: "" },
+      envExtra: { NETCATTY_FIDO_ASKPASS_TOKEN: envA.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: "" },
     });
     assert.equal(leaseless.code, 0, `stderr=${leaseless.stderr}`);
     assert.equal(leaseless.stdout.trim(), "pin-a");
@@ -311,9 +312,33 @@ test("late prompts for a released signing lease never reach another window", asy
     const artifacts = ensureFidoAskpass();
     const result = await runAskpassHelper({
       wrapperPath: artifacts.wrapperPath, socketPath: artifacts.socketPath,
-      prompt: "Enter PIN for authenticator:", envExtra: { NETCATTY_FIDO_ASKPASS_LEASE: "" },
+      prompt: "Enter PIN for authenticator:", envExtra: { NETCATTY_FIDO_ASKPASS_TOKEN: env.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: "" },
     });
     assert.equal(result.code, 1);
     assert.equal(otherPrompts, 0);
   } finally { finish(); shutdownFidoAskpass(); }
+});
+
+test("unknown or released explicit lease and unauthenticated helpers are rejected without prompting another window", async () => {
+  let prompts = 0;
+  const sender = { id: 912, isDestroyed: () => false, send() { prompts++; } };
+  const env = buildFidoAskpassEnv({ resolveWebContents: () => sender });
+  const api = require("./fidoAskpass.cjs");
+  const released = buildFidoAskpassEnv({ resolveWebContents: () => sender });
+  api.releaseFidoAskpassLease(released.NETCATTY_FIDO_ASKPASS_LEASE);
+  try {
+    const artifacts = ensureFidoAskpass();
+    for (const envExtra of [
+      { NETCATTY_FIDO_ASKPASS_TOKEN: "", NETCATTY_FIDO_ASKPASS_LEASE: env.NETCATTY_FIDO_ASKPASS_LEASE },
+      { NETCATTY_FIDO_ASKPASS_TOKEN: "0".repeat(64), NETCATTY_FIDO_ASKPASS_LEASE: env.NETCATTY_FIDO_ASKPASS_LEASE },
+      { NETCATTY_FIDO_ASKPASS_TOKEN: env.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: released.NETCATTY_FIDO_ASKPASS_LEASE },
+      { NETCATTY_FIDO_ASKPASS_TOKEN: env.NETCATTY_FIDO_ASKPASS_TOKEN, NETCATTY_FIDO_ASKPASS_LEASE: "unknown" },
+    ]) {
+      const result = await runAskpassHelper({ wrapperPath: artifacts.wrapperPath, socketPath: artifacts.socketPath,
+        prompt: "Enter PIN for authenticator:", envExtra });
+      assert.equal(result.code, 1);
+      assert.equal(result.stdout, "");
+    }
+    assert.equal(prompts, 0);
+  } finally { shutdownFidoAskpass(); }
 });

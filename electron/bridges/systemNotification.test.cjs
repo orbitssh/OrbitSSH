@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { EventEmitter } = require("node:events");
 
 const {
   sanitizeNotificationText,
@@ -15,17 +16,14 @@ test("sanitizeNotificationText strips controls and truncates", () => {
   assert.equal(sanitizeNotificationText(null, 10), "");
 });
 
-test("showSystemNotification focuses the sender window and session on click", () => {
+test("showSystemNotification focuses the sender window and session on click", async () => {
   const sent = [];
-  let clickHandler;
-  function FakeNotification(payload) {
-    this.payload = payload;
+  let instance;
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor(payload) { super(); this.payload = payload; instance = this; }
+    show() { this.emit("show"); }
   }
-  FakeNotification.isSupported = () => true;
-  FakeNotification.prototype.on = function on(event, handler) {
-    if (event === "click") clickHandler = handler;
-  };
-  FakeNotification.prototype.show = function show() {};
 
   const win = {
     destroyed: false,
@@ -42,7 +40,7 @@ test("showSystemNotification focuses the sender window and session on click", ()
     send(channel, sessionId) { sent.push([channel, sessionId]); },
   };
 
-  const result = showSystemNotification({
+  const result = await showSystemNotification({
     Notification: FakeNotification,
     BrowserWindow: { fromWebContents: () => win },
     sender,
@@ -52,18 +50,18 @@ test("showSystemNotification focuses the sender window and session on click", ()
   });
 
   assert.deepEqual(result, { shown: true });
-  clickHandler();
+  instance.emit("click");
   assert.equal(win.restored, true);
   assert.equal(win.shown, true);
   assert.equal(win.focused, true);
   assert.deepEqual(sent, [["netcatty:tray:focusSession", "session-1"]]);
 });
 
-test("showSystemNotification reports unsupported platforms", () => {
+test("showSystemNotification reports unsupported platforms", async () => {
   function FakeNotification() {}
   FakeNotification.isSupported = () => false;
   assert.deepEqual(
-    showSystemNotification({
+    await showSystemNotification({
       Notification: FakeNotification,
       title: "x",
       body: "y",
@@ -75,12 +73,11 @@ test("showSystemNotification reports unsupported platforms", () => {
 test("registerSystemNotificationHandlers skips unfocused alerts while the app is focused", async () => {
   const handlers = new Map();
   const shown = [];
-  function FakeNotification(payload) {
-    shown.push(payload);
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor(payload) { super(); shown.push(payload); }
+    show() { this.emit("show"); }
   }
-  FakeNotification.isSupported = () => true;
-  FakeNotification.prototype.on = () => {};
-  FakeNotification.prototype.show = () => {};
 
   registerSystemNotificationHandlers({
     handle(channel, handler) { handlers.set(channel, handler); },
@@ -108,12 +105,11 @@ test("registerSystemNotificationHandlers skips unfocused alerts while the app is
 test("registerSystemNotificationHandlers dedupes the same approval across windows", async () => {
   const handlers = new Map();
   const shown = [];
-  function FakeNotification(payload) {
-    shown.push(payload);
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor(payload) { super(); shown.push(payload); }
+    show() { this.emit("show"); }
   }
-  FakeNotification.isSupported = () => true;
-  FakeNotification.prototype.on = () => {};
-  FakeNotification.prototype.show = () => {};
 
   registerSystemNotificationHandlers({
     handle(channel, handler) { handlers.set(channel, handler); },
@@ -136,12 +132,11 @@ test("registerSystemNotificationHandlers dedupes the same approval across window
 test("registerSystemNotificationHandlers exposes the IPC channel", async () => {
   const handlers = new Map();
   const shown = [];
-  function FakeNotification(payload) {
-    shown.push(payload);
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor(payload) { super(); shown.push(payload); }
+    show() { this.emit("show"); }
   }
-  FakeNotification.isSupported = () => true;
-  FakeNotification.prototype.on = () => {};
-  FakeNotification.prototype.show = () => {};
 
   registerSystemNotificationHandlers({
     handle(channel, handler) { handlers.set(channel, handler); },
@@ -162,10 +157,9 @@ test("registerSystemNotificationHandlers exposes the IPC channel", async () => {
 
 test("private notifications check live personal-workspace access at dispatch, failing closed", async () => {
   let displayed = 0;
-  class FakeNotification {
+  class FakeNotification extends EventEmitter {
     static isSupported() { return true; }
-    on() {}
-    show() { displayed++; }
+    show() { displayed++; this.emit("show"); }
   }
   for (const canUseServerOperations of [undefined, () => false, () => true]) {
     let show;
@@ -178,4 +172,60 @@ test("private notifications check live personal-workspace access at dispatch, fa
     assert.equal(result.shown, canUseServerOperations?.() === true);
   }
   assert.equal(displayed, 1);
+});
+
+
+test("asynchronous native failure remains unclaimed and the same dedupe key may retry", async () => {
+  const handlers = new Map();
+  const instances = [];
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor() { super(); instances.push(this); }
+    show() {}
+  }
+  registerSystemNotificationHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    electronModule: { Notification: FakeNotification }, BrowserWindow: {},
+  });
+  const show = () => handlers.get("netcatty:notification:show")({}, { dedupeKey: "due-1" });
+  const first = show();
+  assert.equal(instances.length, 1);
+  assert.deepEqual(await show(), { shown: false, reason: "duplicate" });
+  instances[0].emit("failed", {}, "OS permission denied");
+  assert.deepEqual(await first, { shown: false, reason: "failed" });
+  const retry = show();
+  assert.equal(instances.length, 2);
+  instances[1].emit("show");
+  assert.deepEqual(await retry, { shown: true });
+  assert.deepEqual(await show(), { shown: false, reason: "duplicate" });
+});
+
+test("a timeout does not report delivery and a late native show is immediately dismissed", async () => {
+  let instance;
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor() { super(); instance = this; this.closes = 0; }
+    show() {}
+    close() { this.closes++; this.emit("close"); }
+  }
+  const result = await showSystemNotification({ Notification: FakeNotification, confirmationTimeoutMs: 10 });
+  assert.deepEqual(result, { shown: false, reason: "unconfirmed" });
+  assert.equal(instance.closes, 1);
+  instance.emit("show");
+  assert.equal(instance.closes, 2);
+});
+
+test("a notification click from a destroyed renderer cannot throw during OS activation", async () => {
+  let instance;
+  class FakeNotification extends EventEmitter {
+    static isSupported() { return true; }
+    constructor() { super(); instance = this; }
+    show() { this.emit("show"); }
+  }
+  let lookup = false;
+  await showSystemNotification({ Notification: FakeNotification,
+    sender: { isDestroyed: () => true },
+    BrowserWindow: { fromWebContents() { lookup = true; throw Error("destroyed"); } },
+  });
+  assert.doesNotThrow(() => instance.emit("click"));
+  assert.equal(lookup, false);
 });

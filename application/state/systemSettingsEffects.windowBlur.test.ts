@@ -137,3 +137,31 @@ test('detached session windows only apply the blur class, never own the setting'
     restore();
   }
 });
+
+test('closing a secondary settings renderer does not unregister the process shortcut; disabling still does', async () => {
+  const harness = setUp(true, false);
+  const { dom, params, restore } = harness;
+  const hotkeys: string[] = [];
+  Object.assign(dom.window.netcatty!, {
+    registerGlobalHotkey: async (hotkey: string) => { hotkeys.push(`register:${hotkey}`); return { success: true }; },
+    unregisterGlobalHotkey: async () => { hotkeys.push('unregister'); return { success: true }; },
+  });
+  const enabledParams = { ...params, toggleWindowHotkey: 'Ctrl + `', globalHotkeyEnabled: true };
+  const renderOwners = (count: number, enabled = true) => React.createElement(React.Fragment, null,
+    ...Array.from({ length: count }, (_, i) => React.createElement(Probe, {
+      key: i, ...enabledParams, globalHotkeyEnabled: enabled,
+    })),
+  );
+  let renderer: ReactTestRenderer | undefined;
+  try {
+    await act(async () => { renderer = create(renderOwners(2)); });
+    assert.deepEqual(hotkeys, ['register:Ctrl + `', 'register:Ctrl + `']);
+    await act(async () => { renderer!.update(renderOwners(1)); });
+    assert.deepEqual(hotkeys, ['register:Ctrl + `', 'register:Ctrl + `']);
+    await act(async () => { renderer!.update(renderOwners(1, false)); });
+    assert.deepEqual(hotkeys, ['register:Ctrl + `', 'register:Ctrl + `', 'unregister']);
+  } finally {
+    await act(async () => { renderer?.unmount(); });
+    restore();
+  }
+});

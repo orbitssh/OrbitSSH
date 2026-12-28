@@ -10,6 +10,7 @@ const {
   defaultProbeSecretService,
   isKdePlasmaDesktop,
   parseNameHasOwnerOutput,
+  containsActivatableSecretService,
 } = require("./linuxPasswordStore.cjs");
 
 function createApp({ existingSwitch = false } = {}) {
@@ -137,6 +138,31 @@ test("defaultProbeSecretService is false when every helper fails", () => {
       throw new Error("missing");
     },
   }), false);
+});
+
+test("inactive but registered Secret Service is detected without starting it", () => {
+  const calls = [];
+  const { applied, appended } = apply({
+    probeSecretService: defaultProbeSecretService,
+    execFileSync(file, args) {
+      calls.push([file, ...args]);
+      if (args.includes("NameHasOwner")) return "b false\n";
+      assert.ok(args.includes("ListActivatableNames"));
+      assert.ok(!args.includes("org.freedesktop.secrets"));
+      return 'as 2 "org.example.Service" "org.freedesktop.secrets"';
+    },
+  });
+  assert.equal(applied, true);
+  assert.deepEqual(appended, [[PASSWORD_STORE_SWITCH, GNOME_LIBSECRET]]);
+  assert.equal(calls.length, 2);
+});
+
+test("activation probe requires exact service name and understands list variants", () => {
+  assert.equal(containsActivatableSecretService("(['org.freedesktop.secrets'],)"), true);
+  assert.equal(containsActivatableSecretService("array [\n  org.freedesktop.secrets\n]"), true);
+  for (const raw of ["org.freedesktop.secrets.example", "example.org.freedesktop.secrets", "[]", ""]) {
+    assert.equal(containsActivatableSecretService(raw), false);
+  }
 });
 
 test("main.cjs applies the helper before app.whenReady()", () => {

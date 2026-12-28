@@ -146,5 +146,8 @@ test("strict credential storage rejects Linux fallback or unknown backend withou
     assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable:()=>true, getSelectedStorageBackend:()=>type}, true, "linux"),true);
   }
   assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable:()=>true}, true, "darwin"),true);
+  assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable:()=>true}, true, "win32"),true);
   assert.equal(isCredentialProtectionAvailable({}, true, "win32"),false);
+  assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable(){throw Error("locked")}},true,"darwin"),false);
+  assert.equal(isCredentialProtectionAvailable({isEncryptionAvailable:()=>true,getSelectedStorageBackend(){throw Error("unavailable")}},true,"linux"),false);
 });

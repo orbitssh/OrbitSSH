@@ -421,3 +421,83 @@ test("readClipboardImage and hasClipboardImage support Electron 44+ async W3C cl
   assert.deepEqual(written[0].buf, pngBytes);
 });
 
+
+test("Linux native uri-list uses its own buffer, not unrelated clipboard text", () => {
+  const fsImpl = createFs({
+    "/home/me/correct\\name.txt": "file",
+    "/home/me/wrong.txt": "file",
+  });
+  const clipboard = {
+    availableFormats: () => ["text/plain", "text/uri-list"],
+    readBuffer: (format) => {
+      assert.equal(format, "text/uri-list");
+      return Buffer.from("file:///home/me/correct%5Cname.txt\r\n");
+    },
+    readText: () => "file:///home/me/wrong.txt",
+  };
+  assert.deepEqual(readClipboardFiles({ clipboard, fsImpl, windows: false }), [
+    { path: "/home/me/correct\\name.txt", name: "correct\\name.txt", isDirectory: false, size: 42 },
+  ]);
+});
+
+test("reads Linux GNOME copied-files through both legacy raw API and Electron OS MIME wrapper", async () => {
+  const format = "x-special/gnome-copied-files";
+  const payload = "cut\nfile:///home/me/a%20file.txt\nfile:///home/me/b\nfile://remotehost/secret\n";
+  const fsImpl = createFs({ "/home/me/a file.txt": "file", "/home/me/b": "directory", "file://remotehost/secret": "file" });
+  const expected = [
+    { path: "/home/me/a file.txt", name: "a file.txt", isDirectory: false, size: 42 },
+    { path: "/home/me/b", name: "b", isDirectory: true, size: 0 },
+  ];
+  for (const clipboard of [{
+    availableFormats: () => [format],
+    readBuffer: () => Buffer.from(payload),
+  }, {
+    read: async () => [{
+      types: ["text/uri-list", `electron application/osclipboard;format="${format}"`],
+      getType: async (type) => {
+        if (type === "text/uri-list") throw new Error("native conversion unavailable");
+        return new Blob([payload]);
+      },
+    }],
+  }]) {
+    assert.deepEqual(await readClipboardFiles({ clipboard, fsImpl, windows: false }), expected);
+  }
+});
+
+test("native clipboard fallback rejects malformed GNOME payload and Mozilla file-looking title", async () => {
+  const fsImpl = createFs({ "/tmp/real": "file", "/tmp/title": "file" });
+  assert.deepEqual(await readClipboardFiles({
+    clipboard: { read: async () => [{
+      types: ["x-special/gnome-copied-files"],
+      getType: async () => new Blob(["not-an-action\nfile:///tmp/real"]),
+    }] },
+    fsImpl, windows: false,
+  }), []);
+  assert.deepEqual(await readClipboardFiles({
+    clipboard: { read: async () => [{
+      types: ["text/x-moz-url"],
+      getType: async () => new Blob(["file:///tmp/real\nfile:///tmp/title"]),
+    }] },
+    fsImpl, windows: false,
+  }), [{ path: "/tmp/real", name: "real", isDirectory: false, size: 42 }]);
+});
+
+test("reads UTF-16 Mozilla native URL records without treating title as a copied file", async () => {
+  const format = "text/x-moz-url";
+  const text = "file:///tmp/real\nfile:///tmp/title";
+  const fsImpl = createFs({ "/tmp/real": "file", "/tmp/title": "file" });
+  const bytes = Buffer.from(text, "utf16le");
+  for (const clipboard of [{
+    availableFormats: () => [format],
+    readBuffer: () => bytes,
+  }, {
+    read: async () => [{
+      types: [`electron application/osclipboard;format="${format}"`],
+      getType: async () => new Blob([bytes]),
+    }],
+  }]) {
+    assert.deepEqual(await readClipboardFiles({ clipboard, fsImpl, windows: false }), [
+      { path: "/tmp/real", name: "real", isDirectory: false, size: 42 },
+    ]);
+  }
+});

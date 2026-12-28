@@ -33,17 +33,17 @@ test("collectOpenTerminalPathArgs accepts Electron-safe -- and equals forms", ()
       String.raw`C:\Program Files\Netcatty\Netcatty.exe`,
       "--",
       String.raw`--open-terminal-path=C:\Users\alice\project.`,
-    ]),
+    ], { platform: "win32" }),
     [String.raw`C:\Users\alice\project`],
   );
 });
 
 test("normalizeOpenTerminalPathToken strips quotes and Windows shell trailing dots", () => {
   assert.equal(
-    normalizeOpenTerminalPathToken('"C:\\Users\\alice\\Docs."'),
+    normalizeOpenTerminalPathToken('"C:\\Users\\alice\\Docs."', "win32"),
     "C:\\Users\\alice\\Docs",
   );
-  assert.equal(normalizeOpenTerminalPathToken("C:\\"), "C:\\");
+  assert.equal(normalizeOpenTerminalPathToken("C:\\", "win32"), "C:\\");
 });
 
 test("resolveOpenTerminalPath accepts directories", () => {
@@ -314,4 +314,26 @@ test("resolveOpenTerminalPath rejects missing paths", () => {
     null,
   );
   assert.equal(warnings.length, 1);
+});
+
+test("Linux and macOS terminal path launch preserves real POSIX directory names exactly", (t) => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  // Test against real POSIX filesystem names where supported.
+  if (process.platform === "win32") return t.skip("POSIX filename rules differ from Windows");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "orbitssh-paths-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const directory of [" leading ", "   ", "'quoted'", "log\\.", "C:\\literal.", "folder\\"]) {
+    fs.mkdirSync(path.join(root, directory));
+    for (const platform of ["linux", "darwin"]) {
+      const options = { platform, baseDirectory: root };
+      const direct = ["--open-terminal-path", directory];
+      const equals = [`--open-terminal-path=${directory}`];
+      assert.equal(hasOpenTerminalLaunchArgs(direct, options), true, directory);
+      assert.equal(hasOpenTerminalLaunchArgs(equals, options), true, directory);
+      assert.deepEqual(resolveOpenTerminalPathsFromArgs(direct, options), [path.join(root,directory)]);
+      assert.deepEqual(resolveOpenTerminalPathsFromArgs(equals, options), [path.join(root,directory)]);
+    }
+  }
 });

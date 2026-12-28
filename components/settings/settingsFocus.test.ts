@@ -180,3 +180,10 @@ test("scrollSettingsAnchorIntoView prefers marked pane over document scroll", as
   assert.equal(calls[0].top, 576);
   assert.equal(calls[0].behavior, "auto");
 });
+
+
+test("JumpServer RDP settings select the platform-specific localized system handler hint", () => {
+  const source = readFileSync(new URL("./tabs/SettingsSystemTab.tsx", import.meta.url), "utf8");
+  assert.match(source, /detectDesktopPlatform\(navigator\.platform, navigator\.userAgent\)/);
+  assert.match(source, /hint: isMac\s*\? t\('settings\.jmsDeepLink\.rdpLaunchMode\.systemHintMac'\)\s*:\s*platform === 'win32'\s*\? t\('settings\.jmsDeepLink\.rdpLaunchMode\.systemHintWindows'\)\s*:\s*t\('settings\.jmsDeepLink\.rdpLaunchMode\.systemHintDefault'\)/);
+});

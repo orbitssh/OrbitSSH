@@ -69,6 +69,7 @@ import { isPluginHostProtocol } from "../../../domain/pluginConnection";
 import { resolveTerminalFontFamilyId } from "../../../infrastructure/config/fonts";
 import { logger } from "../../../lib/logger";
 import { isMacPlatform } from "../../../lib/utils";
+import { detectDesktopPlatform } from "../../../lib/localShell";
 import { netcattyBridge } from "../../../infrastructure/services/netcattyBridge";
 import {
   clearTerminalViewportAndSyncPty,
@@ -584,12 +585,10 @@ const detectPlatform = (): XTermPlatform => {
   }
 
   if (typeof navigator !== "undefined") {
-    const ua = navigator.userAgent.toLowerCase();
-    if (ua.includes("win")) return "win32";
-    if (ua.includes("linux")) return "linux";
+    return detectDesktopPlatform(navigator.platform, navigator.userAgent) ?? "linux";
   }
 
-  return "darwin";
+  return "linux";
 };
 
 const csiParamsInclude = (

@@ -149,11 +149,15 @@ describe('detectFontPlatform', () => {
 
   it('maps macOS and iOS values to darwin', () => {
     assert.equal(detectFontPlatform('MacIntel'), 'darwin');
+    assert.equal(detectFontPlatform('darwin'), 'darwin');
+    assert.equal(resolveTerminalFontFamilyId(TERMINAL_FONT_AUTO, 'darwin'), 'menlo');
     assert.equal(detectFontPlatform('iPhone'), 'darwin');
   });
 
   it('treats everything else (incl. Linux) as linux', () => {
     assert.equal(detectFontPlatform('Linux x86_64'), 'linux');
+    assert.equal(detectFontPlatform('Wayland'), 'linux');
+    assert.equal(detectFontPlatform('Android'), 'linux');
     assert.equal(detectFontPlatform(''), 'linux');
   });
 });

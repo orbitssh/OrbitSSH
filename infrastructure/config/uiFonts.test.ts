@@ -18,7 +18,9 @@ describe('detectUiPlatform', () => {
     );
   });
 
-  it('detects macOS user agents', () => {
+  it('detects macOS user agents and native Darwin without Windows emoji fallback', () => {
+    assert.equal(detectUiPlatform('darwin'), 'darwin');
+    assert.equal(withWindowsEmojiFallback('system-ui', detectUiPlatform('darwin')), 'system-ui');
     assert.equal(
       detectUiPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36'),
       'darwin',
@@ -26,6 +28,8 @@ describe('detectUiPlatform', () => {
   });
 
   it('falls back to linux for other platforms', () => {
+    assert.equal(detectUiPlatform('Mozilla/5.0 (Linux; Android 15)'), 'linux');
+    assert.equal(detectUiPlatform('unknown'), 'linux');
     assert.equal(
       detectUiPlatform('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36'),
       'linux',

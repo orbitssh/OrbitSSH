@@ -2321,3 +2321,61 @@ test("destroyTray hides tray panel, clears refresh timer, cancels pending show, 
     });
   });
 });
+
+test("same global accelerator applied by separate renderers keeps one registration until explicit disable or quit", async () => {
+  const bridge = loadBridge();
+  const electronModule = createElectronStub();
+  const calls = [];
+  const registered = new Set();
+  electronModule.globalShortcut = {
+    register(accelerator) { calls.push(["register", accelerator]); registered.add(accelerator); return true; },
+    unregister(accelerator) { calls.push(["unregister", accelerator]); registered.delete(accelerator); },
+    isRegistered(accelerator) { return registered.has(accelerator); },
+  };
+  bridge.init({ electronModule });
+  const ipc = createIpcMainStub();
+  bridge.registerHandlers(ipc);
+  const register = ipc.handlers.get("netcatty:globalHotkey:register");
+  const unregister = ipc.handlers.get("netcatty:globalHotkey:unregister");
+  const status = ipc.handlers.get("netcatty:globalHotkey:status");
+  assert.equal((await register(null, { hotkey: "Ctrl + `" })).success, true);
+  assert.equal((await register(null, { hotkey: "⌃ + `" })).success, true);
+  assert.deepEqual(calls, [["register", "Control+`"]]);
+  assert.equal((await status()).enabled, true);
+  await unregister();
+  assert.deepEqual(calls, [["register", "Control+`"], ["unregister", "Control+`"]]);
+  assert.equal((await status()).enabled, false);
+  await register(null, { hotkey: "Ctrl + `" });
+  bridge.cleanup();
+  assert.deepEqual(calls.slice(-2), [["register", "Control+`"], ["unregister", "Control+`"]]);
+  assert.equal((await status()).enabled, false);
+});
+
+test("global shortcut reopens a closed main window through the startup gate instead of hiding a settings window", async () => {
+  await withPlatform("darwin", async () => {
+    const bridge = loadBridge();
+    const electronModule = createElectronStub();
+    const settingsWin = new FakeWindow();
+    const createdWin = new FakeWindow();
+    let tracked = null;
+    let createCalls = 0;
+    let toggle;
+    electronModule.BrowserWindow.getAllWindows = () => [settingsWin];
+    electronModule.globalShortcut.register = (_accelerator, handler) => { toggle = handler; return true; };
+    bridge.init({
+      electronModule,
+      getMainWindow: () => tracked,
+      ensureMainWindow: async () => { createCalls++; tracked = createdWin; return createdWin; },
+    });
+    const ipc = createIpcMainStub();
+    bridge.registerHandlers(ipc);
+    await ipc.handlers.get("netcatty:globalHotkey:register")(null, { hotkey: "Ctrl + `" });
+    toggle();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(createCalls, 1);
+    assert.equal(settingsWin.hideCalls, 0);
+    assert.equal(settingsWin.focusCalls, 0);
+    assert.ok(createdWin.sentMessages.some(([channel]) => channel === "netcatty:app-lock:reopen"));
+    bridge.cleanup();
+  });
+});

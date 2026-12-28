@@ -41,6 +41,7 @@ import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { Toggle, Select, SettingRow, SectionHeader, SettingCard, SettingHint, SettingsAnchor, SettingsTabContent } from "../settings-ui";
 import { cn } from "../../../lib/utils";
+import { detectDesktopPlatform } from "../../../lib/localShell";
 import { isAppLockOverlayActive } from '../../../infrastructure/appLockOverlayDom';
 import { AppLockSettingsSection } from './AppLockSettingsSection';
 
@@ -246,7 +247,10 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
   startDownload,
 }) => {
   const { t } = useI18n();
-  const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const platform = typeof navigator !== "undefined"
+    ? detectDesktopPlatform(navigator.platform, navigator.userAgent)
+    : undefined;
+  const isMac = platform === "darwin";
 
   const [tempDirInput, setTempDirInput] = useState("");
   const [tempDirError, setTempDirError] = useState("");
@@ -1593,7 +1597,7 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
                       {
                         value: 'builtin' as const,
                         label: t('settings.jmsDeepLink.rdpLaunchMode.builtin'),
-                        hint: 'IronRDP tab inside OrbitSSH',
+                        hint: t('settings.jmsDeepLink.rdpLaunchMode.builtinHint'),
                         icon: <RdpProtocolIcon size={18} />,
                         activeTint: 'bg-blue-500 text-white shadow-sm',
                         idleTint: 'bg-blue-500/12 text-blue-600 dark:text-blue-400',
@@ -1601,7 +1605,11 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
                       {
                         value: 'system' as const,
                         label: t('settings.jmsDeepLink.rdpLaunchMode.system'),
-                        hint: isMac ? 'Windows App / Microsoft Remote Desktop' : 'mstsc.exe / OS default handler',
+                        hint: isMac
+                          ? t('settings.jmsDeepLink.rdpLaunchMode.systemHintMac')
+                          : platform === 'win32'
+                            ? t('settings.jmsDeepLink.rdpLaunchMode.systemHintWindows')
+                            : t('settings.jmsDeepLink.rdpLaunchMode.systemHintDefault'),
                         icon: <SystemRdpClientIcon size={18} />,
                         activeTint: 'bg-sky-500 text-white shadow-sm',
                         idleTint: 'bg-sky-500/12 text-sky-600 dark:text-sky-400',
