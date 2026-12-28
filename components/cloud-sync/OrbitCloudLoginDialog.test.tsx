@@ -19,6 +19,7 @@ test('Cloud sign-in form requests user verification without automatically openin
   const opaque = () => randomBytes(32).toString('base64url');
   const token = opaque(), mfaChallenge = opaque(), password = opaque();
   const bridge = {
+    orbitCloudLoginLease: (action: string, candidate: string) => token === candidate && ['check','commit'].includes(action),
     orbitCloudLogin: async (input: {captchaId?:string}) => {
       calls.push(input.captchaId ? 'retry' : 'login');
       if (!input.captchaId) return {type:'human',challengeId:id,expiresAt};
@@ -46,7 +47,7 @@ test('Cloud sign-in form requests user verification without automatically openin
   };
   try {
     await render.render(<I18nProvider locale="en"><OrbitCloudLoginDialog initialEmail={email}
-      onClose={()=>{calls.push('close');}} onConnect={async config=>{ assert.equal(config.token,token);calls.push('connect'); }} /></I18nProvider>);
+      onClose={()=>{calls.push('close');}} onConnect={async (config,guard)=>{ assert.equal(config.token,token);guard.assertActive();guard.commit();calls.push('connect'); }} /></I18nProvider>);
     await type('#orbit-cloud-password',password);await submit();
     assert.deepEqual(calls,['login']);
     assert.match(dom.document.querySelector('[role=status]')?.textContent ?? '',/Human verification required/);
@@ -61,6 +62,7 @@ test('Cloud sign-in form requests user verification without automatically openin
     assert.deepEqual(calls,['login','open','poll','poll','retry','mfa','connect','close']);
   } finally {
     await render.unmount();
+    await new Promise<void>(resolve=>setTimeout(resolve,0)); // deferred Radix focus cleanup
     extras.forEach((k,i)=>{const p=previous[i];if(p)Object.defineProperty(globalThis,k,p);else Reflect.deleteProperty(globalThis,k);});
     dom.cleanup();
   }

@@ -1523,6 +1523,7 @@ function createPreloadApi(ctx) {
     };
   },
   orbitCloudAccount: (token) => ipcRenderer.invoke("netcatty:cloudSync:orbit:account", token),
+  orbitCloudLoginLease: (action, token) => ipcRenderer.sendSync("netcatty:cloudSync:orbit:loginLease", action, token) === true,
   orbitCloudLogout: (token) => ipcRenderer.invoke("netcatty:cloudSync:orbit:logout", token),
   orbitTeam: (token, command) => ipcRenderer.invoke("netcatty:cloudSync:orbit:team", { token, command }),
   onOrbitTeamHost: (callback) => {
@@ -1531,8 +1532,8 @@ function createPreloadApi(ctx) {
     return () => ipcRenderer.removeListener("netcatty:cloudSync:orbit:teamHost", handler);
   },
 
-  cloudSyncWebdavInitialize: (config) =>
-    ipcRenderer.invoke("netcatty:cloudSync:webdav:initialize", { config }),
+  cloudSyncWebdavInitialize: (config, requireLoginLease) =>
+    ipcRenderer.invoke("netcatty:cloudSync:webdav:initialize", { config, requireLoginLease: requireLoginLease === true }),
   cloudSyncWebdavUpload: (config, syncedFile, expected) =>
     ipcRenderer.invoke("netcatty:cloudSync:webdav:upload", { config, syncedFile, expected }),
   cloudSyncWebdavDownload: (config, etag) =>

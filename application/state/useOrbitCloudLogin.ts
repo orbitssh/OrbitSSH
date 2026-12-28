@@ -1,3 +1,4 @@
+import type { OrbitLoginGuard } from '../../domain/orbitCloudBackup';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useI18n } from '../i18n/I18nProvider';
 import { netcattyBridge } from '../../infrastructure/services/netcattyBridge';
@@ -35,16 +36,29 @@ export function useOrbitCloudLogin({ initialEmail, onClose, onConnect }: OrbitCl
   const activeMfa = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
   const working = useRef(false);
+  const generation = useRef(0);
+  const attempt = useRef<AbortController | undefined>(undefined);
+  const pendingToken = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     mounted.current = true;
-    return () => {
-      mounted.current = false;
+    const bridge = netcattyBridge.get();
+    const cancel = () => {
+      generation.current++;
+      attempt.current?.abort();
+      if (pendingToken.current) bridge?.orbitCloudLoginLease?.('abandon', pendingToken.current);
+      pendingToken.current = undefined;
       const id = activeHuman.current ?? activeMfa.current;
       activeHuman.current = undefined;
       activeMfa.current = undefined;
-      if (id) void netcattyBridge.get()?.orbitCloudCaptcha?.('cancel', id).catch(() => {});
+      if (id) void bridge?.orbitCloudCaptcha?.('cancel', id).catch(() => {});
     };
+    const unsubscribe = bridge?.onAppLockRuntimeStateChanged?.(state => {
+      if (!state.locked) return;
+      cancel();
+      setChallenge(undefined); setHuman(undefined); setPassword(''); setCode(''); setError('');
+    });
+    return () => { mounted.current = false; cancel(); unsubscribe?.(); };
   }, []);
 
   useEffect(() => {
@@ -85,6 +99,10 @@ export function useOrbitCloudLogin({ initialEmail, onClose, onConnect }: OrbitCl
     setBusy(true);
     setError('');
     const bridge = netcattyBridge.get();
+    const ticket = generation.current;
+    const controller = new AbortController();
+    attempt.current = controller;
+    const alive = () => mounted.current && generation.current === ticket && !controller.signal.aborted;
     let unconnectedToken: string | undefined;
     let proofDispatched = false;
     try {
@@ -103,8 +121,8 @@ export function useOrbitCloudLogin({ initialEmail, onClose, onConnect }: OrbitCl
       const result = challenge
         ? await bridge.orbitCloudVerify({ challenge: challenge.challenge, method, code, locale })
         : await bridge.orbitCloudLogin({ email, password, locale, ...(human ? { captchaId: human.challengeId } : {}) });
-      if (!mounted.current) {
-        if (result.type === 'connected') void bridge.orbitCloudLogout?.(result.token).catch(() => {});
+      if (!alive()) {
+        if (result.type === 'connected') bridge.orbitCloudLoginLease?.('abandon', result.token);
         if (result.type === 'human') void bridge.orbitCloudCaptcha?.('cancel', result.challengeId).catch(() => {});
         if (result.type === 'challenge') void bridge.orbitCloudCaptcha?.('cancel', result.challenge).catch(() => {});
         return;
@@ -125,12 +143,29 @@ export function useOrbitCloudLogin({ initialEmail, onClose, onConnect }: OrbitCl
       }
       activeMfa.current = undefined;
       unconnectedToken = result.token;
-      await onConnect({ endpoint: result.endpoint, authType: 'token', username: result.email || email, token: result.token });
-      unconnectedToken = undefined;
-      onClose();
+      const token = result.token;
+      pendingToken.current = token;
+      const guard: OrbitLoginGuard = {
+        signal: controller.signal,
+        assertActive() {
+          if (!alive() || bridge.orbitCloudLoginLease?.('check', token) !== true) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
+        },
+        commit() {
+          if (!alive() || bridge.orbitCloudLoginLease?.('commit', token) !== true) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
+          pendingToken.current = undefined;
+          unconnectedToken = undefined;
+        },
+      };
+      guard.assertActive();
+      await onConnect({ endpoint: result.endpoint, authType: 'token', username: result.email || email, token }, guard);
+      if (unconnectedToken) throw new Error('ORBIT_STORAGE_UNAVAILABLE');
+      if (alive()) onClose();
     } catch (err) {
-      if (unconnectedToken) void bridge?.orbitCloudLogout?.(unconnectedToken).catch(() => {});
-      if (!mounted.current) return;
+      if (unconnectedToken) {
+        bridge?.orbitCloudLoginLease?.('abandon', unconnectedToken);
+        if (pendingToken.current === unconnectedToken) pendingToken.current = undefined;
+      }
+      if (!alive()) return;
       const message = err instanceof Error ? err.message : '';
       const found = Object.keys(errorKeys).find((key) => message.endsWith(key));
       if (unconnectedToken || found === 'CHALLENGE_EXPIRED' || found === 'CHALLENGE_USED') {
@@ -147,6 +182,7 @@ export function useOrbitCloudLogin({ initialEmail, onClose, onConnect }: OrbitCl
       const fallback = challenge && !unconnectedToken ? 'cloudSync.orbit.badCode' : 'cloudSync.orbit.loginFailed';
       setError(t(found ? errorKeys[found] : fallback));
     } finally {
+      if (attempt.current === controller) attempt.current = undefined;
       working.current = false;
       if (mounted.current) setBusy(false);
     }
@@ -162,5 +198,5 @@ export function useOrbitCloudLogin({ initialEmail, onClose, onConnect }: OrbitCl
 export interface OrbitCloudLoginOptions {
   initialEmail?: string;
   onClose: () => void;
-  onConnect: (config: WebDAVConfig) => Promise<void>;
+  onConnect: (config: WebDAVConfig, guard: OrbitLoginGuard) => Promise<void>;
 }

@@ -383,10 +383,11 @@ const runBeforeOrbitBackup = async () => {
   }
 };
 
-const handleWebdavInitialize = async (config) => {
+const handleWebdavInitialize = async (config, signal) => {
   if (isOrbitBackup(config)) {
     await runBeforeOrbitBackup();
-    return orbitBackupTransport.initialize(config);
+    signal?.throwIfAborted();
+    return orbitBackupTransport.initialize(config, signal);
   }
   try {
     const client = await buildWebdavClient(config);
@@ -563,7 +564,7 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     }));
   const trustedLogin = ({ sender, senderFrame }) => Boolean(sender && !sender.isDestroyed() &&
     senderFrame && sender.mainFrame === senderFrame && teamOptions.isTrustedWindow?.(sender, senderFrame.url) &&
-    !teamOptions.isLocked?.());
+    !teamOptions.isLocked?.() && !teamOptions.isLoginBlocked?.());
   const humanLogin = require("./orbitCloudHumanLogin.cjs").createHumanLoginController({
     auth: orbitCloudAuth, allowed: trustedLogin, openExternal: (url) => electronModuleRef.shell.openExternal(url),
   });
@@ -604,6 +605,9 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     requireOrbitKeychain();
     return humanLogin.login(event, input);
   });
+  ipcMain.on?.("netcatty:cloudSync:orbit:loginLease", (event, action, token) => {
+    event.returnValue = humanLogin.lease(event, action, token);
+  });
   ipcMain.handle("netcatty:cloudSync:orbit:captcha", (event, action, id) => {
     requireOrbitKeychain();
     return humanLogin.action(event, action, id);
@@ -618,15 +622,18 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
     return orbitCloudAuth.devices(token);
   });
   ipcMain.handle("netcatty:cloudSync:orbit:account", (_event, token) => orbitCloudAuth.account(token));
-  ipcMain.handle("netcatty:cloudSync:orbit:logout", (_event, token) => {
-    teams.lockAll();
-    humanLogin.clear();
+  ipcMain.handle("netcatty:cloudSync:orbit:logout", (event, token) => {
+    if (!humanLogin.mayLogout(event, token)) throw new Error("SESSION_EXPIRED");
+    // Persisted accounts may be open in more than one trusted window.
+    // Invalidate only the exact revoked credential in those windows.
+    teams.revokeToken(token);
     orbitAI.reset(token);
     return orbitCloudAuth.logout(token);
   });
 
-  ipcMain.handle("netcatty:cloudSync:webdav:initialize", async (_event, payload) => {
-    return handleWebdavInitialize(payload?.config);
+  ipcMain.handle("netcatty:cloudSync:webdav:initialize", async (event, payload) => {
+    const signal = payload?.requireLoginLease === true ? humanLogin.signalFor(event, payload?.config?.token) : undefined;
+    return handleWebdavInitialize(payload?.config, signal);
   });
   ipcMain.handle("netcatty:cloudSync:webdav:upload", async (_event, payload) => {
     return handleWebdavUpload(payload?.config, payload?.syncedFile, payload?.expected);

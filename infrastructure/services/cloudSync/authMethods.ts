@@ -1,3 +1,4 @@
+import type { OrbitLoginGuard } from '../../../domain/orbitCloudBackup';
 import { isOrbitCloudConnection } from '../../../domain/orbitCloudBackup';
 import { netcattyBridge } from '../netcattyBridge';
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -295,34 +296,62 @@ export async function completePKCEAuthImpl(this: any,
 
 export async function connectConfigProviderImpl(this: any,
   provider: 'webdav' | 's3',
-  config: WebDAVConfig | S3Config
+  config: WebDAVConfig | S3Config,
+  guard?: OrbitLoginGuard,
 ): Promise<void> {
-    const adapter = await createAdapter(provider, undefined, undefined, config);
+    const orbit = provider === 'webdav' && isOrbitCloudConnection(config as WebDAVConfig);
+    if (guard && !orbit) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
+    const key = providerConnectionStorageKey(provider);
+    const before = guard ? JSON.stringify(this.loadFromStorage(key)) : undefined;
+    const seq = ++this.providerAuthAttemptSeq[provider];
+    const active = () => this.isActiveAuthAttempt(provider, seq);
+    const assertActive = () => {
+      if (!active()) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
+      guard?.assertActive();
+    };
+    assertActive();
     const previous = this.state.providers[provider] as ProviderConnection;
     const previousConfig = previous?.config as WebDAVConfig | undefined;
-    const orbit = provider === 'webdav' && isOrbitCloudConnection(config as WebDAVConfig);
-    if (!isProviderReadyForSync(previous)) this.updateProviderStatus(provider, 'connecting');
+    if (!guard && !isProviderReadyForSync(previous)) this.updateProviderStatus(provider, 'connecting');
 
     try {
-      const resourceId = await adapter.initializeSync();
+      const adapter = await createAdapter(provider, undefined, undefined, config);
+      assertActive();
+      const resourceId = await (guard
+        ? waitForLoginResult(adapter.initializeSync(guard.signal), guard.signal)
+        : adapter.initializeSync());
+      assertActive();
       const account = adapter.accountInfo || this.buildAccountFromConfig(provider, config);
       const sameOrbitAccount = orbit && isOrbitCloudConnection(previousConfig) && previous?.account?.id === account?.id;
       const connection: ProviderConnection = {
-        provider,
-        status: 'connected',
-        config,
-        account,
-        resourceId: resourceId || undefined,
+        provider, status: 'connected', config, account, resourceId: resourceId || undefined,
         ...(sameOrbitAccount ? { lastSync: previous.lastSync } : {}),
       };
-      await this.saveProviderConnection(provider, connection);
-      if (orbit) {
-        const stored = this.loadFromStorage(providerConnectionStorageKey(provider)) as ProviderConnection | undefined;
-        if (stored?.status !== 'connected' || stored.account?.id !== account?.id) {
-          throw new Error('ORBIT_STORAGE_UNAVAILABLE');
-        }
+      const persist = async () => {
+        const saved = await this.saveProviderConnection(provider, connection, seq, () => {
+          assertActive();
+          if (guard && before !== JSON.stringify(this.loadFromStorage(key))) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
+        }, false, guard ? () => {
+          const stored = this.loadFromStorage(key) as ProviderConnection | undefined;
+          if (stored?.status !== 'connected' || stored.account?.id !== account?.id) throw new Error('ORBIT_STORAGE_UNAVAILABLE');
+          guard.commit();
+        } : undefined);
+        if (!saved) throw new Error('ORBIT_STORAGE_UNAVAILABLE');
+      };
+      // Multiple top-level windows share this origin and encrypted record.
+      if (guard && globalThis.navigator?.locks) {
+        await globalThis.navigator.locks.request('orbitssh:login:provider:webdav', { signal: guard.signal }, persist);
+      } else await persist();
+      if (orbit && !guard) {
+        const stored = this.loadFromStorage(key) as ProviderConnection | undefined;
+        if (stored?.status !== 'connected' || stored.account?.id !== account?.id) throw new Error('ORBIT_STORAGE_UNAVAILABLE');
       }
-      if (!sameOrbitAccount) await clearProviderMergeStateImpl.call(this, provider);
+      if (!active() || guard?.signal.aborted) return;
+      // There must be no suspension between publishing the committed adapter
+      // and its state. Baseline cleanup starts now; it never rolls back login.
+      const cleanup = !sameOrbitAccount ? clearProviderMergeStateImpl.call(this, provider) : undefined;
+      if (!guard && cleanup) await cleanup;
+      if (!active() || guard?.signal.aborted) return;
       this.adapters.set(provider, adapter);
       ++this.providerDecryptSeq[provider];
       this.state.providers[provider] = connection;
@@ -331,16 +360,26 @@ export async function connectConfigProviderImpl(this: any,
         && previousConfig.token !== (config as WebDAVConfig).token) {
         void netcattyBridge.get()?.orbitCloudLogout?.(previousConfig.token).catch(() => {});
       }
+      if (guard) await cleanup?.catch(() => { console.warn('[OrbitSSH] Provider baseline cleanup failed'); });
     } catch (error) {
-      if (isProviderReadyForSync(previous)) {
-        this.state.providers[provider] = previous;
-        this.notifyStateChange();
-      } else {
-        this.updateProviderStatus(provider, 'error', String(error));
+      // Guarded connections leave the prior in-memory provider untouched
+      // until success. Never restore a stale provider over a newer attempt.
+      if (!guard && active()) {
+        if (isProviderReadyForSync(previous)) { this.state.providers[provider] = previous; this.notifyStateChange(); }
+        else this.updateProviderStatus(provider, 'error', String(error));
       }
       throw error;
     }
   }
+
+function waitForLoginResult<T>(result: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new Error('ORBIT_LOGIN_UNAVAILABLE'));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+    result.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
 
 /**
  * Connect a namespaced plugin sync Provider. Configuration is opaque plugin-

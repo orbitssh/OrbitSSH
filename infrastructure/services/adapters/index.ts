@@ -30,7 +30,7 @@ export interface CloudAdapter {
   inspectRemote?(etag: string): Promise<{ remoteFile: SyncedFile | null; notModified?: boolean }>;
   
   signOut(): void;
-  initializeSync(): Promise<string | null>;
+  initializeSync(signal?: AbortSignal): Promise<string | null>;
   upload(syncedFile: SyncedFile, options?: { signal?: AbortSignal }): Promise<string>;
   download(options?: { signal?: AbortSignal }): Promise<SyncedFile | null>;
   deleteSync(options?: { signal?: AbortSignal }): Promise<void>;

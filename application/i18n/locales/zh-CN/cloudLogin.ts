@@ -1,7 +1,8 @@
 import type { Messages } from "../types";
 
 export const cloudLoginMessages: Messages = {
-  "orbitTeams.error.TEAM_EMAIL_VERIFICATION_REQUIRED": "请先到账号安全页面验证登录邮箱，再创建团队。",
+  "orbitTeams.error.TEAM_EMAIL_VERIFICATION_REQUIRED": "请先到账号安全页验证登录邮箱，再继续操作。",
+  "orbitTeams.verifyEmail": "验证邮箱",
   "cloudSync.orbit.humanTitle": "需要人机验证",
   "cloudSync.orbit.humanHint": "请在系统浏览器完成验证，然后返回这里点击“登录”。",
   "cloudSync.orbit.humanTeamHint": "请在系统浏览器完成验证，再输入账号密码解锁团队。",

@@ -21,6 +21,26 @@ function readCaptcha(raw, origin, now = Date.now()) {
 // top-level renderer and login identity, and is retired on lock/navigation/close.
 function createHumanLoginController({ auth, allowed, openExternal, now = Date.now }) {
   let owners = new WeakMap();
+  // Only issued, not-yet-persisted tokens are retained here. Cleanup never
+  // touches another window's challenges or any established account.
+  const issued = new Map();
+  const retire = (s, revoke = true) => {
+    const entry = issued.get(s);
+    if (!entry) return;
+    issued.delete(s);
+    clearTimeout(entry.timer);
+    entry.controller.abort();
+    if (revoke) void auth.logout(entry.token).catch(() => {});
+  };
+  const abandon = s => { owners.delete(s); retire(s); };
+  const issue = (s, result) => {
+    owners.delete(s);
+    retire(s);
+    const timer = setTimeout(() => retire(s), MAX_LIFETIME);
+    timer.unref?.();
+    issued.set(s, { token: result.token, timer, controller: new AbortController() });
+    return result;
+  };
   const monitored = new WeakSet();
   const key = email => typeof email === "string" ? email.trim().toLowerCase() : "";
   const senderFor = (event) => {
@@ -28,8 +48,8 @@ function createHumanLoginController({ auth, allowed, openExternal, now = Date.no
     const s = event.sender;
     if (!monitored.has(s)) {
       monitored.add(s);
-      s.once("destroyed", () => owners.delete(s));
-      s.on("did-navigate", () => owners.delete(s));
+      s.once("destroyed", () => abandon(s));
+      s.on("did-navigate", () => abandon(s));
     }
     return s;
   };
@@ -41,7 +61,31 @@ function createHumanLoginController({ auth, allowed, openExternal, now = Date.no
     return tag;
   };
   return {
-    clear() { owners = new WeakMap(); },
+    clear() { owners = new WeakMap(); for (const s of issued.keys()) retire(s); },
+    // Synchronous, memory-only authority check. Never wait on I/O in a sync IPC.
+    lease(event, action, token) {
+      const s = event.sender;
+      if (!allowed(event) || typeof token !== "string" || issued.get(s)?.token !== token) return false;
+      if (action === "check") return true;
+      if (action !== "commit" && action !== "abandon") return false;
+      retire(s, action === "abandon");
+      return true;
+    },
+    signalFor(event, token) {
+      const entry = issued.get(event.sender);
+      if (!allowed(event) || !entry || entry.token !== token) return fail("ORBIT_LOGIN_UNAVAILABLE");
+      return entry.controller.signal;
+    },
+    mayLogout(event, token) {
+      if (!allowed(event) || typeof token !== "string" || !/^[A-Za-z0-9._-]{1,8192}$/.test(token)) return false;
+      for (const [owner, entry] of issued) {
+        if (entry.token !== token) continue;
+        if (owner !== event.sender) return false;
+        retire(owner, false);
+        break;
+      }
+      return true;
+    },
     async login(event, input) {
       const s = senderFor(event);
       const email = key(input?.email);
@@ -52,6 +96,7 @@ function createHumanLoginController({ auth, allowed, openExternal, now = Date.no
         if (!tag.ready) return fail("ORBIT_CAPTCHA_PENDING");
         proof = { challengeId: tag.flow.challengeId, pollToken: tag.flow.pollToken };
       }
+      retire(s);
       const tag = { email, pendingId: input?.captchaId };
       owners.set(s, tag); // consumes any prior proof once, before the network request
       let result;
@@ -67,6 +112,7 @@ function createHumanLoginController({ auth, allowed, openExternal, now = Date.no
       }
       tag.pendingId = undefined;
       if (result.type === "challenge") { tag.mfa = result; return result; }
+      if (result.type === "connected") return issue(s, result);
       if (result.type !== "human") { owners.delete(s); return result; }
       tag.flow = result;
       return { type: "human", challengeId: result.challengeId, expiresAt: result.expiresAt };
@@ -84,8 +130,7 @@ function createHumanLoginController({ auth, allowed, openExternal, now = Date.no
           void auth.logout(result.token).catch(() => {});
           return fail("ORBIT_LOGIN_UNAVAILABLE");
         }
-        owners.delete(s);
-        return result;
+        return issue(s, result);
       } catch (err) {
         if (current(s, tag) && ["CHALLENGE_EXPIRED", "CHALLENGE_USED"].includes(err?.message)) owners.delete(s);
         throw err;

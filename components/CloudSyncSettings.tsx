@@ -1080,9 +1080,10 @@ const SyncDashboard: React.FC<SyncDashboardProps> = ({
                     initialEmail={isOrbitCloudConnection(sync.providers.webdav.config as WebDAVConfig | undefined)
                         ? sync.providers.webdav.account?.email : undefined}
                     onClose={() => setShowOrbitCloudLogin(false)}
-                    onConnect={async (config) => {
+                    onConnect={async (config, guard) => {
                         sync.cancelOAuthConnect();
-                        await sync.connectWebDAV(config);
+                        await sync.connectWebDAV(config, guard);
+                        if (guard.signal.aborted) return;
                         toast.success(t('cloudSync.orbit.connected'));
                         await disconnectOtherProviders('webdav').catch(() => {
                             toast.error(t('cloudSync.orbit.previousDisconnectFailed'));

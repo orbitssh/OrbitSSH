@@ -304,6 +304,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
       </div>
 
       {error && !editor && <p role="alert" className="rounded-md border border-destructive/30 px-3 py-2 text-sm text-destructive">{errorText}</p>}
+      {error === 'TEAM_EMAIL_VERIFICATION_REQUIRED' && !editor && <VerifyTeamEmail busy={busy} />}
 
       {!error && (!loaded || (busy && unlocked && teams.length > 0 && !details)) && (
         <div role="status" className="flex items-center gap-2 rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
@@ -588,10 +589,22 @@ interface TeamEditorProps {
   onDone: (id?: string) => Promise<void>;
 }
 
+// Shared by pending-invite acceptance (outside the editor) and team creation.
+function VerifyTeamEmail({ busy }: { busy: boolean }) {
+  const { t } = useI18n();
+  const [failed, setFailed] = useState(false);
+  return <>
+    <Button type="button" variant="secondary" disabled={busy} onClick={() => {
+      setFailed(false);
+      void openOrbitCloudAccountSecurity().catch(() => setFailed(true));
+    }}>{t('orbitTeams.verifyEmail')}</Button>
+    {failed && <p role="alert" className="text-sm text-destructive">{t('cloudSync.orbit.openAccountFailed')}</p>}
+  </>;
+}
+
 function TeamEditorDialog({ editor, team, details, busy, error, needsEmailVerification, onClose, command, perform, onDone }: TeamEditorProps) {
   const { t } = useI18n();
   const [role, setRole] = useState<OrbitInviteRole>('member');
-  const [accountOpenFailed, setAccountOpenFailed] = useState(false);
   const [preview, setPreview] = useState<OrbitTeamInvitePreview>();
   const [shareCode, setShareCode] = useState('');
   const [copied, setCopied] = useState(false);
@@ -733,13 +746,7 @@ function TeamEditorDialog({ editor, team, details, busy, error, needsEmailVerifi
             </div>
           </>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          {needsEmailVerification && <>
-            <Button type="button" variant="secondary" disabled={busy} onClick={() => {
-              setAccountOpenFailed(false);
-              void openOrbitCloudAccountSecurity().catch(() => setAccountOpenFailed(true));
-            }}>{t('cloudSync.orbit.manageAccount')}</Button>
-            {accountOpenFailed && <p role="alert" className="text-sm text-destructive">{t('cloudSync.orbit.openAccountFailed')}</p>}
-          </>}
+          {needsEmailVerification && <VerifyTeamEmail busy={busy} />}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => {
               if (shareCode && team) void perform(() => onDone(team.id));

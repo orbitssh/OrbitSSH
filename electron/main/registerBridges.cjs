@@ -819,6 +819,7 @@ function createBridgeRegistrar(context) {
     onedriveAuthBridge.registerHandlers(ipcMain, electronModule);
     cloudSyncBridge.registerHandlers(ipcMain, electronModule, {
       beforeOrbitBackup,
+      isLoginBlocked: () => context.canUseServerOperations?.() !== true,
       isLocked: () => getAppLockController?.()?.getRuntimeState?.()?.locked === true,
       subscribeLock: (listener) => getAppLockController?.()?.subscribe?.(listener),
       isTrustedWindow: (sender, url) => {

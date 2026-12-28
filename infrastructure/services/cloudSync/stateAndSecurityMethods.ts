@@ -425,6 +425,7 @@ export async function saveProviderConnectionImpl(this: any,
   authAttemptId?: number,
   assertCanPersist?: () => void,
   preserveStoredSecrets = false,
+  onStored?: () => void,
 ): Promise<boolean> {
     const key = providerConnectionStorageKey(provider);
     // Use write-specific counter so status-only updates cannot discard
@@ -452,8 +453,21 @@ export async function saveProviderConnectionImpl(this: any,
         seq === this.providerWriteSeq[provider] &&
         (authAttemptId == null || this.isActiveAuthAttempt(provider, authAttemptId))
       ) {
+        const previous = onStored ? this.loadFromStorage(key) : null;
         const saved = this.saveToStorage(key, encrypted);
         if (saved === false) return false;
+        if (onStored) {
+          try { onStored(); }
+          catch (error) {
+            // Lock/navigation between the main authority check and local write:
+            // restore only our own ciphertext; never undo a newer writer.
+            if (JSON.stringify(this.loadFromStorage(key)) === JSON.stringify(encrypted)) {
+              if (previous === null) this.removeFromStorage(key);
+              else this.saveToStorage(key, previous);
+            }
+            throw error;
+          }
+        }
         // Keep dynamic plugin providers in the restart registry while connected
         // (or while credentials/config remain so a missing plugin cannot drop them).
         if (isPluginCloudProviderId(provider)) {

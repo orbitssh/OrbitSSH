@@ -52,7 +52,7 @@ function createOrbitBackupTransport(fetch) {
       body: options.body,
       redirect: "error",
       credentials: "omit",
-      signal: AbortSignal.timeout(25_000),
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(25_000)]) : AbortSignal.timeout(25_000),
     });
     if (response.status === 412) {
       await response.body?.cancel();
@@ -95,8 +95,8 @@ function createOrbitBackupTransport(fetch) {
       }
       return data;
     },
-    async initialize(config) {
-      const response = await request(config, "HEAD");
+    async initialize(config, signal) {
+      const response = await request(config, "HEAD", { signal });
       const accountId = response.headers.get("x-orbit-backup-account");
       if (!accountId) throw new Error("The server has not enabled OrbitSSH Cloud backup");
       if (response.status === 200) readRevision(response);

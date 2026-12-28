@@ -1,3 +1,4 @@
+import type { OrbitLoginGuard } from '../../domain/orbitCloudBackup';
 /**
  * useCloudSync - React Hook for Cloud Sync State Management
  * 
@@ -120,7 +121,7 @@ export interface CloudSyncHook {
     credential?: unknown,
   ) => Promise<void>;
   connectOneDrive: () => Promise<string>;
-  connectWebDAV: (config: WebDAVConfig) => Promise<void>;
+  connectWebDAV: (config: WebDAVConfig, guard?: OrbitLoginGuard) => Promise<void>;
   connectS3: (config: S3Config) => Promise<void>;
   completePKCEAuth: (
     provider: 'google' | 'onedrive',
@@ -708,8 +709,8 @@ export const useCloudSync = (): CloudSyncHook => {
     manager.resetProviderStatus(provider);
   }, []);
 
-  const connectWebDAV = useCallback(async (config: WebDAVConfig): Promise<void> => {
-    await manager.connectConfigProvider('webdav', config);
+  const connectWebDAV = useCallback(async (config: WebDAVConfig, guard?: OrbitLoginGuard): Promise<void> => {
+    await manager.connectConfigProvider('webdav', config, guard);
   }, []);
 
   const connectS3 = useCallback(async (config: S3Config): Promise<void> => {

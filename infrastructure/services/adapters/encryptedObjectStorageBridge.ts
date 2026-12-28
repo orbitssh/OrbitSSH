@@ -80,11 +80,11 @@ export function cloudAdapterAsEncryptedObjectStorage(
 
   return {
     providerId,
-    async connect(): Promise<{ account: EncryptedObjectAccount }> {
+    async connect(_configuration?: unknown, options?: { signal?: AbortSignal }): Promise<{ account: EncryptedObjectAccount }> {
       if (!adapter.isAuthenticated) {
         throw new Error(`Cloud provider ${providerId} is not authenticated`);
       }
-      await adapter.initializeSync();
+      await adapter.initializeSync(options?.signal);
       const account = adapter.accountInfo;
       if (!account) {
         return { account: { id: providerId } };
@@ -209,11 +209,12 @@ export function encryptedObjectStorageAsCloudAdapter(
 
   let capabilities: EncryptedObjectStorageCapabilities | null = null;
 
-  const ensureConnected = async (): Promise<void> => {
+  const ensureConnected = async (signal?: AbortSignal): Promise<void> => {
     if (sessionConnected && !options.rebindSession) return;
     // rebindSession: always re-run connect so a replaced plugin runtime gets a
     // fresh client. Connect is expected to be idempotent when still healthy.
-    const result = await storage.connect();
+    const result = await (signal ? storage.connect(undefined, { signal }) : storage.connect());
+    signal?.throwIfAborted();
     account = result.account;
     capabilities = await storage.getCapabilities();
     authenticated = true;
@@ -254,9 +255,9 @@ export function encryptedObjectStorageAsCloudAdapter(
         // Plugin runtime may already be gone; local sign-out still succeeds.
       });
     },
-    async initializeSync(): Promise<string | null> {
+    async initializeSync(signal?: AbortSignal): Promise<string | null> {
       try {
-        await ensureConnected();
+        await ensureConnected(signal);
         return refreshResourceId(objectKey);
       } catch (error) {
         markSessionStale();

@@ -56,7 +56,7 @@ export class WebDAVAdapter {
     this.remoteValidator = undefined;
   }
 
-  async initializeSync(): Promise<string | null> {
+  async initializeSync(signal?: AbortSignal): Promise<string | null> {
     return this.withWebdavErrorContext('initialize', async () => {
       if (!this.config) {
         throw new Error('Missing WebDAV config');
@@ -65,7 +65,9 @@ export class WebDAVAdapter {
       if (!bridge?.cloudSyncWebdavInitialize) {
         throw new Error('WebDAV sync requires the OrbitSSH desktop sync bridge');
       }
-      const result = await bridge.cloudSyncWebdavInitialize(this.config);
+      if (signal?.aborted) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
+      const result = await bridge.cloudSyncWebdavInitialize(this.config, signal ? true : undefined);
+      if (signal?.aborted) throw new Error('ORBIT_LOGIN_UNAVAILABLE');
       this.resource = result?.resourceId || this.getSyncPath();
       if (result?.accountId) {
         this.account = { id: result.accountId, email: this.config.username, name: this.config.username || 'OrbitSSH Cloud' };

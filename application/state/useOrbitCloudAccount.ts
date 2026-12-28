@@ -1,3 +1,4 @@
+import type { OrbitLoginGuard } from '../../domain/orbitCloudBackup';
 import { useEffect, useState } from 'react';
 import {
   canUploadOrbitBackup,
@@ -128,7 +129,7 @@ export function useVaultCloudConnection() {
 }
 
 // The OS stores credentials. Signing in never creates a backup password.
-export async function connectOrbitAccount(config: WebDAVConfig) {
+export async function connectOrbitAccount(config: WebDAVConfig, guard: OrbitLoginGuard) {
   const { getCloudSyncManager } = await import('../../infrastructure/services/CloudSyncManager');
   const manager = getCloudSyncManager();
   const providers = manager.getState().providers;
@@ -137,7 +138,7 @@ export async function connectOrbitAccount(config: WebDAVConfig) {
     && (provider.provider !== 'webdav' || !isOrbitCloudConnection(provider.config as WebDAVConfig)))) {
     throw new Error('ORBIT_PROVIDER_IN_USE');
   }
-  await manager.connectConfigProvider('webdav', config);
+  await manager.connectConfigProvider('webdav', config, guard);
 }
 
 export async function disconnectOrbitAccount(expected: ProviderConnection) {

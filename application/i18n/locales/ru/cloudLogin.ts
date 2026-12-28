@@ -1,7 +1,8 @@
 import type { Messages } from "../types";
 
 export const cloudLoginMessages: Messages = {
-  "orbitTeams.error.TEAM_EMAIL_VERIFICATION_REQUIRED": "Перед созданием команды подтвердите адрес электронной почты в настройках безопасности аккаунта.",
+  "orbitTeams.error.TEAM_EMAIL_VERIFICATION_REQUIRED": "Перед продолжением подтвердите почту для входа в настройках безопасности аккаунта.",
+  "orbitTeams.verifyEmail": "Подтвердить почту",
   "cloudSync.orbit.humanTitle": "Нужна проверка",
   "cloudSync.orbit.humanHint": "Пройдите проверку в системном браузере, затем вернитесь и нажмите «Войти».",
   "cloudSync.orbit.humanTeamHint": "Пройдите проверку в браузере системы и снова введите пароль аккаунта, чтобы разблокировать команду.",

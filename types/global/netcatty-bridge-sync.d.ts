@@ -185,11 +185,12 @@ declare global {
     orbitDevices?(token: string): Promise<Array<{ name: string; current: boolean; lastSeenAt: number }>>;
     orbitWatch?(token: string, callback: (hint: import("../../domain/orbitCloudBackup").OrbitHint) => void): () => void;
     orbitCloudAccount?(token: string): Promise<OrbitCloudAccount>;
+    orbitCloudLoginLease?(action: 'check' | 'commit' | 'abandon', token: string): boolean;
     orbitCloudLogout?(token: string): Promise<void>;
     orbitTeam?<T extends OrbitTeamCommand>(token: string, command: T): Promise<OrbitTeamResponse<T>>;
     onOrbitTeamHost?(callback: (host: OrbitTeamConnectHost) => void): () => void;
 
-    cloudSyncWebdavInitialize?(config: WebDAVConfig): Promise<{ resourceId: string | null; accountId?: string }>;
+    cloudSyncWebdavInitialize?(config: WebDAVConfig, requireLoginLease?: boolean): Promise<{ resourceId: string | null; accountId?: string }>;
     cloudSyncWebdavUpload?(
       config: WebDAVConfig,
       syncedFile: SyncedFile,

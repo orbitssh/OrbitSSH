@@ -1,3 +1,4 @@
+import type { OrbitLoginGuard } from '../../domain/orbitCloudBackup';
 /**
  * CloudSyncManager - Central Orchestrator for Multi-Cloud Sync
  * 
@@ -273,9 +274,10 @@ export class CloudSyncManager {
     authAttemptId?: number,
     assertCanPersist?: () => void,
     preserveStoredSecrets = false,
+    onStored?: () => void,
   ): Promise<boolean> {
     return saveProviderConnectionImpl.call(
-      this, provider, connection, authAttemptId, assertCanPersist, preserveStoredSecrets,
+      this, provider, connection, authAttemptId, assertCanPersist, preserveStoredSecrets, onStored,
     );
   }
 
@@ -510,9 +512,10 @@ export class CloudSyncManager {
    */
   async connectConfigProvider(
     provider: 'webdav' | 's3',
-    config: WebDAVConfig | S3Config
+    config: WebDAVConfig | S3Config,
+    guard?: OrbitLoginGuard,
   ): Promise<void> {
-    return connectConfigProviderImpl.call(this, provider, config);
+    return connectConfigProviderImpl.call(this, provider, config, guard);
   }
 
   /**

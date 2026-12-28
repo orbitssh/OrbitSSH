@@ -4,6 +4,14 @@ const ORBIT_CLOUD_ORIGIN = 'https://orbitssh.com';
 const ORBIT_CLOUD_ENDPOINT = `${ORBIT_CLOUD_ORIGIN}/api/sync/desktop/v1/vault`;
 export const ORBIT_CLOUD_ACCOUNT_URL = `${ORBIT_CLOUD_ORIGIN}/account.html`;
 
+// Passed only for a newly issued, interactive login. Never serialize this
+// guard, or use it when restoring previously encrypted provider state.
+export interface OrbitLoginGuard {
+  assertActive(): void;
+  commit(): void;
+  readonly signal: AbortSignal;
+}
+
 export interface OrbitBackupVersion {
   version: number;
   revision: string;

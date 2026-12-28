@@ -1,7 +1,8 @@
 import type { Messages } from "../types";
 
 export const cloudLoginMessages: Messages = {
-  "orbitTeams.error.TEAM_EMAIL_VERIFICATION_REQUIRED": "Verify your sign-in email in Account Security before creating a team.",
+  "orbitTeams.error.TEAM_EMAIL_VERIFICATION_REQUIRED": "Verify your sign-in email in Account Security before continuing.",
+  "orbitTeams.verifyEmail": "Verify email",
   "cloudSync.orbit.humanTitle": "Human verification required",
   "cloudSync.orbit.humanHint": "Open the verification page in your browser. When you’re done, return here and select Sign in.",
   "cloudSync.orbit.humanTeamHint": "Verify in your system browser, then re-enter your account password to unlock your team.",

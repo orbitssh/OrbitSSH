@@ -86,6 +86,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost,
   const sessions = new Map();
   const captchas = new Map();
   const inFlight = new Map();
+  const inFlightTokens = new WeakMap();
   const background = new WeakSet();
 
   function clearSession(id) {
@@ -98,6 +99,17 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost,
     captchas.delete(id);
     clearSession(id);
     inFlight.get(id)?.abort();
+  }
+
+  function lockToken(id, token) {
+    if (captchas.get(id)?.token === token) captchas.delete(id);
+    if (sessions.get(id)?.token === token) clearSession(id);
+    const request = inFlight.get(id);
+    if (request && inFlightTokens.get(request) === token) request.abort();
+  }
+
+  function revokeToken(token) {
+    for (const id of new Set([...sessions.keys(), ...inFlight.keys(), ...captchas.keys()])) lockToken(id, token);
   }
 
   function lockAll() {
@@ -290,7 +302,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost,
 
   async function run(senderId, token, command) {
     if (command?.kind === "lock") {
-      lock(senderId);
+      if (typeof token === "string" && token) lockToken(senderId, token);
       return null;
     }
     if (typeof token !== "string" || !/^[A-Za-z0-9._-]{1,8192}$/.test(token)) {
@@ -304,6 +316,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost,
     }
     const controller = new AbortController();
     if (passive) background.add(controller);
+    inFlightTokens.set(controller, token);
     inFlight.set(senderId, controller);
     const request = makeRequest(token, controller.signal);
     try {
@@ -563,7 +576,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost,
     }
   }
 
-  return { run, lock, lockAll };
+  return { run, lock, lockToken, revokeToken, lockAll };
 }
 
 module.exports = { createOrbitTeams };
