@@ -1501,6 +1501,7 @@ function createPreloadApi(ctx) {
 
   // Cloud sync network operations (proxied via main process)
   orbitCloudLogin: (input) => ipcRenderer.invoke("netcatty:cloudSync:orbit:login", input),
+  orbitCloudCaptcha: (action, id) => ipcRenderer.invoke("netcatty:cloudSync:orbit:captcha", action, id),
   orbitCloudVerify: (input) => ipcRenderer.invoke("netcatty:cloudSync:orbit:verify", input),
   orbitAI: (input) => ipcRenderer.invoke("netcatty:orbit:ai", input),
   orbitBackupHistory: token => ipcRenderer.invoke("netcatty:cloudSync:orbit:history", token),

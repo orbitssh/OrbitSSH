@@ -1,3 +1,4 @@
+import { cloudLoginMessages } from './es/cloudLogin';
 import { serverOperationsMessages } from './es/serverOperations';
 import { esOrbitMessages } from './es/orbit';
 import { esMonitorMessages } from './es/monitor';
@@ -21,6 +22,7 @@ const es: Messages = {
   ...esAiMessages,
   ...esSystemManagerMessages,
   ...esScriptsMessages,
+  ...cloudLoginMessages,
 };
 
 export default es;

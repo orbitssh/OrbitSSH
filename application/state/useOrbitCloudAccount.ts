@@ -52,6 +52,12 @@ export async function checkOrbitBackupUpload(config: WebDAVConfig): Promise<Acco
   return token ? fetchAccount(token) : { status: 'expired' };
 }
 
+export async function openOrbitCloudAccountSecurity() {
+  const bridge = netcattyBridge.get();
+  if (!bridge?.openExternal) throw new Error('ORBIT_ACCOUNT_OPEN_FAILED');
+  await bridge.openExternal(ORBIT_CLOUD_ACCOUNT_URL + '?panel=security');
+}
+
 export function openOrbitCloudAccount() {
   return netcattyBridge.get()?.openExternal?.(ORBIT_CLOUD_ACCOUNT_URL);
 }

@@ -1,3 +1,4 @@
+import { cloudLoginMessages } from './en/cloudLogin';
 import { serverOperationsMessages } from './en/serverOperations';
 import { enMonitorMessages } from './en/monitor';
 import type { Messages } from './types';
@@ -19,6 +20,7 @@ const en: Messages = {
   ...enAiMessages,
   ...enSystemManagerMessages,
   ...enScriptsMessages,
+  ...cloudLoginMessages,
 };
 
 export default en;

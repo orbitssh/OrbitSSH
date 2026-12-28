@@ -1,3 +1,4 @@
+import { cloudLoginMessages } from './ar/cloudLogin';
 import { serverOperationsMessages } from './ar/serverOperations';
 import { arOrbitMessages } from './ar/orbit';
 import { arMonitorMessages } from './ar/monitor';
@@ -21,6 +22,7 @@ const ar: Messages = {
   ...arAiMessages,
   ...arSystemManagerMessages,
   ...arScriptsMessages,
+  ...cloudLoginMessages,
 };
 
 export default ar;

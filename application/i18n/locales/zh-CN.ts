@@ -1,3 +1,4 @@
+import { cloudLoginMessages } from './zh-CN/cloudLogin';
 import { serverOperationsMessages } from './zh-CN/serverOperations';
 import { zhCNMonitorMessages } from './zh-CN/monitor';
 import type { Messages } from './types';
@@ -19,6 +20,7 @@ const zhCN: Messages = {
   ...zhCNAiMessages,
   ...zhCnSystemManagerMessages,
   ...zhCNScriptsMessages,
+  ...cloudLoginMessages,
 };
 
 export default zhCN;

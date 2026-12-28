@@ -1,6 +1,8 @@
 const { pbkdf2 } = require("node:crypto");
 const { promisify } = require("node:util");
 
+const { readCaptcha } = require("./orbitCloudHumanLogin.cjs");
+
 const derive = promisify(pbkdf2);
 const ORBIT_CLOUD_ORIGIN = "https://orbitssh.com";
 const BACKUP_PATH = "/api/sync/desktop/v1/vault";
@@ -31,6 +33,12 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
       return;
     }
     const data = await response.json().catch(() => null);
+    if (path === "/api/auth/login" && response.status === 403 && data?.code === "captcha_required") {
+      return readCaptcha(data.captcha, origin);
+    }
+    if (path === "/api/auth/login/captcha/poll" && [400, 410].includes(response.status)) {
+      throw new Error("ORBIT_CAPTCHA_EXPIRED");
+    }
     if (!response.ok || !data || typeof data !== "object") {
       if (path === "/api/auth/me" && response.status === 401) throw new Error("SESSION_EXPIRED");
       // Only expose a stable code from the service. Never surface raw bodies or headers.
@@ -39,6 +47,9 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
         : "ORBIT_LOGIN_FAILED";
       throw new Error(code);
     }
+    // This discriminant is private to the 403 handler; never trust a lookalike
+    // success body to supply an external-browser URL.
+    if (data.type === "human") throw new Error("ORBIT_LOGIN_FAILED");
     return data;
   }
 
@@ -55,7 +66,7 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
   }
 
   return {
-    async login(input) {
+    async login(input, captchaProof) {
       const email = typeof input?.email === "string" ? input.email.trim().toLowerCase() : "";
       const password = input?.password;
       if (!email || email.length > 320 || typeof password !== "string" || !password || password.length > 4096) {
@@ -65,12 +76,13 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
       let data;
       try {
         data = await request("/api/auth/login", {
-          body: { email, authKey: key.toString("base64"), deviceName: "OrbitSSH · " + ({ darwin: "Mac", win32: "Windows", linux: "Linux" }[process.platform] || "Desktop") },
+          body: { email, ...(captchaProof ? { captchaProof } : {}), authKey: key.toString("base64"), deviceName: "OrbitSSH · " + ({ darwin: "Mac", win32: "Windows", linux: "Linux" }[process.platform] || "Desktop") },
           locale: input.locale,
         });
       } finally {
         key.fill(0);
       }
+      if (data.type === "human") return data;
       if (data.totpRequired === true) {
         const methods = Array.isArray(data.mfaMethods)
           ? data.mfaMethods.filter((method) => MFA_METHODS.has(method))
@@ -81,6 +93,11 @@ function createOrbitCloudAuth(fetch, origin = ORBIT_CLOUD_ORIGIN) {
         return { type: "challenge", challenge: data.challenge, methods };
       }
       return completeLogin(data);
+    },
+    async pollCaptcha(proof) {
+      const data = await request("/api/auth/login/captcha/poll", { body: proof });
+      if (data.status !== "pending" && data.status !== "ready") throw new Error("ORBIT_CAPTCHA_UNAVAILABLE");
+      return data.status;
     },
     async verify(input) {
       if (!MFA_METHODS.has(input?.method) || typeof input.challenge !== "string" || !input.challenge) {

@@ -176,7 +176,8 @@ declare global {
     cloudSyncClearSessionPassword?(): Promise<boolean>;
 
     // Cloud sync network operations (proxied via main process)
-    orbitCloudLogin?(input: { email: string; password: string; locale?: string }): Promise<OrbitCloudConnected | OrbitCloudChallenge>;
+    orbitCloudLogin?(input: { email: string; password: string; locale?: string; captchaId?: string }): Promise<OrbitCloudConnected | OrbitCloudChallenge | OrbitCloudHumanChallenge>;
+    orbitCloudCaptcha?(action: 'open' | 'poll' | 'cancel', challengeId: string): Promise<'opened' | 'pending' | 'ready' | 'cancelled'>;
     orbitCloudVerify?(input: { challenge: string; method: 'totp' | 'yubiotp'; code: string; locale?: string }): Promise<OrbitCloudConnected>;
     orbitAI?(input: import("../../domain/orbitAI").OrbitAIRequest): Promise<import("../../domain/orbitAI").OrbitAIResponse>;
     orbitBackupHistory?(token: string): Promise<import("../../domain/orbitCloudBackup").OrbitBackupVersion[]>;
@@ -458,6 +459,12 @@ export interface OrbitCloudConnected {
   email: string;
   endpoint: string;
   token: string;
+}
+
+export interface OrbitCloudHumanChallenge {
+  type: 'human';
+  challengeId: string;
+  expiresAt: number;
 }
 
 export interface OrbitCloudChallenge {

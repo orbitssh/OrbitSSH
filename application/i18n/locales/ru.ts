@@ -1,3 +1,4 @@
+import { cloudLoginMessages } from './ru/cloudLogin';
 import { serverOperationsMessages } from './ru/serverOperations';
 import { ruOrbitMessages } from './ru/orbit';
 import { ruMonitorMessages } from './ru/monitor';
@@ -21,6 +22,7 @@ const ru: Messages = {
   ...ruAiMessages,
   ...ruSystemManagerMessages,
   ...ruScriptsMessages,
+  ...cloudLoginMessages,
 };
 
 export default ru;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { History, KeyRound, Plus, RefreshCw, Server, Users } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
+import { openOrbitCloudAccountSecurity } from '../../application/state/useOrbitCloudAccount';
 import { watchOrbit } from '../../application/state/orbitLiveSync';
 import { onOrbitTeamLock, runOrbitTeam } from '../../application/state/orbitTeamsBridge';
 import type {
@@ -57,6 +58,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
+  const [captchaId, setCaptchaId] = useState<string>();
   const [selected, setSelected] = useState('');
   const [details, setDetails] = useState<OrbitTeamDetails>();
   const [error, setError] = useState('');
@@ -84,6 +86,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
   const resetProtected = useCallback(() => {
     ++epoch.current;
     setUnlocked(false);
+    setCaptchaId(undefined);
     setHistory(undefined);
     setQuery('');
     setManaging(false);
@@ -124,6 +127,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
       if (active.current && generation === epoch.current) {
         const code = messageKey(failure);
         if (code === 'TEAM_LOCKED' || code === 'SESSION_EXPIRED') resetProtected();
+        if (code === 'TEAM_CAPTCHA_EXPIRED' || code === 'TEAM_BAD_PASSWORD') setCaptchaId(undefined);
         setError(code);
       }
       return false;
@@ -248,7 +252,11 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
     form.reset();
     if (typeof password !== 'string' || !password) return;
     await perform(async () => {
-      await runOrbitTeam(token, { kind: 'unlock', password });
+      const generation = epoch.current;
+      const result = await runOrbitTeam(token, { kind: 'unlock', password, ...(captchaId ? { captchaId } : {}) });
+      if (!active.current || generation !== epoch.current) return;
+      if (result?.type === 'human') { setCaptchaId(result.challengeId); return; }
+      setCaptchaId(undefined);
       await refresh(selected);
     });
   }
@@ -268,7 +276,11 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
     });
   }
 
-  const errorText = t('orbitTeams.error.' + error);
+  const captchaErrors: Record<string, string> = {
+    TEAM_CAPTCHA_PENDING: 'cloudSync.orbit.humanPending', TEAM_CAPTCHA_EXPIRED: 'cloudSync.orbit.challengeExpired',
+    TEAM_CAPTCHA_UNAVAILABLE: 'cloudSync.orbit.humanUnavailable', TEAM_CAPTCHA_BROWSER_FAILED: 'cloudSync.orbit.humanBrowserFailed',
+  };
+  const errorText = t(captchaErrors[error] ?? 'orbitTeams.error.' + error);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -307,6 +319,12 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
             <Input id={unlockId} aria-describedby={unlockId + '-help'} name="password" type="password"
               autoComplete="current-password" disabled={busy} required />
             <p id={unlockId + '-help'} className="col-span-full text-xs text-muted-foreground">{t('orbitTeams.unlockHelp')}</p>
+            {captchaId && <div className="col-span-full my-2 space-y-2">
+              <p role="status" className="text-sm">{t('cloudSync.orbit.humanTeamHint')}</p>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => void perform(async () => {
+                await command({kind: 'openUnlockVerification', captchaId});
+              })}>{t('cloudSync.orbit.humanOpen')}</Button>
+            </div>}
             <Button type="submit" disabled={busy}
               className="mt-1.5 h-auto min-h-10 gap-1.5 whitespace-normal px-3 @min-[30rem]:col-start-2 @min-[30rem]:row-start-2 @min-[30rem]:mt-0">
               <KeyRound size={15} aria-hidden="true" className="shrink-0" />
@@ -550,6 +568,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
         onConfirm={() => { const input = confirmation.command; setConfirmation(undefined); void runAndRefresh(input); }} />}
 
       {editor && <TeamEditorDialog editor={editor} team={team} details={details} busy={busy} error={error ? errorText : ''}
+        needsEmailVerification={error === 'TEAM_EMAIL_VERIFICATION_REQUIRED'}
         onClose={() => { setEditor(undefined); setError(''); }} command={command} perform={perform}
         onDone={async (id) => { setEditor(undefined); await refresh(id ?? selected); }} />}
     </div>
@@ -562,15 +581,17 @@ interface TeamEditorProps {
   details?: OrbitTeamDetails;
   busy: boolean;
   error: string;
+  needsEmailVerification: boolean;
   onClose: () => void;
   command: <T extends OrbitTeamCommand>(input: T) => Promise<OrbitTeamResponse<T>>;
   perform: (task: () => Promise<void>) => Promise<boolean>;
   onDone: (id?: string) => Promise<void>;
 }
 
-function TeamEditorDialog({ editor, team, details, busy, error, onClose, command, perform, onDone }: TeamEditorProps) {
+function TeamEditorDialog({ editor, team, details, busy, error, needsEmailVerification, onClose, command, perform, onDone }: TeamEditorProps) {
   const { t } = useI18n();
   const [role, setRole] = useState<OrbitInviteRole>('member');
+  const [accountOpenFailed, setAccountOpenFailed] = useState(false);
   const [preview, setPreview] = useState<OrbitTeamInvitePreview>();
   const [shareCode, setShareCode] = useState('');
   const [copied, setCopied] = useState(false);
@@ -712,6 +733,13 @@ function TeamEditorDialog({ editor, team, details, busy, error, onClose, command
             </div>
           </>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          {needsEmailVerification && <>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => {
+              setAccountOpenFailed(false);
+              void openOrbitCloudAccountSecurity().catch(() => setAccountOpenFailed(true));
+            }}>{t('cloudSync.orbit.manageAccount')}</Button>
+            {accountOpenFailed && <p role="alert" className="text-sm text-destructive">{t('cloudSync.orbit.openAccountFailed')}</p>}
+          </>}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => {
               if (shareCode && team) void perform(() => onDone(team.id));

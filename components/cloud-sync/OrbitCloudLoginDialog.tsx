@@ -8,11 +8,11 @@ import { Label } from '../ui/label';
 export function OrbitCloudLoginDialog(props: OrbitCloudLoginOptions) {
   const { t } = useI18n();
   const { onClose } = props;
-  const { email, setEmail, password, setPassword, challenge, method, setMethod, code, setCode, busy, error, submit } = useOrbitCloudLogin(props);
+  const { email, setEmail, password, setPassword, challenge, method, setMethod, code, setCode, busy, error, submit, human, openVerification } = useOrbitCloudLogin(props);
 
   return (
-    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-      <DialogContent hideCloseButton={busy} overlayClassName="z-[69] bg-black/35"
+    <Dialog open onOpenChange={(open) => { if (!open && (!busy || human)) onClose(); }}>
+      <DialogContent hideCloseButton={busy && !human} overlayClassName="z-[69] bg-black/35"
         className="z-[70] max-h-[90vh] w-[calc(100%-2rem)] gap-5 overflow-y-auto rounded-2xl p-6 sm:max-w-[398px] sm:rounded-2xl sm:p-7"
         onOpenAutoFocus={event => {
           event.preventDefault();
@@ -50,7 +50,7 @@ export function OrbitCloudLoginDialog(props: OrbitCloudLoginOptions) {
             <>
               <div className="space-y-2">
                 <Label htmlFor="orbit-cloud-email">{t('cloudSync.orbit.email')}</Label>
-                <Input id="orbit-cloud-email" autoCapitalize="none" spellCheck={false} type="email" autoComplete="username" value={email} disabled={busy} required
+                <Input id="orbit-cloud-email" autoCapitalize="none" spellCheck={false} type="email" autoComplete="username" value={email} disabled={busy || !!human} required
                   onChange={(event) => setEmail(event.target.value)} />
               </div>
               <div className="space-y-2">
@@ -60,9 +60,20 @@ export function OrbitCloudLoginDialog(props: OrbitCloudLoginOptions) {
               </div>
             </>
           )}
+          {human && (
+            <div className="space-y-3 rounded-lg border bg-muted/40 p-3">
+              <div className="space-y-1" role="status">
+                <p className="text-sm font-medium">{t('cloudSync.orbit.humanTitle')}</p>
+                <p className="text-sm text-muted-foreground">{t('cloudSync.orbit.humanHint')}</p>
+              </div>
+              <Button type="button" variant="secondary" disabled={busy} onClick={openVerification}>
+                {t('cloudSync.orbit.humanOpen')}
+              </Button>
+            </div>
+          )}
           {error && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{t('common.cancel')}</Button>
+            <Button type="button" variant="ghost" disabled={busy && !human} onClick={onClose}>{t('common.cancel')}</Button>
             <Button className="min-w-24" type="submit" disabled={busy || (challenge ? !code.trim() : !email.trim() || !password)}>{t(busy ? 'cloudSync.orbit.connecting' : challenge ? 'cloudSync.orbit.verify' : 'cloudSync.orbit.signIn')}</Button>
           </DialogFooter>
         </form>

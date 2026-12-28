@@ -1,6 +1,10 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
+const { readCaptcha } = require("./orbitCloudHumanLogin.cjs");
+class TeamLoginCaptcha extends Error {
+  constructor(flow) { super("TEAM_CAPTCHA_REQUIRED"); this.flow = flow; }
+}
 const { ORBIT_CLOUD_ORIGIN } = require("./orbitCloudAuth.cjs");
 const {
   createIdentity, restoreIdentity, deriveAccountKey, sealFor, openTeamKey, newInviteCode,
@@ -49,6 +53,7 @@ function rejectCode(response, body, authCheck) {
   if (authCheck && response.status === 401) return "TEAM_BAD_PASSWORD";
   if (response.status === 401) return "SESSION_EXPIRED";
   if (response.status === 402) return "TEAM_SUBSCRIPTION_EXPIRED";
+  if (response.status === 403 && body?.code === "EMAIL_VERIFICATION_REQUIRED") return "TEAM_EMAIL_VERIFICATION_REQUIRED";
   if (response.status === 403) return "TEAM_PERMISSION_DENIED";
   if (response.status === 404) return "TEAM_NOT_FOUND";
   if (["TEAM_ROTATION_REQUIRED", "TEAM_SEAT_LIMIT", "TEAM_INVITE_LIMIT"].includes(body?.code)) return body.code;
@@ -77,8 +82,9 @@ async function readJson(response) {
   }
 }
 
-function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost }) {
+function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost, openExternal }) {
   const sessions = new Map();
+  const captchas = new Map();
   const inFlight = new Map();
   const background = new WeakSet();
 
@@ -89,12 +95,13 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
   }
 
   function lock(id) {
+    captchas.delete(id);
     clearSession(id);
     inFlight.get(id)?.abort();
   }
 
   function lockAll() {
-    for (const id of new Set([...sessions.keys(), ...inFlight.keys()])) lock(id);
+    for (const id of new Set([...sessions.keys(), ...inFlight.keys(), ...captchas.keys()])) lock(id);
   }
 
   function touchSession(id, session) {
@@ -125,13 +132,19 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
       }
       const result = await readJson(response);
       signal.throwIfAborted();
+      if (authCheck && path === "/api/auth/login" && response.status === 403 && result?.code === "captcha_required") {
+        let flow;
+        try { flow = readCaptcha(result.captcha, origin); } catch { throw new Error("TEAM_CAPTCHA_UNAVAILABLE"); }
+        throw new TeamLoginCaptcha(flow);
+      }
+      if (path === "/api/auth/login/captcha/poll" && [400,410].includes(response.status)) throw new Error("TEAM_CAPTCHA_EXPIRED");
       if (!response.ok) throw new Error(rejectCode(response, result, authCheck));
       if (response.status !== 204 && result === null) throw new Error("TEAM_REQUEST_FAILED");
       return result;
     };
   }
 
-  async function unlockIdentity(request, password) {
+  async function unlockIdentity(request, password, captchaProof) {
     const account = await request("/api/auth/me");
     const id = uuid(account.id);
     if (typeof account.email !== "string" || !account.email) throw new Error("TEAM_REQUEST_FAILED");
@@ -146,7 +159,7 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
       const authKey = await deriveAccountKey(password, account.email, "auth");
       try {
         const proof = await request("/api/auth/login", "POST", {
-          email: account.email, authKey: authKey.toString("base64"), deviceName: "OrbitSSH Team identity",
+          email: account.email, authKey: authKey.toString("base64"), ...(captchaProof ? {captchaProof} : {}), deviceName: "OrbitSSH Team identity",
         }, true);
         if (proof.token) {
           // A password-only account issued an extra session during the check.
@@ -299,9 +312,34 @@ function createOrbitTeams({ fetch, trust, origin = ORBIT_CLOUD_ORIGIN, openHost 
         clearSession(senderId);
         session = undefined;
       }
+      let stored = captchas.get(senderId);
+      if (stored && (stored.token !== token || stored.flow.expiresAt <= Date.now())) {
+        captchas.delete(senderId);
+        stored = undefined;
+      }
+      if (command?.kind === "openUnlockVerification") {
+        if (!stored || stored.flow.challengeId !== command.captchaId) throw new Error("TEAM_CAPTCHA_EXPIRED");
+        try { await openExternal(stored.flow.url); } catch { throw new Error("TEAM_CAPTCHA_BROWSER_FAILED"); }
+        return null;
+      }
       if (command?.kind === "unlock") {
         clearSession(senderId);
-        session = { ...await unlockIdentity(request, command.password), token };
+        let captchaProof;
+        if (command.captchaId !== undefined) {
+          if (!stored || stored.flow.challengeId !== command.captchaId) throw new Error("TEAM_CAPTCHA_EXPIRED");
+          captchaProof = {challengeId: stored.flow.challengeId, pollToken: stored.flow.pollToken};
+          const status = await request("/api/auth/login/captcha/poll", "POST", captchaProof);
+          if (status?.status !== "ready") throw new Error(status?.status === "pending" ? "TEAM_CAPTCHA_PENDING" : "TEAM_CAPTCHA_UNAVAILABLE");
+        }
+        captchas.delete(senderId); // single-use, never replay if the password request times out
+        try {
+          session = { ...await unlockIdentity(request, command.password, captchaProof), token };
+        } catch (err) {
+          if (!(err instanceof TeamLoginCaptcha)) throw err;
+          controller.signal.throwIfAborted();
+          captchas.set(senderId, {token, flow: err.flow});
+          return {type: "human", challengeId: err.flow.challengeId, expiresAt: err.flow.expiresAt};
+        }
         controller.signal.throwIfAborted();
         sessions.set(senderId, session);
         touchSession(senderId, session);

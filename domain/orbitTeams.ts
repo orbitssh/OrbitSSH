@@ -119,7 +119,8 @@ type TeamCommand<K extends string> = { kind: K; teamId: string };
 
 export type OrbitTeamCommand =
   | { kind: 'list' | 'poll' | 'lock' }
-  | { kind: 'unlock'; password: string }
+  | { kind: 'unlock'; password: string; captchaId?: string }
+  | { kind: 'openUnlockVerification'; captchaId: string }
   | { kind: 'create'; name: string }
   | { kind: 'peekInvite'; code: string }
   | (TeamCommand<'join'> & { code: string; role: OrbitInviteRole })
@@ -140,6 +141,7 @@ export type OrbitTeamCommand =
 
 export type OrbitTeamResponse<T extends OrbitTeamCommand> =
   T extends { kind: 'list' | 'poll' } ? OrbitTeamList :
+  T extends { kind: 'unlock' } ? { type: 'human'; challengeId: string; expiresAt: number } | null :
   T extends { kind: 'create' } ? OrbitTeam :
   T extends { kind: 'peekInvite' | 'join' } ? OrbitTeamInvitePreview :
   T extends { kind: 'history' } ? OrbitTeamVersion[] :

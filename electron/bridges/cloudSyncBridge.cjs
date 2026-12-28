@@ -554,15 +554,22 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
       safeStorage: electronModuleRef?.safeStorage,
     }),
     openHost: teamOptions.openHost,
+    openExternal: url => electronModuleRef.shell.openExternal(url),
   });
   const orbitAI = require("./orbitCloudAI.cjs").registerOrbitAI(ipcMain, fetchCloud, teamOptions);
   require("./orbitLiveSync.cjs").registerLiveSync(ipcMain, teamOptions, url =>
     require("./httpNetworkProxyAgent.cjs").resolveOutboundHttpAgent(url, {
       session: electronModuleRef?.session?.defaultSession,
     }));
+  const trustedLogin = ({ sender, senderFrame }) => Boolean(sender && !sender.isDestroyed() &&
+    senderFrame && sender.mainFrame === senderFrame && teamOptions.isTrustedWindow?.(sender, senderFrame.url) &&
+    !teamOptions.isLocked?.());
+  const humanLogin = require("./orbitCloudHumanLogin.cjs").createHumanLoginController({
+    auth: orbitCloudAuth, allowed: trustedLogin, openExternal: (url) => electronModuleRef.shell.openExternal(url),
+  });
   const teamSenders = new WeakSet();
   teamOptions.subscribeLock?.((state) => {
-    if (state.locked) teams.lockAll();
+    if (state.locked) { teams.lockAll(); humanLogin.clear(); }
   });
   ipcMain.handle("netcatty:cloudSync:orbit:team", (event, { token, command } = {}) => {
     const { sender, senderFrame } = event;
@@ -593,13 +600,17 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
       throw new Error("ORBIT_STORAGE_UNAVAILABLE");
     }
   };
-  ipcMain.handle("netcatty:cloudSync:orbit:login", (_event, input) => {
+  ipcMain.handle("netcatty:cloudSync:orbit:login", (event, input) => {
     requireOrbitKeychain();
-    return orbitCloudAuth.login(input);
+    return humanLogin.login(event, input);
   });
-  ipcMain.handle("netcatty:cloudSync:orbit:verify", (_event, input) => {
+  ipcMain.handle("netcatty:cloudSync:orbit:captcha", (event, action, id) => {
     requireOrbitKeychain();
-    return orbitCloudAuth.verify(input);
+    return humanLogin.action(event, action, id);
+  });
+  ipcMain.handle("netcatty:cloudSync:orbit:verify", (event, input) => {
+    requireOrbitKeychain();
+    return humanLogin.verify(event, input);
   });
   ipcMain.handle("netcatty:cloudSync:orbit:devices", ({ sender, senderFrame }, token) => {
     if (!senderFrame || senderFrame !== sender?.mainFrame || !teamOptions.isTrustedWindow?.(sender, senderFrame.url)
@@ -609,6 +620,7 @@ const registerHandlers = (ipcMain, electronModule, teamOptions = {}) => {
   ipcMain.handle("netcatty:cloudSync:orbit:account", (_event, token) => orbitCloudAuth.account(token));
   ipcMain.handle("netcatty:cloudSync:orbit:logout", (_event, token) => {
     teams.lockAll();
+    humanLogin.clear();
     orbitAI.reset(token);
     return orbitCloudAuth.logout(token);
   });
