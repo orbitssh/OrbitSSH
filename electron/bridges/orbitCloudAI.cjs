@@ -34,6 +34,12 @@ function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacy
     if (!quota) {
       if (input.kind !== "chat" || typeof input.id !== "string" || !input.id ||
           typeof input.text !== "string" || !input.text.trim() || input.text.length > 32000) return { error: "invalid" };
+      if (input.imagePng !== undefined) {
+        if (!session.screenshotAvailable || input.explain || typeof input.imagePng !== "string" ||
+            input.imagePng.length > 1048576 || !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(input.imagePng)) {
+          return { error: "imageUnsupported" };
+        }
+      }
       if (busy.has(token) || input.id === session.requestId) return { error: "busy" };
       if (!session.available) return { error: "unavailable" };
       if (!session.remaining) return { error: "empty" };
@@ -58,6 +64,11 @@ function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacy
         // request alone and can be discarded when the response/cancel arrives.
         privacySession = "orbit-cloud:" + randomUUID();
         try {
+          if (input.imagePng !== undefined) {
+            // A text redactor cannot protect screenshots. Fail closed on unknown policy.
+            if (privacyService.isEnabled() !== false) return { error: "imagePrivacy" };
+            payload.imagePng = input.imagePng;
+          }
           const text = privacyService.redact(privacySession, input.text);
           if (typeof text !== "string") return { error: "privacy" };
           payload.messages[payload.messages.length - 1].content = text;
@@ -77,7 +88,7 @@ function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacy
       if (!response.ok) {
         if (response.status === 401) clear(sender);
         if (response.status === 402) session.remaining = 0;
-        return { error: ({401:"login",402:"empty",413:"invalid",429:"busy",503:"unavailable"})[response.status] || "failed" };
+        return { error: ({401:"login",402:"empty",413:"invalid",422:"imageUnsupported",429:"busy",503:"unavailable"})[response.status] || "failed" };
       }
       const data = await response.json();
       if (sessions.get(sender) !== session || session.pending?.signal.aborted) return { error: "cancelled" };
@@ -85,8 +96,9 @@ function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacy
       if (quota) {
         if (session.seq !== seq) return { error: "busy" };
         session.available = data.builtinAvailable === true;
+        session.screenshotAvailable = data.screenshotAvailable === true;
         session.remaining = data.remaining;
-        return { session: session.id, remaining: data.remaining, model: data.model, available: session.available };
+        return { session: session.id, remaining: data.remaining, model: data.model, available: session.available, screenshotAvailable: session.screenshotAvailable };
       }
       if (!validCount(data.billed) || typeof data.content !== "string") return { error: "failed" };
       session.remaining = data.remaining;

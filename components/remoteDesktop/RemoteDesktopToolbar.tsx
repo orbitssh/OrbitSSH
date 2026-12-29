@@ -2043,7 +2043,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   onClick={onAskAiFull ?? onOpenAiChat}
                   aria-label={tr(t, 'ai.vision.askAi', 'Ask AI')}
                 >
-                  <span>{compactLabels ? 'AI' : 'OrbitSSH'}</span>
+                  <span>Ai</span>
                   {aiReadBlocked && (
                     <ShieldOff size={11} className="text-amber-500" aria-label={tr(t, 'ai.vision.privacyLockOn', 'AI screen reading blocked')} />
                   )}

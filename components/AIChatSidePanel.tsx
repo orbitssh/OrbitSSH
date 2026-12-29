@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Loader2 } from 'lucide-react';
+import { useOrbitComposer } from '../application/state/useOrbitAI';
+import { orbitTurnError, sendOrbitTurn } from '../application/state/orbitChatTurn';
 import { useI18n } from '../application/i18n/I18nProvider';
 import { useWindowControls } from '../application/state/useWindowControls';
 import type {
@@ -352,7 +354,6 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
   isVisible = true,
   notes = [],
   hosts = [],
-  snippets = [],
   onOpenVaultNote,
   onOpenVaultHost,
   onOpenVaultSnippet,
@@ -516,6 +517,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
   const isStreaming = activeSessionId ? streamingSessionIds.has(activeSessionId) : false;
   const isSteering = activeSessionId != null && steeringSessionId === activeSessionId;
   const currentAgentId = activeSession?.agentId ?? currentDraft?.agentId ?? defaultAgentId;
+  const orbit = useOrbitComposer(scopeKey, currentAgentId === 'catty' && !pluginContext);
   const inputValue = pendingComposerTextRef.current ?? currentDraft?.text ?? '';
   const files = currentDraft?.attachments ?? [];
   const panelViewRef = useRef(normalizedPanelView);
@@ -1811,6 +1813,18 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
     const selectedSkillSlugs = useDraftAttachments ? draft?.selectedUserSkillSlugs ?? [] : [];
     const modelPrompt = buildPromptWithTerminalSelectionAttachments(trimmed, attachments);
     const modelAttachments = attachments.filter((attachment) => !isInlineTextAttachment(attachment));
+    if (orbit.connected && !orbit.active && !pluginContext && sendAgentId === 'catty' && !effectiveActiveProvider) {
+      toast.warning(t('orbitAI.options'));
+      return;
+    }
+    const cloudQuota = orbit.active && sendAgentId === 'catty' ? orbit.quota : undefined;
+    if (orbit.active) {
+      const issue = orbitTurnError(cloudQuota, modelPrompt, attachments, selectedSkillSlugs);
+      if (issue || !cloudQuota) {
+        toast.warning(t('orbitAI.' + (issue || 'unavailable')));
+        return;
+      }
+    }
     const isDraftMode = currentPanelView.mode === 'draft';
 
     if (useDraftAttachments) flushDraftText();
@@ -1924,6 +1938,44 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
 
       const sendActiveProvider = isExternalAgent ? activeProvider : effectiveActiveProvider;
       const sendActiveModelId = isExternalAgent ? activeModelId : effectiveActiveModelId;
+
+      if (cloudQuota) {
+        // A paid chat is one explicit turn, without agent tools, history or title requests.
+        addMessageToSession(sessionId, {
+          id: generateId(), role: 'user', content: trimmed, timestamp: Date.now(),
+          ...(attachments.length ? { attachments } : {}),
+        });
+        if (useDraftAttachments) clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+        showScopeSessionView(sessionId);
+        setActiveSessionId(sessionId);
+        if (isDraftMode) updateSessionTitle(sessionId, buildFallbackTitle(titleText), 'automatic');
+        const id = generateId();
+        const controller = new AbortController();
+        abortControllersRef.current.set(sessionId, controller);
+        setStreamingForScope(sessionId, true);
+        addMessageToSession(sessionId, {
+          id, role: 'assistant', content: '', executionStatus: 'running', statusText: t('orbitAI.wait'),
+          model: cloudQuota.model, timestamp: Date.now(),
+        });
+        try {
+          const result = await sendOrbitTurn(cloudQuota, modelPrompt, attachments, controller.signal);
+          const failure = 'error' in result ? result.error : 'failed';
+          const cancelled = controller.signal.aborted || failure === 'cancelled';
+          updateMessageById(sessionId, id, msg => ({
+            ...msg, statusText: '',
+            ...(cancelled ? { executionStatus:'cancelled', content:t('orbitAI.cancelled') }
+              : 'content' in result ? { executionStatus:'completed', content:result.content, model:result.model }
+              : { executionStatus:'failed', content:t(failure === 'privacy' ? 'ai.privacy.requestFailed' : 'orbitAI.' + failure) }),
+          }));
+        } finally {
+          if (abortControllersRef.current.get(sessionId) === controller) {
+            abortControllersRef.current.delete(sessionId);
+            setStreamingForScope(sessionId, false);
+          }
+          void orbit.refresh();
+        }
+        return;
+      }
 
       if (!isExternalAgent && !sendActiveProvider) {
         addMessageToSession(sessionId, {
@@ -2055,7 +2107,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       }
     }
   }, [
-    validateNoteMentions, loadCodexConfigModel,
+    validateNoteMentions, loadCodexConfigModel, orbit,
     isStreaming, isUndoingLastTurn, activeProvider, effectiveActiveProvider, effectiveActiveModelId, selectedCattyThinking, scopeKey, currentAgentId,
     activeModelId, externalAgents,
     createSession, addMessageToSession, updateMessageById, updateLastMessage, updateSessionTitle,
@@ -2395,8 +2447,6 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       {
         type: scopeType,
         targetId: scopeTargetId,
-        label: '',
-        hostIds: destinationHostIds,
       },
       workspaces,
       onSetWorkspaceAnchorChat,
@@ -2591,12 +2641,12 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
     const trimmedPrompt = pendingPluginPrompt.prompt.trim();
     if (!trimmedPrompt) return;
     setShowHistory(false);
-    if (pendingPluginPrompt.autoSend && !isStreaming) {
+    if (pendingPluginPrompt.autoSend && !isStreaming && !orbit.active) {
       void handleSend(trimmedPrompt);
     } else {
       setInputValue(trimmedPrompt);
     }
-  }, [handleSend, isStreaming, onPendingPluginPromptConsumed, pendingPluginPrompt, setInputValue]);
+  }, [handleSend, isStreaming, orbit.active, onPendingPluginPromptConsumed, pendingPluginPrompt, setInputValue]);
 
   // Hidden retained panels keep the composer mounted (parent is `hidden` +
   // inert) so reopen does not remount ChatInput. Skip the message list.
@@ -2609,6 +2659,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
         inert={isVisible ? undefined : true}
       >
       <AIChatPanelContent
+        orbit={orbit}
         parked={!isVisible}
         sending={isSending || isUndoingLastTurn}
         t={t}
@@ -2717,7 +2768,6 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
         setGlobalPermissionMode={setGlobalPermissionMode}
         notes={notes}
         hosts={hosts}
-        snippets={snippets}
         onOpenVaultNote={onOpenVaultNote}
         onOpenVaultHost={onOpenVaultHost}
         onOpenVaultSnippet={onOpenVaultSnippet}

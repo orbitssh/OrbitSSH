@@ -82,3 +82,30 @@ export function useOrbitAI(loadQuota: ReturnType<typeof useOrbitAIAccount>['load
   }
   return { quota, answer, error, sending, loading, refresh, send, cancel };
 }
+
+// Opt-in per visible conversation scope. An account change invalidates the selection.
+export function useOrbitComposer(scope: string, eligible: boolean) {
+  const { connection, revision, loadQuota } = useOrbitAIAccount();
+  const [selected, setSelected] = useState<{scope:string;revision:number}>();
+  const active = !!connection && eligible && selected?.scope === scope && selected.revision === revision;
+  const [state, setState] = useState<{revision:number; quota?:OrbitQuota; error?:OrbitAIError}>();
+  const latest = useRef(0);
+  const refresh = useCallback(async () => {
+    const seq = ++latest.current;
+    const result = await loadQuota();
+    if (seq !== latest.current || !result) return;
+    setState('session' in result ? {revision, quota:result}
+      : {revision, error:'error' in result ? result.error : 'failed'});
+  }, [loadQuota, revision]);
+  useEffect(() => {
+    if (!active) { setState(undefined); return; }
+    void refresh();
+    return () => { latest.current++; };
+  }, [active, refresh]);
+  const quota = active && state?.revision === revision ? state.quota : undefined;
+  const error = active && state?.revision === revision ? state.error : undefined;
+  return {
+    connected: !!connection, active, quota, error, refresh,
+    toggle: () => setSelected(active ? undefined : {scope,revision}),
+  };
+}

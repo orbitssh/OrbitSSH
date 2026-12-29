@@ -134,3 +134,26 @@ test('policy change during response prevents an old map from being restored or r
   const { session } = await svc.run(1, quota);
   assert.deepEqual(await svc.run(1, { ...question, session, text: 'host 192.0.2.8' }), { error: 'privacy' });
 });
+
+test('screenshot requires provider support and privacy off, sends only inline PNG and this turn', async () => {
+  const privacy = createAiPrivacyService();
+  let enabled = false;
+  const posts = [];
+  const svc = createOrbitAI(async (_, o) => {
+    if (o.method === 'GET') return Response.json({...balance,screenshotAvailable:enabled});
+    posts.push(JSON.parse(o.body));
+    return Response.json(answer);
+  }, privacy);
+  const {session} = await svc.run(1, quota);
+  const input = {...question,session,imagePng:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=',history:'private'};
+  assert.equal((await svc.run(1,input)).error,'imageUnsupported');
+  enabled=true;
+  await svc.run(1, quota);
+  assert.equal((await svc.run(1,{...input,imagePng:'https://example.invalid/'})).error,'imageUnsupported');
+  privacy.configure({enabled:true});
+  assert.equal((await svc.run(1,input)).error,'imagePrivacy');
+  assert.equal(posts.length,0);
+  privacy.configure({enabled:false});
+  assert.deepEqual(await svc.run(1,{...input,id:'b'}),answer);
+  assert.deepEqual(posts,[{purpose:'chat',messages:[{role:'user',content:'hello'}],imagePng:input.imagePng}]);
+});

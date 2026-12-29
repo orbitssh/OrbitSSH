@@ -10,6 +10,7 @@ import type { UserSkillOption } from './ai/userSkillsState';
 import type { AIQuickMessage } from '../infrastructure/ai/quickMessages';
 import { Button } from './ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
+import type { useOrbitComposer } from '../application/state/useOrbitAI';
 import { OrbitAIChat } from './ai/OrbitAI';
 import AgentSelector from './ai/AgentSelector';
 import ChatInput from './ai/ChatInput';
@@ -35,6 +36,7 @@ type TerminalSessionSummary = {
 };
 
 interface AIChatPanelContentProps {
+  orbit: ReturnType<typeof useOrbitComposer>;
   t: Translate;
   currentAgentId: string;
   externalAgents: ExternalAgentConfig[];
@@ -238,6 +240,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
   onOpenVaultNote,
   onOpenVaultHost,
   onOpenVaultSection,
+  orbit,
   parked = false,
   sending = false,
   pluginContext = null,
@@ -287,7 +290,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
 
   return (
     <div className="flex flex-col h-full bg-background" data-section="ai-chat-panel">
-      {!parked && <OrbitAIChat files={files} />}
+      {!parked && (currentAgentId !== 'catty' || !orbit.connected || pluginContext) && <OrbitAIChat files={files} />}
       {/* ── Header ── */}
       {!hideHeader && (
         <React.Profiler {...getAIPanelProfilerProps('AIChatPanel.Header')}>
@@ -531,7 +534,27 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
           {!hideInput && (
             <React.Profiler {...getAIPanelProfilerProps('AIChatPanel.Input')}>
               <div>
-                {!parked && !sending && currentAgentId === 'catty'
+                {!parked && currentAgentId === 'catty' && orbit.connected && !pluginContext && (
+                  <div data-orbit-composer="" className="mx-3 mb-1.5 space-y-1 text-xs text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      {!orbit.active && !effectiveActiveProvider && <>
+                        <span className="basis-full">{t('orbitAI.options')}</span>
+                        <Button type="button" size="sm" variant="ghost" onClick={handleOpenSettings}>{t('common.settings')}</Button>
+                      </>}
+                      {orbit.active && <span role="status" className="min-w-0 break-words">
+                        {orbit.error ? t('orbitAI.' + orbit.error) : !orbit.quota ? t('orbitAI.loadingBalance')
+                          : !orbit.quota.available ? t('orbitAI.unavailable')
+                          : orbit.quota.remaining ? t('orbitAI.balance') + ' ' + orbit.quota.remaining.toLocaleString()
+                          : t('orbitAI.empty')}
+                      </span>}
+                      <Button type="button" size="sm" variant={orbit.active || effectiveActiveProvider ? "outline" : "default"} className="ml-auto"
+                        disabled={sending || isStreaming} aria-pressed={orbit.active} data-orbit-toggle=""
+                        onClick={orbit.toggle}>{t(orbit.active ? 'orbitAI.leave' : 'orbitAI.choose')}</Button>
+                    </div>
+                    {orbit.active && <p>{t('orbitAI.inlineNote')}</p>}
+                  </div>
+                )}
+                {!parked && !sending && !orbit.active && (!orbit.connected || effectiveActiveProvider || pluginContext) && currentAgentId === 'catty'
                   && (!effectiveActiveProvider || !effectiveActiveModelId?.trim()) && (
                   <div className="mx-3 mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs text-muted-foreground">
                     <p role="status">{t(effectiveActiveProvider ? 'ai.chat.noProviderModel' : 'ai.chat.providerSetupHint')}</p>
@@ -587,6 +610,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                 ) : null}
                 <ChatInput
                   parked={parked}
+                  placeholder={orbit.active ? t('orbitAI.ask') : undefined}
                   value={inputValue}
                   valueRevision={inputValueRevision}
                   onChange={setInputValue}
@@ -597,18 +621,18 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                   onRenameSession={onRenameActiveChat}
                   onListChats={onListChats}
                   onRebindChat={onRebindChat}
-                  canCompact={canCompact}
+                  canCompact={canCompact && !orbit.active}
                   onSteer={handleSteer}
                   onStop={handleStop}
                   isStreaming={isStreaming}
                   canSteer={canSteer}
                   isSteering={isSteering}
                   lockTurnConfiguration={lockTurnConfiguration}
-                  disabled={!canSendCurrentAgent}
-                  providerName={providerDisplayName}
-                  modelName={modelDisplayName}
+                  disabled={!canSendCurrentAgent || (orbit.active && !orbit.quota)}
+                  providerName={orbit.active ? undefined : providerDisplayName}
+                  modelName={orbit.active ? orbit.quota?.model || 'Ai' : modelDisplayName}
                   agentName={currentAgentId === 'catty' ? t('ai.defaultAgent.catty') : externalAgents.find(a => a.id === currentAgentId)?.name}
-                  modelPresets={agentModelPresets}
+                  modelPresets={orbit.active ? [] : agentModelPresets}
                   modelCatalogLoading={modelCatalogLoading}
                   modelCatalogSource={modelCatalogSource}
                   modelCatalogFetchedAt={modelCatalogFetchedAt}
@@ -616,11 +640,11 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                   onRefreshModelCatalog={handleModelCatalogRetry}
                   onModelPickerOpen={handleModelPickerOpen}
                   allowCustomModelEntry={allowCustomModelEntry}
-                  selectedModelId={selectedAgentModel}
-                  onModelSelect={handleAgentModelSelect}
-                  providerSwitcher={providerSwitcher}
+                  selectedModelId={orbit.active ? orbit.quota?.model : selectedAgentModel}
+                  onModelSelect={orbit.active ? undefined : handleAgentModelSelect}
+                  providerSwitcher={orbit.active ? undefined : providerSwitcher}
                   pickerScope={currentAgentId}
-                  thinkingLevel={currentAgentId === 'catty' ? selectedCattyThinking : undefined}
+                  thinkingLevel={!orbit.active && currentAgentId === 'catty' ? selectedCattyThinking : undefined}
                   onThinkingLevelChange={currentAgentId === 'catty' ? handleCattyThinkingSelect : undefined}
                   files={files}
                   onAddFiles={addFiles}
@@ -633,9 +657,9 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                   quickMessages={quickMessages}
                   onAddUserSkill={addSelectedUserSkill}
                   onRemoveUserSkill={removeSelectedUserSkill}
-                  permissionMode={globalPermissionMode}
+                  permissionMode={orbit.active ? undefined : globalPermissionMode}
                   onPermissionModeChange={setGlobalPermissionMode}
-                  contextUsage={contextUsage}
+                  contextUsage={orbit.active ? undefined : contextUsage}
                 />
               </div>
             </React.Profiler>
