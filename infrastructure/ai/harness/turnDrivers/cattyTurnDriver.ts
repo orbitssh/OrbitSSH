@@ -29,7 +29,8 @@ import {
 import { createInitialCattyRuntimeContext } from '../cattyRuntimeContext';
 import { prepareStepContext, extractLatestUserGoal } from '../contextManager';
 import { SYNTHETIC_REMOTE_SCREEN_MARKER } from '../staleContextPruner';
-import { resolveModelVisionSupport } from '../../visionCapability';
+import { providerVision, rememberProviderRejection } from '../../visionPolicy';
+import { isVisionUnsupportedProviderError } from '../../visionCapability';
 import {
   compactCattyMessages,
   prepareCattyMessagesForStream,
@@ -222,10 +223,9 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
     providerStyle === 'anthropic'
     || providerStyle === 'google'
     || (providerStyle === 'openai' && openAIApi === 'responses');
-  const modelVisionSupport = resolveModelVisionSupport({
-    providerId: context.activeProvider?.providerId,
-    modelId: activeModelId,
-  });
+  const modelVisionSupport = context.activeProvider
+    ? providerVision(context.activeProvider, activeModelId)
+    : 'unknown';
 
   const toolOutputMaxChars = normalizeAiToolOutputMaxChars(context.toolOutputMaxChars);
   const resolvedWindow = resolveContextWindowWithSource({
@@ -831,6 +831,17 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
       }
     }
   } catch (err) {
+    if (!signal.aborted && !context.delegated && context.activeProvider
+        && attachments?.some(a => a.mediaType.startsWith('image/')) && isVisionUnsupportedProviderError(err)) {
+      rememberProviderRejection(context.activeProvider, activeModelId);
+      const warning = ui.translate?.('ai.vision.unsupportedModelWarning') ?? 'Model {model} does not support images.';
+      ui.updateLastMessage(sessionId, msg => ({
+        ...msg, statusText: '', executionStatus: 'failed',
+        content: warning.replace('{model}', activeModelId),
+      }));
+      context.onImageRejected?.();
+      return;
+    }
     if (context.delegated && signal.aborted) return;
     if (context.delegated) console.error('[Plugin Agent] Turn unavailable');
     else console.error('[OrbitSSH] streamText error:', err);

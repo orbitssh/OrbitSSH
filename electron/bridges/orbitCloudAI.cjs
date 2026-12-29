@@ -86,6 +86,10 @@ function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacy
       });
       if (sessions.get(sender) !== session || session.pending?.signal.aborted) return { error: "cancelled" };
       if (!response.ok) {
+        if (response.status === 422 && payload?.imagePng) {
+          const reason = await response.json().catch(() => null);
+          if (reason?.code === "AI_IMAGE_UNSUPPORTED") return { error: "visionDenied" };
+        }
         if (response.status === 401) clear(sender);
         if (response.status === 402) session.remaining = 0;
         return { error: ({401:"login",402:"empty",413:"invalid",422:"imageUnsupported",429:"busy",503:"unavailable"})[response.status] || "failed" };
@@ -98,7 +102,8 @@ function createOrbitAI(fetchCloud, privacyService = require("../shared/aiPrivacy
         session.available = data.builtinAvailable === true;
         session.screenshotAvailable = data.screenshotAvailable === true;
         session.remaining = data.remaining;
-        return { session: session.id, remaining: data.remaining, model: data.model, available: session.available, screenshotAvailable: session.screenshotAvailable };
+        return { session: session.id, remaining: data.remaining, model: data.model, available: session.available, screenshotAvailable: session.screenshotAvailable,
+          ...(typeof data.screenshotProfile === "string" && data.screenshotProfile.length <= 64 ? { screenshotProfile: data.screenshotProfile } : {}) };
       }
       if (!validCount(data.billed) || typeof data.content !== "string") return { error: "failed" };
       session.remaining = data.remaining;

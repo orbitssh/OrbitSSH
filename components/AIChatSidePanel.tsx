@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Loader2 } from 'lucide-react';
 import { useOrbitComposer } from '../application/state/useOrbitAI';
+import { providerVision } from '../infrastructure/ai/visionPolicy';
 import { orbitTurnError, sendOrbitTurn } from '../application/state/orbitChatTurn';
 import { useI18n } from '../application/i18n/I18nProvider';
 import { useWindowControls } from '../application/state/useWindowControls';
@@ -1817,11 +1818,20 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       toast.warning(t('orbitAI.options'));
       return;
     }
+    const visionWarning = (model: string) => t('ai.vision.unsupportedModelWarning').replace('{model}', model);
+    if (hasImageAttachments && !orbit.active && sendAgentId === 'catty' && effectiveActiveProvider) {
+      const model = effectiveActiveModelId || effectiveActiveProvider.defaultModel || '';
+      if (providerVision(effectiveActiveProvider, model) === 'no') {
+        toast.warning(visionWarning(model));
+        return;
+      }
+    }
     const cloudQuota = orbit.active && sendAgentId === 'catty' ? orbit.quota : undefined;
     if (orbit.active) {
       const issue = orbitTurnError(cloudQuota, modelPrompt, attachments, selectedSkillSlugs);
       if (issue || !cloudQuota) {
-        toast.warning(t('orbitAI.' + (issue || 'unavailable')));
+        toast.warning(issue === 'visionDenied' && cloudQuota
+          ? visionWarning(cloudQuota.model) : t('orbitAI.' + (issue || 'unavailable')));
         return;
       }
     }
@@ -1939,6 +1949,16 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       const sendActiveProvider = isExternalAgent ? activeProvider : effectiveActiveProvider;
       const sendActiveModelId = isExternalAgent ? activeModelId : effectiveActiveModelId;
 
+      let imageRejected = false;
+      const restoreImageDraft = () => {
+        imageRejected = true;
+        if (!useDraftAttachments || !draft || isSendStale() || pendingComposerTextRef.current) return;
+        const view = panelViewRef.current;
+        if (view.mode === 'session' && view.sessionId !== sessionId) return;
+        updateScopeDraft(sendAgentId, current => current.text || current.attachments.length
+          || current.selectedUserSkillSlugs?.length || current.agentId !== sendAgentId
+          ? current : { ...draft, updatedAt: Date.now() });
+      };
       if (cloudQuota) {
         // A paid chat is one explicit turn, without agent tools, history or title requests.
         addMessageToSession(sessionId, {
@@ -1961,11 +1981,15 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
           const result = await sendOrbitTurn(cloudQuota, modelPrompt, attachments, controller.signal);
           const failure = 'error' in result ? result.error : 'failed';
           const cancelled = controller.signal.aborted || failure === 'cancelled';
+          if (!cancelled && hasImageAttachments && ['visionDenied', 'imageUnsupported', 'imagePrivacy'].includes(failure)) {
+            restoreImageDraft();
+          }
           updateMessageById(sessionId, id, msg => ({
             ...msg, statusText: '',
             ...(cancelled ? { executionStatus:'cancelled', content:t('orbitAI.cancelled') }
               : 'content' in result ? { executionStatus:'completed', content:result.content, model:result.model }
-              : { executionStatus:'failed', content:t(failure === 'privacy' ? 'ai.privacy.requestFailed' : 'orbitAI.' + failure) }),
+              : { executionStatus:'failed', content:failure === 'visionDenied' ? visionWarning(cloudQuota.model)
+                : t(failure === 'privacy' ? 'ai.privacy.requestFailed' : 'orbitAI.' + failure) }),
           }));
         } finally {
           if (abortControllersRef.current.get(sessionId) === controller) {
@@ -2068,6 +2092,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
           label: scopeLabel,
         } as const;
         await sendToCattyAgent(sessionId, sendScopeKey, modelPrompt, abortController, currentSession ?? undefined, assistantMsgId, {
+          onImageRejected: restoreImageDraft,
           activeProvider: sendActiveProvider,
           activeModelId: sendActiveModelId,
           reasoningEffort: selectedCattyThinking,
@@ -2089,6 +2114,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
           pluginContext,
         }, modelAttachments.length > 0 ? modelAttachments : undefined);
       }
+      if (imageRejected) return;
       // Single title-generation trigger for both agent branches. Pass the
       // signal explicitly: sendToCattyAgent's finally removes its controller.
       if (autoTitleSession) {
@@ -2107,7 +2133,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       }
     }
   }, [
-    validateNoteMentions, loadCodexConfigModel, orbit,
+    validateNoteMentions, loadCodexConfigModel, orbit, updateScopeDraft,
     isStreaming, isUndoingLastTurn, activeProvider, effectiveActiveProvider, effectiveActiveModelId, selectedCattyThinking, scopeKey, currentAgentId,
     activeModelId, externalAgents,
     createSession, addMessageToSession, updateMessageById, updateLastMessage, updateSessionTitle,

@@ -899,7 +899,7 @@ export const zhCNVaultMessages: Messages = {
   "orbitAI.options": "可使用内置额度，或在设置中添加自己的模型。",
   "orbitAI.leave": "退出云额度",
   "orbitAI.inlineNote": "只发送本次问题和附加的文字选区或单张截图，不会执行终端命令。",
-  "orbitAI.imageUnsupported": "请使用支持图片的模型，每次仅附一张 PNG、JPEG 或 WebP 图片。",
+  "orbitAI.imageUnsupported": "每次可附一张 PNG、JPEG 或 WebP 图片。请检查图片格式和大小。",
   "orbitAI.imagePrivacy": "隐私过滤已开启，截图未发送。可复制需要翻译的文字。",
   "orbitAI.unsupportedContext": "云额度仅支持文字、终端选区和一张图片。请移除其他文件或技能。",
   'orbitAI.accountCredits': "使用 Orbit Cloud 账号的额度。",

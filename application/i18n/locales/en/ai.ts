@@ -1051,7 +1051,7 @@ export const enAiMessages: Messages = {
   "ai.vision.quickPrompt.explainError": "Explain current error",
   "ai.vision.quickPrompt.diagnoseUi": "Diagnose UI issue",
   "ai.vision.quickPrompt.summarizeScreen": "Summarize screen",
-  "ai.vision.unsupportedModelWarning": "Current model ({model}) does not support image input. Switch to a vision-capable model to read remote screens.",
+  "ai.vision.unsupportedModelWarning": "The current model ({model}) does not accept images. Switch models or remove the image to send text.",
   "ai.vision.switchModel": "Switch model",
   "ai.vision.modelSupportsVision": "Supports image input",
   "ai.vision.snip.hint": "Drag to select a region · Esc to cancel",

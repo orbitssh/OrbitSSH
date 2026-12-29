@@ -1,5 +1,6 @@
 import { streamText, isStepCount, type ModelMessage } from 'ai';
 import type { LanguageModelV4 } from '@ai-sdk/provider';
+import { isVisionUnsupportedProviderError } from '../../visionCapability';
 import { classifyError, isInvalidAnthropicThinkingSignatureError, isRequestTooLargeError } from '../../errorClassifier';
 import { isSdkStreamStateError } from '../../shared/streamStateErrors';
 import {
@@ -185,6 +186,8 @@ export async function processCattyStream(input: ProcessCattyStreamInput): Promis
   const stopAtIterationLimit = isStepCount(maxIterations);
   const result = streamText<CattyToolsBundle['tools'], CattyRuntimeContext>({
     model,
+    // The stream reader below handles errors. The SDK default logs request bodies.
+    onError: () => {},
     messages: promptCache.prepareMessages(sdkMessages),
     instructions: promptCache.instructions,
     tools,
@@ -695,6 +698,11 @@ export async function processCattyStream(input: ProcessCattyStreamInput): Promis
             if (runtimeContext.delegated) console.warn('[Plugin Agent] SDK stream state unavailable');
             else console.warn('[OrbitSSH] suppressed SDK stream state error:', typedChunk.error);
             break;
+          }
+          if (isVisionUnsupportedProviderError(typedChunk.error)) {
+            cancelPendingFlush();
+            flushPending();
+            throw typedChunk.error;
           }
           if (isRequestTooLargeError(typedChunk.error)) {
             cancelPendingFlush();

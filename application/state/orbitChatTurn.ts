@@ -1,5 +1,6 @@
 import type { OrbitAIError, OrbitAIResponse, OrbitQuota } from '../../domain/orbitAI';
 import type { ChatMessageAttachment } from '../../infrastructure/ai/types';
+import { orbitVision, rememberOrbitRejection } from '../../infrastructure/ai/visionPolicy';
 import { requestOrbitAI } from '../../infrastructure/services/orbitAI';
 
 // Re-encode in a local canvas. No remote URLs, file paths, extra frames or metadata.
@@ -32,7 +33,8 @@ export function orbitTurnError(
   if (!quota.remaining) return 'empty';
   if (skills.length || files.some(f => !f.terminalSelection && !f.mediaType.startsWith('image/'))) return 'unsupportedContext';
   const images = files.filter(f => f.mediaType.startsWith('image/'));
-  if (images.length > 1 || (images.length && !quota.screenshotAvailable)) return 'imageUnsupported';
+  if (images.length && orbitVision(quota) === 'no') return 'visionDenied';
+  if (images.length > 1) return 'imageUnsupported';
   if (!text.trim() || text.length > 32000) return 'invalid';
 }
 
@@ -53,7 +55,11 @@ export async function sendOrbitTurn(
   const stop = () => { void request({ kind:'cancel', ...ids }); };
   signal.addEventListener('abort', stop, { once:true });
   try {
-    return await request({ kind:'chat', ...ids, text, imagePng, explain:false, locale:'en' });
+    const reply = await request({ kind:'chat', ...ids, text, imagePng, explain:false, locale:'en' });
+    if (!signal.aborted && imagePng && 'error' in reply && reply.error === 'visionDenied') {
+      rememberOrbitRejection(quota);
+    }
+    return reply;
   } finally {
     signal.removeEventListener('abort', stop);
   }

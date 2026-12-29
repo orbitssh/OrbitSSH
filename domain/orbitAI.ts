@@ -1,5 +1,5 @@
-export type OrbitAIError = 'login' | 'empty' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'privacy' | 'imageUnsupported' | 'imagePrivacy' | 'unsupportedContext';
-export type OrbitQuota = { session: string; model: string; remaining: number; available: boolean; screenshotAvailable?: boolean };
+export type OrbitAIError = 'login' | 'empty' | 'busy' | 'invalid' | 'failed' | 'cancelled' | 'unavailable' | 'privacy' | 'visionDenied' | 'imageUnsupported' | 'imagePrivacy' | 'unsupportedContext';
+export type OrbitQuota = { session: string; model: string; remaining: number; available: boolean; screenshotAvailable?: boolean; screenshotProfile?: string };
 export type OrbitAnswer = { content: string; model: string; billed: number; remaining: number };
 export type OrbitAIRequest =
   | { kind: 'quota'; token: string }

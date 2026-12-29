@@ -1050,7 +1050,7 @@ export const ruAiMessages: Messages = {
   "ai.vision.quickPrompt.explainError": "Объяснить текущую ошибку",
   "ai.vision.quickPrompt.diagnoseUi": "Диагностировать проблему интерфейса",
   "ai.vision.quickPrompt.summarizeScreen": "Кратко описать экран",
-  "ai.vision.unsupportedModelWarning": "Текущая модель ({model}) не поддерживает изображения. Переключитесь на модель с поддержкой зрения для просмотра удалённого экрана.",
+  "ai.vision.unsupportedModelWarning": "Модель {model} не принимает изображения. Смените модель или удалите изображение и отправьте текст.",
   "ai.vision.switchModel": "Сменить модель",
   "ai.vision.modelSupportsVision": "Поддерживает изображения",
   "ai.vision.snip.hint": "Выделите область мышью · Esc для отмены",

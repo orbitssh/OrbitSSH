@@ -22,7 +22,7 @@ test('cloud chat does not need a third-party provider and sends only the current
 });
 
 test('older servers, extra attachments, zero credit and skills fail before sending', () => {
-  assert.equal(orbitTurnError({...quota,screenshotAvailable:undefined},'x',[image],[]),'imageUnsupported');
+  assert.equal(orbitTurnError({...quota,screenshotAvailable:undefined},'x',[image],[]),'visionDenied');
   assert.equal(orbitTurnError(quota,'x',[image,image],[]),'imageUnsupported');
   assert.equal(orbitTurnError(quota,'x',[{...image,mediaType:'text/plain'}],[]),'unsupportedContext');
   assert.equal(orbitTurnError({...quota,remaining:0},'x',[],[]),'empty');
@@ -48,4 +48,16 @@ test('stop cancels only the current paid message, never posts after cancellation
   const other=new AbortController();
   await sendOrbitTurn(quota,'x',[image],other.signal,request,async()=>{other.abort();return 'image';});
   assert.equal(calls.length,2);
+});
+
+test('a rejected screenshot blocks repeated uploads but permits text and a changed cloud config', async () => {
+  const q = { ...quota, screenshotProfile: 'custom' };
+  let calls = 0;
+  const send = () => sendOrbitTurn(q, 'read', [image], new AbortController().signal,
+    async () => { calls++; return { error:'visionDenied' }; }, async () => 'png');
+  assert.deepEqual(await send(), {error:'visionDenied'});
+  assert.deepEqual(await send(), {error:'visionDenied'});
+  assert.equal(calls, 1);
+  assert.equal(orbitTurnError(q, 'read', [], []), undefined);
+  assert.equal(orbitTurnError({...q,screenshotProfile:'new'}, 'read', [image], []), undefined);
 });

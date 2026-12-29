@@ -118,6 +118,7 @@ export interface SendToCattyContext {
   terminalSessions: TerminalSessionInfo[];
   webSearchConfig?: WebSearchConfig | null;
   getExecutorContext?: () => ExecutorContext;
+  onImageRejected?: () => void;
   autoTitleSession: (sessionId: string, text: string) => void;
   titleText?: string;
   selectedUserSkillSlugs?: string[];

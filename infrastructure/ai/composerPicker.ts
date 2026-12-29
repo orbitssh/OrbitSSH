@@ -167,6 +167,7 @@ export function mergeComposerModels(
       if (!id) continue;
       const existing = byId.get(id);
       const contextWindow = existing?.contextWindow ?? model.contextWindow;
+      const supportsVision = model.supportsVision ?? existing?.supportsVision;
       const maxContextWindow = existing?.maxContextWindow ?? model.maxContextWindow;
       byId.set(id, {
         id,
@@ -175,6 +176,7 @@ export function mergeComposerModels(
           ? { description: existing?.description || model.description }
           : {}),
         ...(contextWindow != null ? { contextWindow } : {}),
+        ...(supportsVision != null ? { supportsVision } : {}),
         ...(maxContextWindow != null ? { maxContextWindow } : {}),
       });
     }

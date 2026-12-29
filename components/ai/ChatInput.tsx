@@ -75,7 +75,9 @@ import {
   resolveVisibleChatInputHeight,
   resolveVisibleChatInputMaxHeight,
 } from './chatInputResize';
-import { resolveModelVisionSupport } from '../../infrastructure/ai/visionCapability';
+import { subscribeProviderCatalog } from '../../infrastructure/ai/cattyProviderModels';
+import { providerVision } from '../../infrastructure/ai/visionPolicy';
+import { resolveModelVisionSupport, type VisionSupport } from '../../infrastructure/ai/visionCapability';
 import {
   isRemoteDesktopScreenshotFile,
   REMOTE_DESKTOP_QUICK_PROMPTS,
@@ -229,6 +231,7 @@ interface ChatInputProps {
   disabled?: boolean;
   providerName?: string;
   modelName?: string;
+  visionSupport?: VisionSupport;
   agentName?: string;
   placeholder?: string;
   /** Available model presets for the current agent */
@@ -326,6 +329,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
   disabled = false,
   providerName,
   modelName,
+  visionSupport,
   agentName,
   placeholder,
   modelPresets = [],
@@ -1166,13 +1170,10 @@ const ChatInput: React.FC<ChatInputProps> = ({
     return protocol === 'vnc' || protocol === 'rdp';
   });
   const hasVisionContext = hasImageAttachment || isRemoteDesktopContext || hasRemoteDesktopHostInScope;
-  const activeModelVisionSupport = useMemo(
-    () => resolveModelVisionSupport({
-      providerId: activeVisionProviderId,
-      modelId: activeVisionModelId,
-    }),
-    [activeVisionProviderId, activeVisionModelId],
-  );
+  const readVisionSupport = () => visionSupport ?? (selectedSwitcherProvider
+    ? providerVision(selectedSwitcherProvider, activeVisionModelId || '')
+    : resolveModelVisionSupport({ providerId: activeVisionProviderId, modelId: activeVisionModelId }));
+  const activeModelVisionSupport = useSyncExternalStore(subscribeProviderCatalog, readVisionSupport, readVisionSupport);
   const showVisionWarningBanner = hasVisionContext && activeModelVisionSupport === 'no';
   const showQuickPromptChips = (showRemoteScreenQuickPrompts ?? hasRemoteScreenAttachment)
     && !isStreaming
@@ -1758,6 +1759,9 @@ const ChatInput: React.FC<ChatInputProps> = ({
                 <Cpu size={11} className="text-muted-foreground/64" />
               )}
               <span className={`truncate min-w-0 ${modelChipMaxWidth}`} title={modelLabel}>{modelLabel}</span>
+              {activeModelVisionSupport === 'yes' && (
+                <ImageIcon size={12} className="shrink-0" aria-label={t('ai.vision.modelSupportsVision')} />
+              )}
               {hasModelPicker && <ChevronDown size={9} className="text-muted-foreground/50" />}
             </button>
             {contextUsage && (
@@ -1984,7 +1988,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
               hasTextStore={hasTextStore}
               hasTerminalSelectionAttachment={hasTerminalSelectionAttachment}
               composerDisabled={composerDisabled}
-              disabled={disabled}
+              disabled={disabled || (!isStreaming && hasImageAttachment && activeModelVisionSupport === 'no' && (hasProviderSwitcher || visionSupport != null))}
               isStreaming={isStreaming}
               canSteer={canSteer}
               isSteering={isSteering}
@@ -2032,6 +2036,7 @@ function chatInputPropsAreEqual(prev: ChatInputProps, next: ChatInputProps): boo
     && prev.disabled === next.disabled
     && prev.providerName === next.providerName
     && prev.modelName === next.modelName
+    && prev.visionSupport === next.visionSupport
     && prev.agentName === next.agentName
     && prev.placeholder === next.placeholder
     && prev.modelPresets === next.modelPresets

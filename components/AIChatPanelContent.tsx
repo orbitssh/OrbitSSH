@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/tooltip';
 import type { useOrbitComposer } from '../application/state/useOrbitAI';
 import { OrbitAIChat } from './ai/OrbitAI';
 import AgentSelector from './ai/AgentSelector';
+import { orbitVision } from '../infrastructure/ai/visionPolicy';
 import ChatInput from './ai/ChatInput';
 import ChatMessageList from './ai/ChatMessageList';
 import ConversationExport from './ai/ConversationExport';
@@ -630,6 +631,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                   lockTurnConfiguration={lockTurnConfiguration}
                   disabled={!canSendCurrentAgent || (orbit.active && !orbit.quota)}
                   providerName={orbit.active ? undefined : providerDisplayName}
+                  visionSupport={orbit.active ? orbitVision(orbit.quota) : undefined}
                   modelName={orbit.active ? orbit.quota?.model || 'Ai' : modelDisplayName}
                   agentName={currentAgentId === 'catty' ? t('ai.defaultAgent.catty') : externalAgents.find(a => a.id === currentAgentId)?.name}
                   modelPresets={orbit.active ? [] : agentModelPresets}

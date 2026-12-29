@@ -180,7 +180,7 @@ export const zhTWOrbitMessages: Messages = {
   "orbitAI.options": "可使用內建額度，或在設定中新增自己的模型。",
   "orbitAI.leave": "退出雲端額度",
   "orbitAI.inlineNote": "只傳送本次問題、所選文字和一張附圖，不會執行終端機命令。",
-  "orbitAI.imageUnsupported": "請使用支援圖片的模型，每次只附一張 PNG、JPEG 或 WebP 圖片。",
+  "orbitAI.imageUnsupported": "每次可附一張 PNG、JPEG 或 WebP 圖片。請檢查圖片格式和大小。",
   "orbitAI.imagePrivacy": "隱私過濾已啟用，未傳送圖片。可改貼文字。",
   "orbitAI.unsupportedContext": "請移除技能和其他檔案。雲端僅支援文字、終端機選取內容和一張圖片。",
   'orbitAI.accountCredits': "使用 Orbit Cloud 帳號的額度。",

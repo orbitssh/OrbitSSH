@@ -78,6 +78,7 @@ const KNOWN_VISION_PATTERNS: readonly RegExp[] = [
   /^grok-(2-vision|3|4)(\b|-|$)/,
   /^nova-(lite|pro|premier)(\b|-|$)/,
   /^phi-(3\.5-vision|4-multimodal)(\b|-|$)/,
+  /^mimo-v2\.6-(flash|pro|pro-ultraspeed)$/,
   /^mimo-vl(\b|-|$)/,
   /^step-1v(\b|-|$)/,
 ];
@@ -136,25 +137,30 @@ export function resolveModelVisionSupport(input: VisionModelContext): VisionSupp
   return inferModelVisionSupport(input.providerId, input.modelId);
 }
 
-const VISION_UNSUPPORTED_ERROR_PATTERNS: readonly RegExp[] = [
-  /does not support image/i,
-  /image input(?:s)? (?:is |are )?not supported/i,
-  /not a vision model/i,
-  /multimodal.*not supported/i,
-  /image_url.*not supported/i,
-  /unsupported content type.*image/i,
-  /vision.*not supported/i,
-  /cannot process image/i,
-];
+function rejectsImages(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const text = value.slice(0, 2048);
+  if (/format|size|mime|dimension|resolution|generation|image type|too large|invalid image|格式|大小|尺寸|过大|分辨率|类型|生成/i.test(text)) return false;
+  return /^(image_input_not_supported|unsupported_image_input|vision_not_supported)$/i.test(text)
+    || /does(n't| not) support (images?|vision|multimodal)\b|only supports text input|not a vision model/i.test(text)
+    || /\b(images?|image_url|image inputs?|vision|multimodal inputs?) (is |are )?(not supported|only supported by certain models)/i.test(text)
+    || /不支持(图片|图像|多模态)(输入|识别)?/.test(text);
+}
 
-export function isVisionUnsupportedProviderError(error: unknown): boolean {
-  const message = error instanceof Error
-    ? error.message
-    : typeof error === 'string'
-      ? error
-      : error && typeof error === 'object' && 'message' in error
-        ? String((error as { message?: unknown }).message ?? '')
-        : '';
-  if (!message) return false;
-  return VISION_UNSUPPORTED_ERROR_PATTERNS.some((pattern) => pattern.test(message));
+// SDK wrappers can carry a generic message and a structured provider error.
+// Never classify request payloads, transport failures or quota errors as a model capability.
+export function isVisionUnsupportedProviderError(error: unknown, depth = 0): boolean {
+  if (depth > 3) return false;
+  if (!error || typeof error !== 'object') return rejectsImages(error);
+  const e = error as Record<string, unknown>;
+  const status = e.statusCode ?? e.status;
+  if (typeof status === 'number' && ![400, 415, 422].includes(status)) return false;
+  if (rejectsImages(e.code) || rejectsImages(e.message)) return true;
+  if (typeof e.responseBody === 'string' && e.responseBody.length < 16384) {
+    try {
+      if (isVisionUnsupportedProviderError(JSON.parse(e.responseBody).error, depth + 1)) return true;
+    } catch { /* Only structured error bodies are inspected. */ }
+  }
+  return [e.error, e.data, e.lastError, e.cause].some(child =>
+    child != null && isVisionUnsupportedProviderError(child, depth + 1));
 }

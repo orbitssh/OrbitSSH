@@ -1051,7 +1051,7 @@ export const zhCNAiMessages: Messages = {
   "ai.vision.quickPrompt.explainError": "解释当前报错",
   "ai.vision.quickPrompt.diagnoseUi": "诊断界面问题",
   "ai.vision.quickPrompt.summarizeScreen": "总结屏幕内容",
-  "ai.vision.unsupportedModelWarning": "当前模型（{model}）不支持图片输入，切换至支持视觉的模型即可看图读屏。",
+  "ai.vision.unsupportedModelWarning": "当前模型（{model}）不支持图片输入。请切换模型，或移除图片后发送文字。",
   "ai.vision.switchModel": "切换模型",
   "ai.vision.modelSupportsVision": "支持图片输入",
   "ai.vision.snip.hint": "拖拽框选区域 · 按 Esc 取消",

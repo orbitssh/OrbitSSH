@@ -408,3 +408,5 @@ export const STORAGE_KEY_EXTERNAL_EDITOR = 'netcatty_external_editor_v1';
 
 // Profile-local; never include device-bound ciphertext in portable/cloud sync.
 export const STORAGE_KEY_SERVER_BILLING = 'orbitssh_server_billing_v1';
+
+export const STORAGE_KEY_AI_VISION_REJECTIONS = 'orbitssh:ai:vision-rejections:v1';

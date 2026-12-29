@@ -180,7 +180,7 @@ export const esOrbitMessages: Messages = {
   "orbitAI.options": "Usa créditos de la nube o añade tu modelo en Ajustes.",
   "orbitAI.leave": "Salir del modo nube",
   "orbitAI.inlineNote": "Solo se envían esta pregunta, el texto seleccionado y una imagen. No se ejecutan comandos.",
-  "orbitAI.imageUnsupported": "Usa un modelo de visión y adjunta una imagen PNG, JPEG o WebP.",
+  "orbitAI.imageUnsupported": "Adjunta una sola imagen PNG, JPEG o WebP. Comprueba el formato y el tamaño.",
   "orbitAI.imagePrivacy": "El filtro de privacidad bloqueó la imagen. Pega el texto.",
   "orbitAI.unsupportedContext": "Quita habilidades y otros archivos. Se admite texto, selecciones de terminal y una imagen.",
   'orbitAI.accountCredits': "Usa créditos de tu cuenta de Orbit Cloud.",

@@ -1051,7 +1051,7 @@ export const esAiMessages: Messages = {
   "ai.vision.quickPrompt.explainError": "Explicar el error actual",
   "ai.vision.quickPrompt.diagnoseUi": "Diagnosticar problema de interfaz",
   "ai.vision.quickPrompt.summarizeScreen": "Resumir pantalla",
-  "ai.vision.unsupportedModelWarning": "El modelo actual ({model}) no admite entrada de imágenes. Cambia a un modelo con visión para leer pantallas remotas.",
+  "ai.vision.unsupportedModelWarning": "El modelo {model} no admite imágenes. Cambia de modelo o quita la imagen para enviar texto.",
   "ai.vision.switchModel": "Cambiar modelo",
   "ai.vision.modelSupportsVision": "Admite entrada de imágenes",
   "ai.vision.snip.hint": "Arrastra para seleccionar un área · Esc para cancelar",

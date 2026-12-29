@@ -157,3 +157,15 @@ test('screenshot requires provider support and privacy off, sends only inline PN
   assert.deepEqual(await svc.run(1,{...input,id:'b'}),answer);
   assert.deepEqual(posts,[{purpose:'chat',messages:[{role:'user',content:'hello'}],imagePng:input.imagePng}]);
 });
+
+test('only the cloud model refusal code is remembered, never an invalid image or generic 422', async () => {
+  for (const code of ['AI_IMAGE_UNSUPPORTED', 'AI_IMAGE_INVALID', undefined]) {
+    const svc = createOrbitAI(async (_, o) => o.method === 'GET'
+      ? Response.json({...balance, screenshotAvailable:true, screenshotProfile:'config-2'})
+      : Response.json({code, error:'private upstream details'}, {status:422}));
+    const q = await svc.run(1, quota);
+    assert.equal(q.screenshotProfile,'config-2');
+    const response = await svc.run(1, {...question, session:q.session, imagePng:'iVBORw0KGgoAAA'});
+    assert.deepEqual(response, {error:code === 'AI_IMAGE_UNSUPPORTED' ? 'visionDenied' : 'imageUnsupported'});
+  }
+});

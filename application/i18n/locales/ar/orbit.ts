@@ -204,7 +204,7 @@ export const arOrbitMessages: Messages = {
   "orbitAI.options": "استخدم الرصيد السحابي أو أضف نموذجك في الإعدادات.",
   "orbitAI.leave": "الخروج من الوضع السحابي",
   "orbitAI.inlineNote": "يُرسل هذا السؤال والنص المحدد وصورة واحدة فقط. لن تنفذ أوامر في الطرفية.",
-  "orbitAI.imageUnsupported": "اختر نموذجًا يدعم الصور وأرفق صورة واحدة بصيغة PNG أو JPEG أو WebP.",
+  "orbitAI.imageUnsupported": "أرفق صورة واحدة بصيغة PNG أو JPEG أو WebP. تحقق من حجم الصورة وتنسيقها.",
   "orbitAI.imagePrivacy": "منع فلتر الخصوصية إرسال الصورة. الصق النص بدلاً منها.",
   "orbitAI.unsupportedContext": "احذف المهارات والملفات الأخرى. يُقبل النص وتحديد الطرفية وصورة واحدة.",
   "orbitAI.accountCredits": "يستخدم رصيد حسابك في Orbit Cloud.",

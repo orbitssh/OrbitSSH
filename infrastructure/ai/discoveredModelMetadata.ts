@@ -5,6 +5,7 @@ export interface DiscoveredModel {
   name?: string;
   contextWindow?: number;
   maxContextWindow?: number;
+  supportsVision?: boolean;
 }
 
 function readMaxContextWindow(model: Record<string, unknown>): number | undefined {
@@ -56,10 +57,12 @@ export function parseFetchedModels(parsed: unknown): DiscoveredModel[] {
     const name = model.name ?? (model.slug ? model.display_name : undefined);
     const contextWindow = readDiscoveredModelContextWindow(model);
     const maxContextWindow = readMaxContextWindow(model);
+    const supportsVision = readDiscoveredModelVisionSupport(model);
     result.push({
       id,
       ...(typeof name === 'string' && name ? { name } : {}),
       ...(contextWindow != null ? { contextWindow } : {}),
+      ...(supportsVision != null ? { supportsVision } : {}),
       ...(maxContextWindow != null ? { maxContextWindow } : {}),
     });
   }

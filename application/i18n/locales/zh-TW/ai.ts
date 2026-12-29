@@ -1050,7 +1050,7 @@ export const zhTWAiMessages: Messages = {
   "ai.vision.quickPrompt.explainError": "解釋目前錯誤",
   "ai.vision.quickPrompt.diagnoseUi": "診斷介面問題",
   "ai.vision.quickPrompt.summarizeScreen": "總結畫面內容",
-  "ai.vision.unsupportedModelWarning": "目前模型（{model}）不支援圖片輸入，切換至支援視覺的模型即可看圖讀屏。",
+  "ai.vision.unsupportedModelWarning": "目前的模型（{model}）不支援圖片輸入。請切換模型，或移除圖片後傳送文字。",
   "ai.vision.switchModel": "切換模型",
   "ai.vision.modelSupportsVision": "支援圖片輸入",
   "ai.vision.snip.hint": "拖曳框選區域 · 按 Esc 取消",

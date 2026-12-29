@@ -18,6 +18,11 @@ export interface ProviderModelCatalog {
 }
 
 const catalogCache = new Map<string, { models: ComposerPickerModel[]; expiresAt: number }>();
+const catalogListeners = new Set<() => void>();
+export function subscribeProviderCatalog(listener: () => void) {
+  catalogListeners.add(listener);
+  return () => { catalogListeners.delete(listener); };
+}
 const CATALOG_TTL_MS = 5 * 60 * 1000;
 
 /** Length + FNV-1a of the stored secret so a key rotation busts the catalog cache. */
@@ -67,6 +72,7 @@ export function seedProviderModelCatalog(provider: ProviderConfig): ProviderMode
 
 export function clearProviderModelCatalogCache(): void {
   catalogCache.clear();
+  catalogListeners.forEach(notify => notify());
 }
 
 /** Settings and chat use the same catalog, with their own credential handling. */
@@ -109,8 +115,9 @@ export async function fetchDiscoveredModels(
     const limits = new Map(parseFetchedModels(manifest).map(model => [model.id, model]));
     // Preserve the ordinary model allowlist, display names and explicit limits.
     for (const model of models) {
-      if (model.contextWindow != null) continue;
       const extra = limits.get(model.id);
+      if (model.supportsVision == null && extra?.supportsVision != null) model.supportsVision = extra.supportsVision;
+      if (model.contextWindow != null) continue;
       if (extra?.contextWindow == null) continue;
       model.contextWindow = extra.contextWindow;
       if (extra.maxContextWindow != null) model.maxContextWindow = extra.maxContextWindow;
@@ -163,6 +170,7 @@ export async function fetchProviderModelCatalog(
     const fetched = list.map(model => ({ ...model, name: model.name || model.id }))
       .sort((a, b) => a.name.localeCompare(b.name));
     catalogCache.set(cacheKey, { models: fetched, expiresAt: Date.now() + CATALOG_TTL_MS });
+    catalogListeners.forEach(notify => notify());
     return {
       models: mergeComposerModels(seed.models, fetched),
       fetched: true,

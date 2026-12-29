@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { ToolOutputStore } from './toolOutputStore';
+import { ToolResultDedup } from './toolResultDedup';
+import { SessionStateStore } from './sessionState';
 import { CattyTurnDriver } from './turnDrivers/cattyTurnDriver';
 import type { TurnDriverContext, TurnInput } from './turnDrivers/types';
 
@@ -38,27 +41,10 @@ function createTurnContext(): TurnDriverContext {
     backend: 'catty',
     signal: new AbortController().signal,
     emit: () => {},
-    toolOutputStore: {
-      store: () => ({ id: 'handle-1', contentLength: 0 }),
-      read: () => null,
-      clearSession: () => {},
-    },
-    toolResultDedup: {
-      fingerprintFor: () => 'fingerprint',
-      check: () => null,
-      remember: () => {},
-      buildCachedNotice: () => ({}),
-      clearTurn: () => {},
-    },
-    sessionStateStore: {
-      mergeFromUserGoal: () => {},
-      toReinjectionText: () => undefined,
-      get: () => ({ decisions: [], activeHosts: {}, blockers: [], updatedAt: Date.now() }),
-      clear: () => {},
-      updateFromToolResult: () => {},
-      mergeFromAssistantContent: () => {},
-    },
-  } as TurnDriverContext;
+    toolOutputStore: new ToolOutputStore(),
+    toolResultDedup: new ToolResultDedup(),
+    sessionStateStore: new SessionStateStore(),
+  };
 }
 
 test('Catty turn registers current message file attachments for attachment tools', async (t) => {
@@ -130,4 +116,46 @@ test('Catty turn registers current message file attachments for attachment tools
   });
   assert.equal(read.ok, true);
   assert.equal(read.text, csvText);
+});
+
+test('a custom provider rejecting a screenshot returns a localized failure and restores the draft once', async t => {
+  const { providerVision } = await import('../visionPolicy');
+  Object.defineProperty(globalThis, 'window', {configurable:true, value:{}});
+  t.after(() => { Reflect.deleteProperty(globalThis, 'window'); });
+  const provider = {id: 'mock', providerId: 'openai' as const, name: 'mock', enabled: true,
+    defaultModel: 'relay-model', baseURL: 'https://fixture.invalid/v1', apiKey: 'fake'};
+  assert.equal(providerVision(provider, provider.defaultModel), 'unknown');
+  let restores = 0;
+  let calls = 0;
+  let last: import('../types').ChatMessage = {role:'assistant', id:'assistant', content:'', timestamp:0};
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, init: RequestInit) => {
+    calls++;
+    assert.match(String(init.body), /image_url/);
+    return Response.json({error:{message:'This model does not support images',type:'invalid_request_error'}}, {status:400});
+  });
+  await new CattyTurnDriver().run({
+    backend:'catty', chatSessionId:'chat-1', sendScopeKey:'chat-1', userText:'read',
+    signal:new AbortController().signal, currentSession:undefined, assistantMsgId:last.id,
+    context:{
+      activeProvider:provider, activeModelId:provider.defaultModel, scopeType:'terminal',
+      globalPermissionMode:'confirm', terminalSessions:[], autoTitleSession:()=>{},
+      onImageRejected:()=>{ restores++; },
+    },
+    attachments:[{mediaType:'image/png',base64Data:'iVBORw0KGgoAAA=='}],
+    maxIterations:1,
+    bridge:{aiSetChatSessionCancelled:async()=>({ok:true})},
+    ui:{
+      addMessageToSession:(_id,msg)=>{last=msg;},
+      updateLastMessage:(_id,fn)=>{last=fn(last);},
+      updateMessageById:(_id,_msg,fn)=>{last=fn(last);},
+      reportStreamError:(_id,_signal,err)=>{throw err;},
+      setStreamingForScope:()=>{},
+      translate:()=>'{model} 不支持图片',
+    },
+  }, createTurnContext());
+  assert.equal(calls,1);
+  assert.equal(restores,1);
+  assert.equal(last.content,'relay-model 不支持图片');
+  assert.equal(last.executionStatus,'failed');
+  assert.equal(providerVision(provider, provider.defaultModel), 'no');
 });

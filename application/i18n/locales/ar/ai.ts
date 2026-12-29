@@ -989,7 +989,7 @@ export const arAiMessages: Messages = {
   "ai.vision.quickPrompt.explainError": "شرح الخطأ الحالي",
   "ai.vision.quickPrompt.diagnoseUi": "تشخيص مشكلة الواجهة",
   "ai.vision.quickPrompt.summarizeScreen": "تلخيص الشاشة",
-  "ai.vision.unsupportedModelWarning": "النموذج الحالي ({model}) لا يدعم إدخال الصور. انتقل إلى نموذج يدعم الرؤية لقراءة الشاشات البعيدة.",
+  "ai.vision.unsupportedModelWarning": "لا يقبل النموذج {model} الصور. اختر نموذجًا آخر أو أزل الصورة لإرسال النص.",
   "ai.vision.switchModel": "تبديل النموذج",
   "ai.vision.modelSupportsVision": "يدعم إدخال الصور",
   "ai.vision.snip.hint": "اسحب لتحديد منطقة · Esc للإلغاء",

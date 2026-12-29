@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Eye, Loader2, Pin, RotateCw, Search, Star } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ImageIcon, Loader2, Pin, RotateCw, Search, Star } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../../application/i18n/I18nProvider';
 import {
@@ -10,6 +10,7 @@ import {
   type ComposerModelPrefs,
   type ComposerPickerModel,
 } from '../../infrastructure/ai/composerPicker';
+import { providerVision } from '../../infrastructure/ai/visionPolicy';
 import { resolveModelVisionSupport } from '../../infrastructure/ai/visionCapability';
 import type { AgentModelPreset, ProviderConfig } from '../../infrastructure/ai/types';
 import { formatRelativeTime } from '../AIChatSessionHistoryDrawer';
@@ -114,7 +115,7 @@ const ModelRow: React.FC<{
           title={visionLabel}
           data-vision-capable="true"
         >
-          <Eye size={10} aria-hidden="true" />
+          <ImageIcon size={12} aria-hidden="true" />
         </span>
       )}
     </button>
@@ -282,8 +283,9 @@ export const ComposerModelPicker: React.FC<ComposerModelPickerProps> = ({
   const visionBadgeLabel = t('ai.vision.modelSupportsVision');
   const modelSupportsVision = (model: ComposerPickerModel): boolean => {
     if (!showVisionBadges) return false;
+    if (previewProvider) return providerVision(previewProvider, model.id, model.supportsVision) === 'yes';
     return resolveModelVisionSupport({
-      providerId: previewProvider?.providerId,
+      supportsVision: model.supportsVision,
       modelId: model.id,
     }) === 'yes';
   };
