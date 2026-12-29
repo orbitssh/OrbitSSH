@@ -117,6 +117,8 @@ export interface VncConfig {
   sharedSession?: boolean;
   clipboardSync?: boolean;
   showRemoteCursor?: boolean;
+  /** Explicitly permit legacy VNC without authenticated transport. Default false. */
+  allowInsecureVnc?: boolean;
 }
 export type PluginConfigurationValue =
   | null

@@ -15393,3 +15393,159 @@ for (const cpResult of [0, 127, 1, "exec-error"]) {
     assert.equal(promoted, true);
   });
 }
+
+for (const scenario of ["success", "changed-before-save", "changed-during-stage", "unverifiable", "backup-present", "different-staged-bytes"]) {
+  test(`external edit transfer verifies downloaded and staged bytes: ${scenario}`, async t => {
+    const temp = await fs.promises.mkdtemp(path.join(os.tmpdir(), "netcatty-external-version-"));
+    t.after(() => fs.promises.rm(temp, { recursive: true, force: true }));
+    const localPath = path.join(temp, "edit.txt");
+    const targetPath = "/tmp/edit.txt";
+    const original = Buffer.from("original");
+    const updated = Buffer.from("new edit");
+    const independent = Buffer.from("other200"); // same length/metadata
+    const digest = bytes => crypto.createHash("sha256").update(bytes).digest("hex");
+    await fs.promises.writeFile(localPath, updated);
+    const remoteFiles = new Map([[targetPath,
+      scenario === "changed-before-save" ? independent : original]]);
+    const backupPath = sftpBridge._buildBackupRemotePathForTests(targetPath);
+    if (scenario === "backup-present") remoteFiles.set(backupPath, Buffer.from("older backup"));
+    let writes = 0;
+    let promotions = 0;
+    const missing = () => Object.assign(new Error("ENOENT"), { code: 2 });
+    const stat = candidate => {
+      const data = remoteFiles.get(String(candidate));
+      if (!data) throw missing();
+      return { size: data.length, mode: 0o100644, mtime: 1, uid: 1000, gid: 1000,
+        isDirectory: () => false, isSymbolicLink: () => false };
+    };
+    const raw = createFastSftp({
+      lstat(candidate, cb) {
+        try { cb(null, stat(candidate)); } catch (error) { cb(error); }
+      },
+      stat(candidate, cb) {
+        try { cb(null, stat(candidate)); } catch (error) { cb(error); }
+      },
+      createReadStream(candidate) {
+        if (scenario === "unverifiable") throw new Error("read unavailable");
+        const data = remoteFiles.get(String(candidate));
+        if (!data) throw missing();
+        return Readable.from([Buffer.from(data)]);
+      },
+      open(candidate, _flags, cb) {
+        writes++;
+        remoteFiles.set(String(candidate), Buffer.alloc(updated.length));
+        cb(null, Buffer.from(String(candidate)));
+      },
+      write(handle, buffer, offset, length, position, cb) {
+        const stage = remoteFiles.get(String(handle));
+        buffer.copy(stage, position, offset, offset + length);
+        if (scenario === "different-staged-bytes") stage[0] = 0;
+        if (scenario === "changed-during-stage") remoteFiles.set(targetPath, independent);
+        setImmediate(() => cb(null));
+      },
+      close(_handle, cb) { cb(null); },
+      chmod(_candidate, _mode, cb) { cb(null); },
+      chown(_candidate, _uid, _gid, cb) { cb(null); },
+      ext_openssh_rename(from, to, cb) {
+        promotions++;
+        remoteFiles.set(String(to), remoteFiles.get(String(from)));
+        remoteFiles.delete(String(from));
+        cb(null);
+      },
+    });
+    const client = {
+      __netcattySudoMode: true,
+      sftp: raw,
+      stat: async candidate => stat(candidate),
+      chmod: async () => {},
+      delete: async candidate => { remoteFiles.delete(String(candidate)); },
+      rename: async () => { throw new Error("unexpected non-atomic rename"); },
+    };
+    transferBridge.init({ sftpClients: new Map([["target", client]]) });
+    const result = await transferBridge.startInternalTransfer(null, {
+      transferId: `external-version-${scenario}`,
+      sourcePath: localPath, targetPath, sourceType: "local", targetType: "sftp",
+      targetSftpId: "target", totalBytes: updated.length, resumable: false,
+      requireSafeStaging: true, expectedRemoteDigest: digest(original),
+      expectedUploadDigest: digest(updated),
+    });
+    if (scenario === "success") {
+      assert.equal(result.error, undefined);
+      assert.equal(promotions, 1);
+      assert.deepEqual(remoteFiles.get(targetPath), updated);
+    } else {
+      assert.ok(result.error);
+      assert.equal(promotions, 0);
+      if (["changed-before-save", "unverifiable", "backup-present"].includes(scenario)) assert.equal(writes, 0);
+      if (scenario !== "different-staged-bytes") assert.equal(result.externalEditConflict, true);
+      assert.deepEqual(remoteFiles.get(targetPath),
+        scenario.startsWith("changed-") ? independent : original);
+    }
+    assert.deepEqual(await fs.promises.readFile(localPath), updated);
+    if (scenario === "backup-present") {
+      assert.deepEqual(remoteFiles.get(backupPath), Buffer.from("older backup"));
+      assert.deepEqual([...remoteFiles.keys()], [targetPath, backupPath]);
+    } else {
+      assert.deepEqual([...remoteFiles.keys()], [targetPath]);
+    }
+  });
+}
+
+test("SCP strict replacement rejects before any remote staging or rename", async () => {
+  const client = {
+    __netcattyFileProtocol: "scp",
+    __netcattyScpBackend: {
+      stat() { assert.fail("strict replacement must not touch SCP destination"); },
+      rename() { assert.fail("strict replacement must not rename original"); },
+    },
+  };
+  await assert.rejects(sftpBridge.runRemoteUploadTransaction(client, "/tmp/edit.txt", "/remote/edit.txt", {
+    requireSafeStaging: true,
+    expectedRemoteDigest: "a".repeat(64),
+    expectedUploadDigest: "b".repeat(64),
+    async uploadFile() { assert.fail("strict replacement must not stage over SCP"); },
+  }), /Safe remote replacement requires SFTP/);
+});
+
+for (const existing of [false, true]) {
+  test(`SCP ordinary safe copy ${existing ? "refuses unsafe replacement" : "preserves new-file copy"}`, async () => {
+    const target = "/remote/edit.txt";
+    const files = new Map(existing ? [[target, Buffer.from("old")]] : []);
+    let writes = 0;
+    let renames = 0;
+    const backend = {
+      async stat(candidate) {
+        if (!files.has(candidate)) throw Object.assign(new Error("ENOENT"), { code: 2 });
+        return { type: "file", size: files.get(candidate).length, permissions: "rw-r--r--", mode: 0o100644 };
+      },
+      async rename(from, to) {
+        renames++;
+        files.set(to, files.get(from));
+        files.delete(from);
+      },
+      async remove(candidate) { files.delete(candidate); },
+    };
+    const run = () => sftpBridge.runRemoteUploadTransaction({
+      __netcattyFileProtocol: "scp", __netcattyScpBackend: backend,
+    }, "/tmp/edit.txt", target, {
+      requireSafeStaging: true,
+      expectedSize: 3,
+      async uploadFile(_path, { logicalPath }) {
+        writes++;
+        files.set(logicalPath, Buffer.from("new"));
+      },
+    });
+    if (existing) {
+      await assert.rejects(run, /requires SFTP/);
+      assert.equal(writes, 0);
+      assert.equal(renames, 0);
+      assert.deepEqual(files.get(target), Buffer.from("old"));
+    } else {
+      await run();
+      assert.equal(writes, 1);
+      assert.equal(renames, 1);
+      assert.deepEqual(files.get(target), Buffer.from("new"));
+    }
+    assert.deepEqual([...files.keys()], [target]);
+  });
+}

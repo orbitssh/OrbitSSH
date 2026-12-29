@@ -309,6 +309,7 @@ function main() {
   const compressUploadBridge = require("../bridges/compressUploadBridge.cjs");
   const sessionLogStreamManager = require("../bridges/sessionLogStreamManager.cjs");
   const { registerWorkerAiExecHandlers } = require("./aiExec.cjs");
+  const workerUserDataDir = process.env.NETCATTY_USER_DATA_DIR || undefined;
   const deps = {
     sessions,
     sftpClients,
@@ -341,6 +342,10 @@ function main() {
       fileWatcherBridge.init({
         ...deps,
         transferBridge,
+        userDataDir: workerUserDataDir,
+        notifySystem(_title, body) {
+          parentPort.postMessage({ kind: "filewatch-notification", body });
+        },
       });
       compressUploadBridge.init({
         ...deps,
@@ -350,7 +355,6 @@ function main() {
       terminalBridge.registerHandlers(ipcMain, { workerRuntime: true });
       sftpBridge.registerHandlers(ipcMain);
       const sshChannelBridge = require("../bridges/sshChannelBridge.cjs");
-      const workerUserDataDir = process.env.NETCATTY_USER_DATA_DIR || undefined;
       sshChannelBridge.init({
         sessions,
         sftpClients,
@@ -360,7 +364,7 @@ function main() {
       registerPortForwardingWorkerBridge(ipcMain);
       registerRemoteDesktopWorkerBridge(ipcMain);
       transferBridge.registerHandlers(ipcMain);
-      fileWatcherBridge.registerHandlers(ipcMain);
+      fileWatcherBridge.registerHandlers(ipcMain, { workerRuntime: true });
       compressUploadBridge.registerHandlers(ipcMain);
       registerWorkerAiExecHandlers(ipcMain, { sessions });
       registerExternalSessionHandlers(ipcMain, {

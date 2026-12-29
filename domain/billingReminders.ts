@@ -44,16 +44,17 @@ export function reminderChannel(settings: BillingReminderSettings, focused: bool
   return settings.inApp && focused ? 'inApp' : settings.system ? 'system' : null;
 }
 
-export type ReminderReservation = { count: number; release: () => Promise<void> };
+export type ReminderReservation = { count: number; stillHeld: () => Promise<boolean>; confirm: () => Promise<void>; release: () => Promise<void> };
 type ReminderDispatchPorts = {
   active: () => boolean;
   claims: () => Promise<readonly ReminderClaim[]>;
   reserve: (claims: readonly ReminderClaim[], active: () => boolean) => Promise<ReminderReservation>;
-  deliver: (count: number) => boolean | Promise<boolean>;
+  deliver: (count: number, authorized: () => Promise<boolean>) => boolean | Promise<boolean>;
 };
 
-/** Reserve durably before presenting. If nothing was shown, undo only this
- * reservation (not a newer claim from another window). Never emit on I/O failure. */
+/** Reserve durably before presenting. Before delivery revalidate the lease;
+ * confirm only after presentation. Ambiguous crashes may occasionally duplicate
+ * rather than permanently dropping a reminder. Never undo another owner's claim. */
 export async function dispatchDueReminders(ports: ReminderDispatchPorts): Promise<void> {
   if (!ports.active()) return;
   const claims = await ports.claims();
@@ -62,7 +63,9 @@ export async function dispatchDueReminders(ports: ReminderDispatchPorts): Promis
   if (!held.count) return;
   let delivered = false;
   try {
-    if (ports.active()) delivered = await ports.deliver(held.count);
+    const authorized = async () => ports.active() && await held.stillHeld() && ports.active();
+    if (await authorized()) delivered = await ports.deliver(held.count, authorized);
+    if (delivered) await held.confirm();
   } finally {
     if (!delivered) await held.release();
   }

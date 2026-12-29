@@ -380,6 +380,7 @@ export const esTerminalMessages: Messages = {
   'cloudSync.provider.disconnect.cloudRemains': 'Las copias de sincronización cifradas pueden seguir en tu almacenamiento de {name}. Para eliminarlas, borra los archivos de sincronización allí. Desconectar no prepara este dispositivo para entregarlo a otra persona.',
   'cloudSync.provider.disconnect.failed': 'No se pudo completar la desconexión de {name}. Los datos de conexión guardados podrían permanecer. Inténtalo de nuevo.',
   'cloudSync.provider.webdav': 'WebDAV',
+  "cloudSync.webdav.safeWriteUnavailable": "WebDAV no puede escribir de forma segura sin un ETag fuerte. La descarga sigue disponible. Comprueba que el servidor admita escrituras condicionales antes de volver a sincronizar.",
   'cloudSync.provider.s3': 'Compatible con S3',
   'cloudSync.webdav.title': 'Configuración de WebDAV',
   'cloudSync.webdav.desc': 'Configura un endpoint WebDAV para la sincronización cifrada.',

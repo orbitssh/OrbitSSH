@@ -496,8 +496,8 @@ export const enCoreMessages: Messages = {
   'update.restartNow': 'Restart Now',
   'update.downloadFailed.title': 'Update Failed',
   'update.downloadFailed.message': 'Failed to download update. You can download it manually.',
-  'update.needsSave.title': 'Unsaved Changes',
-  'update.needsSave.message': 'Save your open editors first, then click Restart Now again to install the update.',
+  'update.needsSave.title': 'Update paused',
+  'update.needsSave.message': 'Save open editors and wait for all windows to respond, then click Restart Now again.',
 
   // Settings > Appearance
   'settings.appearance.uiTheme': 'UI Theme',

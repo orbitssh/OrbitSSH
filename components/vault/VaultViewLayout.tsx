@@ -1644,6 +1644,8 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
                   <KeychainManager
                     keys={keys}
                     identities={identities}
+                    knownHosts={knownHosts}
+                    onAddKnownHost={onAddKnownHost}
                     hosts={hosts}
                     proxyProfiles={proxyProfiles}
                     customGroups={customGroups}

@@ -7,6 +7,7 @@ import { EncryptionService } from '../EncryptionService';
 import { netcattyBridge } from '../netcattyBridge';
 import { createSyncedFileSignature } from '../syncSignature.js';
 import {
+  checkProviderConflictImpl,
   commitRemoteInspectionImpl,
   inspectProviderRemoteImpl,
   inspectProviderRemoteStateImpl,
@@ -32,6 +33,7 @@ async function setup(t: TestContext, orbit = false) {
   const storage = new Map<string, string>();
   const remote = { file, etag: '"v1"' as string | undefined };
   const requests: Array<string | undefined> = [];
+  const writes: Array<string | null | undefined> = [];
   let bodyGets = 0;
   t.mock.method(netcattyBridge, 'get', () => ({
     cloudSyncWebdavInitialize: async () => ({ resourceId: path }),
@@ -41,7 +43,9 @@ async function setup(t: TestContext, orbit = false) {
       bodyGets++;
       return { syncedFile: structuredClone(remote.file), etag: remote.etag };
     },
-    cloudSyncWebdavUpload: async (_config: unknown, next: SyncedFile) => {
+    cloudSyncWebdavUpload: async (_config: unknown, next: SyncedFile, expected?: string | null) => {
+      writes.push(expected);
+      if (!orbit && expected !== (remote.file ? remote.etag : null)) throw new Error('conditional write conflict');
       remote.file = structuredClone(next);
       remote.etag = '"uploaded"';
       return { resourceId: path, etag: remote.etag };
@@ -77,7 +81,7 @@ async function setup(t: TestContext, orbit = false) {
     emit: () => {},
   };
   return {
-    manager, adapter, remote, requests, decrypt,
+    manager, adapter, remote, requests, writes, decrypt,
     bodyGets: () => bodyGets,
     inspect: () => inspectProviderRemoteImpl.call(manager, 'webdav'),
     commit: (next: SyncedFile) => commitRemoteInspectionImpl.call(manager, 'webdav', next, payload),
@@ -146,12 +150,14 @@ test('WebDAV server without validators keeps the full-download fallback', async 
 test('WebDAV upload through the production wrapper persists its ETag for the next inspect', async (t) => {
   const h = await setup(t);
   const uploaded = { ...file, payload: 'uploaded-ciphertext' };
-  const result = await uploadToProviderImpl.call(h.manager, 'webdav', h.adapter, uploaded, payload);
+  const snapshot = await h.adapter.download();
+  const result = await uploadToProviderImpl.call(h.manager, 'webdav', h.adapter, uploaded, payload, undefined, snapshot);
+  assert.deepEqual(h.writes, ['"v1"']);
   assert.equal(result.success, true);
   assert.equal(h.manager.loadSyncAnchor()?.webdavEtag, '"uploaded"');
   await h.restart();
   assert.equal((await h.inspect()).remoteChanged, false);
-  assert.equal(h.bodyGets(), 0);
+  assert.equal(h.bodyGets(), 1);
 });
 
 test('WebDAV changed ETag with identical contents refreshes the anchor without a local apply', async (t) => {
@@ -242,4 +248,27 @@ test('Orbit inspection distinguishes an absent backup from an unchanged ETag', a
   h.remote.etag = undefined;
   Object.assign(h.remote, { file: null });
   assert.equal((await h.inspect()).remoteMissing, true);
+});
+
+test('WebDAV write is tied to the exact merge snapshot even if another read sees a newer object', async (t) => {
+  const h = await setup(t);
+  const mergeSnapshot = await h.adapter.download();
+  const later = { ...file, payload: 'another-client-write' };
+  h.remote.file = later;
+  h.remote.etag = '"v2"';
+  await h.adapter.download();
+  await assert.rejects(() => h.adapter.upload({ ...file, payload: 'stale-merge' }, { expectedRemote: mergeSnapshot }), /conditional write conflict/i);
+  assert.deepEqual(h.writes, ['"v1"']);
+  assert.deepEqual(h.remote.file, later);
+});
+
+test('WebDAV confirmed absence is carried explicitly for conditional create', async (t) => {
+  const h = await setup(t);
+  Object.assign(h.remote, { file: null, etag: undefined });
+  const check = await checkProviderConflictImpl.call(h.manager, 'webdav', h.adapter);
+  assert.equal(check.remoteFile, null, 'production legacy upload preflight preserves confirmed 404');
+  assert.equal(check.conflict, false);
+  const result = await uploadToProviderImpl.call(h.manager, 'webdav', h.adapter, file, payload, undefined, check.remoteFile);
+  assert.equal(result.success, true);
+  assert.deepEqual(h.writes, [null]);
 });

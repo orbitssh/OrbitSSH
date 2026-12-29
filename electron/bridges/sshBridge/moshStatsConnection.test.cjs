@@ -1110,3 +1110,30 @@ test("works when isHostKeyTrustedBySystem is not wired in (optional dependency)"
   FakeSSHClient.instances[0].connectOpts.hostVerifier(Buffer.from("rawkey"), (ok) => { verdict = ok; });
   assert.equal(verdict, false);
 });
+
+
+for (const status of ["changed", "unknown"]) {
+  test(`an existing vault pin cannot be overridden by a matching system key (${status})`, async () => {
+    let consulted = false;
+    const { api, sessions } = makeApi({
+      hostKeyVerifier: {
+        describeHostKey: () => ({ keyType: "ssh-ed25519", fingerprint: "live" }),
+        classifyHostKey: () => ({ status }),
+      },
+      isHostKeyTrustedBySystem: () => { consulted = true; return true; },
+    });
+    const session = { moshStatsAuth: { hostname: "H", port: 2222, username: "u", password: "fixture",
+      knownHosts: [{ hostname: "[h]:2222", keyType: "ssh-rsa", fingerprint: "saved" }],
+    } };
+    sessions.set("sid", session);
+    const pending = api.ensureMoshStatsConnection(session, "sid");
+    await tick();
+    const conn = FakeSSHClient.instances[0];
+    let verdict;
+    conn.connectOpts.hostVerifier(Buffer.from("raw-key"), (ok) => { verdict = ok; });
+    assert.equal(verdict, false);
+    assert.equal(consulted, false);
+    conn.emitError(new Error("verification rejected"));
+    assert.equal(await pending, null);
+  });
+}

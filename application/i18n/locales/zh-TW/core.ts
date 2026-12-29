@@ -482,8 +482,8 @@ export const zhTWCoreMessages: Messages = {
   'update.restartNow': '立即重新啟動',
   'update.downloadFailed.title': '更新失敗',
   'update.downloadFailed.message': '下載更新失敗，可前往 GitHub 手動下載。',
-  'update.needsSave.title': '有未儲存內容',
-  'update.needsSave.message': '請先儲存已開啟的編輯器，然後再次點選「立即重新啟動」以安裝更新。',
+  'update.needsSave.title': '更新已暫停',
+  'update.needsSave.message': '請先儲存已開啟的編輯器，等待所有視窗恢復回應，再次點選「立即重新啟動」。',
 
   // Settings > Appearance
   'settings.appearance.uiTheme': '介面主題',

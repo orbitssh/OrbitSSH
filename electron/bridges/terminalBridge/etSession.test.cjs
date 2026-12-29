@@ -1530,3 +1530,17 @@ test("cleanupStaleEtTempDirs only removes Netcatty ET temp directories by prefix
   assert.equal(fs.existsSync(staleEtDir), false);
   assert.equal(fs.existsSync(unrelatedDir), true);
 });
+
+
+test("ET bootstrap refuses a legacy unusable target or jump pin before auth artifacts", (t) => {
+  const { api, base } = makeApi(t);
+  const pin = { hostname: "h", port: 22, keyType: "ssh-ed25519", publicKey: "SHA256:legacy", fingerprint: "legacy" };
+  assert.throws(() => api.prepareEtSshEnvironment("legacy-target", { hostname: "h", knownHosts: [pin] }),
+    /no usable public-key data/);
+  assert.throws(() => api.prepareEtSshEnvironment("legacy-jump", { hostname: "other",
+    jumpHosts: [{ hostname: "h", port: 22 }], knownHosts: [pin] }), /no usable public-key data/);
+  assert.ok(!fs.existsSync(path.join(base, "et-ssh-home-legacy-target")));
+  assert.ok(!fs.existsSync(path.join(base, "et-ssh-home-legacy-jump")));
+  const repaired = api.prepareEtSshEnvironment("repaired", { hostname: "h", knownHosts: [{ ...pin, publicKey: VALID_ED25519_PUB }] });
+  assert.ok(repaired.sshOptions.some((arg) => arg.includes("authoritative-target-known_hosts")));
+});

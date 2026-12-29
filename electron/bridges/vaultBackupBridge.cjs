@@ -91,6 +91,25 @@ function computePayloadFingerprint(payload) {
     .digest("hex");
 }
 
+// Include local-only billing data in the same integrity comparison.
+function computeBackupFingerprint(payload, billingCiphertext) {
+  const vaultFingerprint = computePayloadFingerprint(payload);
+  return billingCiphertext === undefined ? vaultFingerprint :
+    crypto.createHash("sha256").update(vaultFingerprint).update(":local-billing:").update(billingCiphertext).digest("hex");
+}
+
+// A fingerprint stored in a record is only a dedupe hint. In particular,
+// a protective backup used before destructive restore must actually decode.
+async function verifyBackupRecord(record, fingerprint, safeStorage) {
+  const payload = await decodePayload(record, safeStorage);
+  const billingCiphertext = readBillingCiphertext(record.billingCiphertext);
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)
+    || record.fingerprint !== fingerprint
+    || computeBackupFingerprint(payload, billingCiphertext) !== fingerprint) {
+    throw new Error("VAULT_BACKUP_VERIFICATION_FAILED");
+  }
+}
+
 // Local backup envelope metadata, deliberately outside the portable payload.
 function readBillingCiphertext(value) {
   if (value === undefined) return undefined;
@@ -515,15 +534,16 @@ function createVaultBackupService({ app, safeStorage, shell, platform = process.
     const dirPath = getBackupDir();
     const existingRecords = await listBackupRecords(dirPath);
     const billingCiphertext = readBillingCiphertext(options.billingCiphertext);
-    const vaultFingerprint = computePayloadFingerprint(payload);
-    const fingerprint = billingCiphertext === undefined ? vaultFingerprint :
-      crypto.createHash("sha256").update(vaultFingerprint).update(":local-billing:").update(billingCiphertext).digest("hex");
+    const fingerprint = computeBackupFingerprint(payload, billingCiphertext);
     const latest = existingRecords[0]?.record ?? null;
     if (latest?.fingerprint === fingerprint) {
-      return {
-        created: false,
-        backup: toBackupSummary(latest),
-      };
+      try {
+        await verifyBackupRecord(latest, fingerprint, safeStorage);
+        return { created: false, backup: toBackupSummary(latest) };
+      } catch {
+        // Unreadable, damaged or mismatched content is not a protective copy.
+        // Keep the old record subject to normal retention, but write a fresh one.
+      }
     }
 
     let createdAt = Date.now();
@@ -618,6 +638,13 @@ function createVaultBackupService({ app, safeStorage, shell, platform = process.
         }
       }
     }
+
+    // Verify the actual written envelope before returning success or pruning
+    // an older potentially recoverable backup. A write/error with no verified
+    // rollback point must fail closed, especially for before_restore callers.
+    const verified = await readBackupRecord(filePath);
+    if (verified.id !== id) throw new Error("VAULT_BACKUP_VERIFICATION_FAILED");
+    await verifyBackupRecord(verified, fingerprint, safeStorage);
 
     // Reuse the enumeration we already did for dedupe, prepending the
     // newly-written record so pruneBackupRecords can trim without

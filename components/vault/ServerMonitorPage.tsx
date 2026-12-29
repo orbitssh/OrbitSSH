@@ -47,6 +47,10 @@ export function ServerMonitorPage({hosts,monitor:m,onConnect}:Props) {
         className="gap-2" onClick={()=>m.setPaused(!m.paused)}>{m.paused?<Play size={15}/>:<Pause size={15}/>}
         {t(m.paused?"serverMonitor.resume":"serverMonitor.pause")}</Button>
       <Button ref={trigger} type="button" size="sm" className="gap-2" onClick={manage}><Plus size={15}/>{t("serverMonitor.choose")}</Button></div></header>
+    {m.selectionNeedsReview&&<div role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-secondary p-3 text-sm">
+      <span>{t("serverMonitor.selectionReviewRequired")}</span>
+      <Button type="button" size="sm" variant="outline" onClick={manage}>{t("serverMonitor.selectionReviewAction")}</Button>
+    </div>}
     {(m.localOffline||m.unavailable)&&<p role="status" className="mt-3 rounded-lg bg-secondary p-3 text-sm">{t(m.localOffline?"serverMonitor.localOffline":"monitor.unavailable")}</p>}
     <div className="mt-4 grid gap-3 @min-[48rem]:grid-cols-[minmax(0,1.7fr)_minmax(255px,1fr)]">
       <section className={cn(pane,"flex min-w-0 flex-col justify-between px-4 py-3")}>
@@ -88,7 +92,7 @@ export function ServerMonitorPage({hosts,monitor:m,onConnect}:Props) {
     <footer className="mt-3 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
       <span className="inline-flex items-center gap-1.5"><Info size={13} aria-hidden/>{t("serverMonitor.footer")}</span>
       <span>{t("serverMonitor.displayed",{count:shown.length,total:all.length})}</span></footer>
-    {selecting&&<ServerMonitorSelection hosts={eligible} initialIds={m.selectedIds} trigger={trigger} onClose={()=>setSelecting(false)}
-      onSave={ids=>{m.setSelectedIds(ids);setSelecting(false);}}/>}
+    {selecting&&<ServerMonitorSelection hosts={eligible} initialIds={m.selectedIds} snapshot={m.selectionSnapshot} trigger={trigger} onClose={()=>setSelecting(false)}
+      onSave={m.setSelectedIds}/>}
   </section>;
 }

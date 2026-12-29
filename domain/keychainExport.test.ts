@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import {
+  buildKeychainExportConnection,
   getExportablePublicKey,
   hasExportablePublicKey,
   isKeychainExportDisabled,
@@ -70,4 +71,28 @@ test("all five terminal locale files define missingPublicKey and missingPublicKe
     assert.match(source, /'keychain\.export\.missingPublicKey':/, `${locale} missing toast key`);
     assert.match(source, /'keychain\.export\.missingPublicKeyNote':/, `${locale} missing note key`);
   }
+});
+
+
+test("key export resolves the selected SSH route including inherited chain and profile", () => {
+  const base = { username: "alice", tags: [], os: "linux" as const };
+  const host = { ...base, id: "target", label: "target", hostname: "target.test", group: "production" };
+  const jump = { ...base, id: "bastion", label: "bastion", hostname: "bastion.test", group: "jump" };
+  const proxy = { type: "socks5" as const, host: "proxy.test", port: 1080 };
+  const knownHosts = [{ id: "pin", hostname: "target.test", port: 22, keyType: "ssh-ed25519",
+    publicKey: "SHA256:fixture", discoveredAt: 1 }];
+  const options = {
+    host, hosts: [host, jump], keys: [], identities: [], knownHosts,
+    groupConfigs: [{ path: "production", hostChain: { hostIds: [jump.id] } }, { path: "jump", proxyProfileId: "proxy" }],
+    proxyProfiles: [{ id: "proxy", label: "proxy", config: proxy, createdAt: 1 }],
+  };
+  const connection = buildKeychainExportConnection(options);
+  assert.equal(connection.verifyHostKeys, true);
+  assert.equal(connection.knownHosts, knownHosts);
+  assert.equal(connection.jumpHosts?.[0]?.hostname, jump.hostname);
+  assert.deepEqual(connection.jumpHosts?.[0]?.proxy, { ...proxy, username: undefined, password: undefined });
+  assert.throws(() => buildKeychainExportConnection({ ...options, hosts: [host] }), /Jump host.*missing/);
+  assert.throws(() => buildKeychainExportConnection({ ...options, proxyProfiles: [] }), /Saved proxy for jump host.*missing/);
+  assert.throws(() => buildKeychainExportConnection({ ...options, proxyProfiles: [{ id: "proxy", label: "proxy",
+    config: { ...proxy, port: 0 }, createdAt: 1 }] }), /Invalid saved proxy/);
 });

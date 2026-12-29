@@ -805,7 +805,7 @@ export async function checkProviderConflictImpl(this: any,
   adapter: CloudAdapter
 ): Promise<{
   conflict: boolean;
-  remoteFile?: SyncedFile;
+  remoteFile?: SyncedFile | null;
 }> {
     const inspection = await this.inspectProviderRemoteState(provider, adapter);
     if (inspection.error) {
@@ -813,7 +813,9 @@ export async function checkProviderConflictImpl(this: any,
     }
     return {
       conflict: inspection.remoteChanged && Boolean(inspection.remoteFile),
-      remoteFile: inspection.remoteFile ?? undefined,
+      // Keep explicit absence distinct from an unknown revision so ordinary
+      // WebDAV's first upload carries If-None-Match: * to the main process.
+      remoteFile: inspection.remoteFile ?? (provider === 'webdav' && inspection.remoteMissing ? null : undefined),
     };
   }
 

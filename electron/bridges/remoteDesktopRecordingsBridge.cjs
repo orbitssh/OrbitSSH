@@ -21,6 +21,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const STALE_PART_AGE_MS = 5 * 60 * 1000;
 const MAX_THUMBNAIL_BYTES = 256 * 1024;
 const WRITER_CLOSE_TIMEOUT_MS = 3000;
+const DEFAULT_MAX_BYTES = 1024 * 1024 * 1024;
+const MIN_DISK_RESERVE = 128 * 1024 * 1024;
 
 function isValidRecordingId(value) {
   return typeof value === "string" && UUID_RE.test(value);
@@ -106,9 +108,72 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     shell,
     BrowserWindow,
     launchToken = crypto.randomBytes(24).toString("hex"),
+    diskReserveBytes = MIN_DISK_RESERVE,
+    statfs = fs.promises.statfs,
   } = options;
 
   const activeWriters = new Map();
+  // Serialize quota checks and writes across concurrent recorded sessions.
+  let diskWriteChain = Promise.resolve();
+  function withDiskBudget(action) {
+    const next = diskWriteChain.then(action);
+    diskWriteChain = next.catch(() => {});
+    return next;
+  }
+
+  function normalizedMaxBytes(value) {
+    return Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_MAX_BYTES;
+  }
+
+  async function checkDiskBudget(additionalBytes, maxBytes, protectedIds, allowEviction = true) {
+    const dir = getRecordingsDir();
+    // Account for files already on disk, including other active and recovered recordings.
+    // GC only evicts existing, unprotected, finalized clips; never active/recovery data.
+    const snapshot = async () => {
+      let bytes = 0;
+      let finalBytes = 0;
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+        if (!entry.isFile() || !/\.(?:webm|jpg)(?:\.part)?$/.test(entry.name)) continue;
+        const stat = await fs.promises.stat(path.join(dir, entry.name)).catch(() => null);
+        if (!stat?.isFile()) continue;
+        bytes += stat.size;
+        if (entry.name.endsWith(".webm") && !entry.name.endsWith(".recovery.webm")) finalBytes += stat.size;
+      }
+      return { bytes, finalBytes };
+    };
+    const budget = Math.min(maxBytes, ...Array.from(activeWriters.values(), (writer) => writer.maxBytes));
+    let used = await snapshot();
+    const freeBytes = async () => {
+      const stat = await statfs(dir);
+      return Number(stat.bavail) * Number(stat.bsize);
+    };
+    const remaining = await freeBytes();
+    if (used.bytes + additionalBytes > budget || remaining < diskReserveBytes + additionalBytes) {
+      const allowableFinal = Math.max(1, Math.min(
+        budget - (used.bytes - used.finalBytes) - additionalBytes,
+        used.finalBytes + remaining - diskReserveBytes - additionalBytes,
+      ));
+      const mergedProtected = new Set(protectedIds || []);
+      for (const writer of activeWriters.values()) for (const id of writer.protectedIds) mergedProtected.add(id);
+      // maxBytes=0 is intentionally disabled in runGc(); a one-byte target evicts actual clips.
+      if (allowEviction && used.finalBytes > allowableFinal) await runGc({ maxBytes: allowableFinal, protectedIds: [...mergedProtected] });
+      used = await snapshot();
+    }
+    if (used.bytes + additionalBytes > budget || await freeBytes() < diskReserveBytes + additionalBytes) {
+      throw new Error("Recording storage limit or disk free-space reserve reached");
+    }
+  }
+
+  async function preserveUnfinishedRecording(recordingId, partPath) {
+    const stat = await fs.promises.stat(partPath).catch(() => null);
+    if (!stat?.isFile() || !stat.size) {
+      await fs.promises.unlink(partPath).catch(() => {});
+      return;
+    }
+    // Remains available in Settings > Recordings > Open Folder, even if renderer
+    // history could not be written. Do not mislabel interrupted data as a complete clip.
+    await fs.promises.rename(partPath, path.join(getRecordingsDir(), `${recordingId}.recovery.webm`)).catch(() => {});
+  }
 
   function getRecordingsDir() {
     if (typeof explicitDir === "string" && explicitDir) {
@@ -199,6 +264,9 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
 
   async function begin(payload = {}) {
     await ensureRecordingsDir();
+    const maxBytes = normalizedMaxBytes(payload.maxBytes);
+    const protectedIds = Array.isArray(payload.protectedIds) ? payload.protectedIds.filter(isValidRecordingId) : [];
+    await withDiskBudget(() => checkDiskBudget(1, maxBytes, protectedIds));
     const recordingId = crypto.randomUUID();
     const { partPath, finalPath } = resolveRecordingPaths(recordingId);
     const stream = fs.createWriteStream(partPath, { flags: "w", mode: 0o600 });
@@ -212,6 +280,8 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
       finalPath,
       stream,
       bytesWritten: 0,
+      maxBytes,
+      protectedIds,
       writeChain: Promise.resolve(),
       closed: false,
       error: null,
@@ -226,7 +296,7 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
   }
 
   async function append(payload = {}) {
-    const { recordingId, chunk } = payload || {};
+    const { recordingId, chunk, protectedIds } = payload || {};
     if (!isValidRecordingId(recordingId)) {
       throw new Error("Invalid recordingId");
     }
@@ -237,6 +307,9 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     if (writer.error) {
       throw writer.error;
     }
+    if (Array.isArray(protectedIds)) {
+      writer.protectedIds = [...new Set([...writer.protectedIds, ...protectedIds.filter(isValidRecordingId)])];
+    }
     const buf = toBuffer(chunk);
     if (!buf) {
       throw new Error("Invalid recording chunk");
@@ -245,7 +318,10 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
       return { bytesWritten: writer.bytesWritten };
     }
 
-    const writePromise = writer.writeChain.then(() => new Promise((resolve, reject) => {
+    const writePromise = writer.writeChain.then(() => withDiskBudget(async () => {
+      try { await checkDiskBudget(buf.length, writer.maxBytes, writer.protectedIds); }
+      catch (err) { writer.error = err; throw err; }
+      return new Promise((resolve, reject) => {
       if (writer.closed) {
         reject(new Error("Recording session already closed"));
         return;
@@ -272,6 +348,7 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
       if (!ok) {
         // Backpressure is naturally respected because the write callback runs once flushed.
       }
+      });
     }));
 
     writer.writeChain = writePromise.catch(() => {});
@@ -286,6 +363,7 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
       maxBytes,
       retentionDays,
       protectedIds,
+      recoverPartial = false,
     } = payload || {};
     if (!isValidRecordingId(recordingId)) {
       throw new Error("Invalid recordingId");
@@ -297,18 +375,26 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
 
     try {
       await closeWriterStream(writer);
-      if (writer.error) {
-        throw writer.error;
+      const partial = recoverPartial === true || Boolean(writer.error);
+      if (partial) {
+        // Trim any short write to the last fully acknowledged MediaRecorder chunk.
+        if (writer.bytesWritten <= 0) throw new Error("No recording data was saved");
+        await fs.promises.truncate(writer.partPath, writer.bytesWritten);
       }
 
       const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0
         ? Math.round(durationMs)
         : 0;
 
-      if (safeDurationMs > 0) {
+      if (!partial && safeDurationMs > 0) {
         try {
-          const { patchWebmDurationFile } = require("./webmDurationPatch.cjs");
-          await patchWebmDurationFile(writer.partPath, safeDurationMs);
+          await withDiskBudget(async () => {
+            // The duration helper may rewrite the entire WebM to a temporary file.
+            // Reserve that extra space up front, or retain the original valid stream.
+            await checkDiskBudget(writer.bytesWritten + 32, writer.maxBytes, writer.protectedIds, false);
+            const { patchWebmDurationFile } = require("./webmDurationPatch.cjs");
+            await patchWebmDurationFile(writer.partPath, safeDurationMs);
+          });
         } catch (err) {
           console.warn("[Recordings] EBML duration patch skipped:", err?.message || err);
         }
@@ -334,14 +420,12 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
         bytes: stat.size,
         durationMs: safeDurationMs,
         playbackUrl: buildPlaybackUrl(recordingId),
+        ...(partial ? { partial: true } : {}),
       };
     } catch (err) {
       const { thumbPath, thumbPartPath } = resolveRecordingPaths(recordingId);
-      await Promise.all([
-        fs.promises.unlink(writer.partPath).catch(() => {}),
-        fs.promises.unlink(thumbPath).catch(() => {}),
-        fs.promises.unlink(thumbPartPath).catch(() => {}),
-      ]);
+      await preserveUnfinishedRecording(recordingId, writer.partPath);
+      await Promise.all([fs.promises.unlink(thumbPath).catch(() => {}), fs.promises.unlink(thumbPartPath).catch(() => {})]);
       throw err;
     } finally {
       activeWriters.delete(recordingId);
@@ -401,8 +485,12 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     await ensureRecordingsDir();
     const { thumbPath, thumbPartPath } = resolveRecordingPaths(id);
     try {
-      await fs.promises.writeFile(thumbPartPath, buf, { mode: 0o600 });
-      await fs.promises.rename(thumbPartPath, thumbPath);
+      await withDiskBudget(async () => {
+        const writer = activeWriters.get(id);
+        await checkDiskBudget(buf.length, writer?.maxBytes ?? DEFAULT_MAX_BYTES, writer?.protectedIds ?? [], Boolean(writer));
+        await fs.promises.writeFile(thumbPartPath, buf, { mode: 0o600 });
+        await fs.promises.rename(thumbPartPath, thumbPath);
+      });
       return {
         ok: true,
         id,
@@ -477,7 +565,7 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     }
     const { finalPath, partPath, thumbPath, thumbPartPath } = resolveRecordingPaths(recordingId);
     let removed = false;
-    for (const target of [finalPath, partPath, thumbPath, thumbPartPath]) {
+    for (const target of [finalPath, partPath, thumbPath, thumbPartPath, path.join(getRecordingsDir(), `${recordingId}.recovery.webm`)]) {
       try {
         await fs.promises.unlink(target);
         removed = true;
@@ -519,7 +607,10 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
       const name = entry.name;
       let id = null;
       let isRecordingFile = false;
-      if (name.endsWith(".webm")) {
+      if (name.endsWith(".recovery.webm")) {
+        id = name.slice(0, -".recovery.webm".length);
+        isRecordingFile = true;
+      } else if (name.endsWith(".webm")) {
         id = name.slice(0, -".webm".length);
         isRecordingFile = true;
       } else if (name.endsWith(".webm.part")) {
@@ -559,12 +650,10 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     let totalBytes = 0;
     for (const entry of entries) {
       if (!entry.isFile()) continue;
-      const isWebm = entry.name.endsWith(".webm");
-      const isThumb = entry.name.endsWith(".jpg");
-      if (!isWebm && !isThumb) continue;
-      const id = isWebm
-        ? entry.name.slice(0, -".webm".length)
-        : entry.name.slice(0, -".jpg".length);
+      const suffix = [".recovery.webm", ".webm.part", ".webm", ".jpg.part", ".jpg"].find((item) => entry.name.endsWith(item));
+      if (!suffix) continue;
+      const isWebm = suffix === ".webm" || suffix === ".recovery.webm";
+      const id = entry.name.slice(0, -suffix.length);
       if (!isValidRecordingId(id)) continue;
       try {
         const stat = await fs.promises.stat(path.join(dirPath, entry.name));
@@ -629,8 +718,12 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
         try {
           const stat = await fs.promises.stat(fullPath);
           if (purgeAllInactiveParts || now - stat.mtimeMs >= STALE_PART_AGE_MS) {
-            await fs.promises.unlink(fullPath);
-            if (suffix === ".webm.part") deleted += 1;
+            if (suffix === ".webm.part" && stat.size > 0) {
+              await preserveUnfinishedRecording(id, fullPath);
+            } else {
+              await fs.promises.unlink(fullPath);
+              if (suffix === ".webm.part") deleted += 1;
+            }
           }
         } catch {
           // ignore
@@ -886,7 +979,7 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
           await closeWriterStream(writer);
           const { thumbPath, thumbPartPath } = resolveRecordingPaths(writer.recordingId);
           await Promise.all([
-            fs.promises.unlink(writer.partPath).catch(() => {}),
+            preserveUnfinishedRecording(writer.recordingId, writer.partPath),
             fs.promises.unlink(thumbPath).catch(() => {}),
             fs.promises.unlink(thumbPartPath).catch(() => {}),
           ]);

@@ -14,6 +14,7 @@ const {
   isUntrustedTerminalInputPrompt,
 } = require("../../../domain/terminalPromptSecurity.shared.cjs");
 const {
+  assertVaultPinsUsableForConnection,
   buildAuthoritativeKnownHostsContent,
   buildExternalHostKeySshOptions,
   vaultPinsConnectionHosts,
@@ -334,6 +335,12 @@ function createMoshSessionApi(ctx) {
       };
     
       try {
+        if (options.verifyHostKeys !== false) {
+          assertVaultPinsUsableForConnection(options.knownHosts, [
+            { hostname: options.hostname, port: options.port || 22 },
+            ...(Array.isArray(options.jumpHosts) ? options.jumpHosts : []),
+          ]);
+        }
         if (typeof options.privateKey === "string" && options.privateKey.trim().length > 0) {
           const keyPath = await writeMoshAuthTempFile(
             safeMoshAuthFileName(sessionId, options.keyId, ".pem"),

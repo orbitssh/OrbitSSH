@@ -232,3 +232,21 @@ test('RemoteDesktopToolbar renders Standard RDP security badge only when not usi
   assert.match(tlsHtml, /Encrypted TLS connection/);
   assert.doesNotMatch(tlsHtml, /Standard RDP Security/);
 });
+
+
+test('RemoteDesktopToolbar makes unverified encrypted VNC visibly amber and distinguishes plaintext', () => {
+  for (const [label, visible] of [
+    ['RSA-AES (unverified)', 'RSA-AES (unverified)'],
+    ['TLS (anonymous)', 'TLS (anonymous, unverified)'],
+  ]) {
+    const html = renderToolbar({ protocol: 'vnc', encrypted: true, encryptedSecurityLabel: label, encryptedSecurityVerified: false });
+    assert.ok(html.includes(`title="${visible}"`));
+    assert.match(html, /text-amber-600[^>]*data-vnc-security-warning="true"/);
+    assert.doesNotMatch(html, /class="[^" ]*[^"]*text-emerald-500\/80[^"]*"[^>]*aria-label="(?:RSA-AES|TLS)/);
+  }
+  const clear = renderToolbar({ protocol: 'vnc', encrypted: false, legacySecurityBadge: 'RFB (auth only)', encryptedSecurityVerified: false });
+  assert.ok(clear.includes('RFB (auth only, unencrypted)'));
+  const verified = renderToolbar({ protocol: 'vnc', encrypted: true, encryptedSecurityLabel: 'TLS', encryptedSecurityVerified: true });
+  assert.ok(verified.includes('aria-label="TLS (verified)"'));
+  assert.doesNotMatch(verified, /data-vnc-security-warning="true"/);
+});

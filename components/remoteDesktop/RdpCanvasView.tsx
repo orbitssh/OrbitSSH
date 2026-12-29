@@ -163,7 +163,8 @@ export function classifyRdpConnectFailure(
     || kind === errorKinds.General;
 
   // CRITICAL: In `auto` mode, if negotiation fails BEFORE credentials are sent,
-  // step through NLA -> TLS -> Standard RDP. NEVER auto-retry on WrongPassword /
+  // NLA may fall back to TLS, but Standard RDP always requires the explicit
+  // host setting. NEVER auto-retry on WrongPassword /
   // LogonFailure / AccessDenied (or transport/proxy/unknown errors) to prevent
   // Windows NLA account lockout or false downgrades!
   const nextFallbackStage = canTriggerAutoFallback
@@ -178,7 +179,9 @@ export function classifyRdpConnectFailure(
 
   return {
     nextFallbackStage,
-    message: rawMsg.split('\n')[0] || 'RDP connection failed',
+    message: configuredMode !== 'rdp' && /standard.rdp.security|ssl_not_allowed_by_server/i.test(rawMsg)
+      ? 'Server requires Standard RDP, which cannot verify its certificate. Select Standard RDP explicitly in host settings only if you trust the connection.'
+      : rawMsg.split('\n')[0] || 'RDP connection failed',
     isAuthError,
     kind,
   };

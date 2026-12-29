@@ -600,3 +600,38 @@ test("createHostVerifier includes existing known host details when a key changes
 
   assert.equal(await acceptedPromise, true);
 });
+
+
+test("real parseable Ed25519 host keys are stored in canonical OpenSSH format", () => {
+  const publicKey = crypto.generateKeyPairSync("ed25519").publicKey;
+  const rawKey = Buffer.concat([sshString("ssh-ed25519"),
+    sshString(publicKey.export({ type: "spki", format: "der" }).subarray(-32))]);
+  const parsed = require("ssh2").utils.parseKey(rawKey);
+  assert.ok(!(parsed instanceof Error), "exercise the real ssh2 parser path");
+  assert.deepEqual(parsed.getPublicSSH(), rawKey);
+  const info = describeHostKey(rawKey);
+  assert.equal(info.publicKey, `ssh-ed25519 ${rawKey.toString("base64")}`);
+  const { formatVaultKnownHostLine } = require("./externalSshHostKeyPolicy.cjs");
+  assert.equal(formatVaultKnownHostLine({ hostname: "h", ...info }), `h ${info.publicKey}`);
+});
+
+test("legacy lossy public key offers repair only after the saved fingerprint matches", async () => {
+  const publicKey = crypto.generateKeyPairSync("ed25519").publicKey;
+  const rawKey = Buffer.concat([sshString("ssh-ed25519"),
+    sshString(publicKey.export({ type: "spki", format: "der" }).subarray(-32))]);
+  const sent = [];
+  const sender = { id: 44, isDestroyed: () => false, send: (_channel, request) => sent.push(request) };
+  const knownHost = { id: "legacy", hostname: "h", port: 22, keyType: "ssh-ed25519",
+    publicKey: rawKey.toString("utf8"), fingerprint: hashKey(rawKey) };
+  const verifier = createHostVerifier({ sender, sessionId: "repair", hostname: "h", knownHosts: [knownHost] });
+  const pending = new Promise((resolve) => verifier(rawKey, resolve));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].knownHostId, "legacy");
+  assert.equal(sent[0].fingerprint, knownHost.fingerprint);
+  assert.equal(sent[0].publicKey, `ssh-ed25519 ${rawKey.toString("base64")}`);
+  handleResponse({ sender }, { requestId: sent[0].requestId, accept: true, addToKnownHosts: true });
+  assert.equal(await pending, true);
+  const unattended = createHostVerifier({ sender, hostname: "h", knownHosts: [knownHost], unattended: true });
+  assert.equal(await new Promise((resolve) => unattended(rawKey, resolve)), true);
+  assert.equal(sent.length, 1, "unattended dial does not rewrite a known host");
+});

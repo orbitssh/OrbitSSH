@@ -34,6 +34,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const os = require("node:os");
 const { execFileSync } = require("node:child_process");
+const { matchesHostAndPort, getKnownHostFingerprint, normalizeFingerprint, hasMissingPublicKeyBlob } = require("./hostKeyVerifier.cjs");
 
 const formatVaultKnownHostLine = (knownHost, { hostnameOverride, portOverride, bareHostField = false } = {}) => {
   const hostname = String(hostnameOverride || knownHost?.hostname || "").trim();
@@ -47,6 +48,7 @@ const formatVaultKnownHostLine = (knownHost, { hostnameOverride, portOverride, b
     ? hostname
     : (port !== 22 ? `[${hostname}]:${port}` : hostname);
   const pubKey = String(knownHost.publicKey || "").trim();
+  if (/[\u0000\uFFFD]/.test(pubKey)) return null;
   const parts = pubKey.split(/\s+/);
   let keyType = typeof knownHost.keyType === "string" ? knownHost.keyType.trim() : "";
   let keyBlob = "";
@@ -74,6 +76,10 @@ const formatVaultKnownHostLine = (knownHost, { hostnameOverride, portOverride, b
     return null;
   }
   if (!keyType || !keyBlob) return null;
+  // A record with an explicit canonical SHA-256 pin must never publish key
+  // material different from that fingerprint (including after migration).
+  if (/^[A-Za-z0-9+/]{43}$/.test(normalizeFingerprint(knownHost.fingerprint))
+      && hasMissingPublicKeyBlob(knownHost)) return null;
   return `${hostField} ${keyType} ${keyBlob}`;
 };
 
@@ -364,6 +370,27 @@ const filterKnownHostsContentExcludingVaultHosts = (content, vaultSelectors) => 
     kept.push(rawLine.trimEnd());
   }
   return kept.filter(Boolean).join("\n");
+};
+
+// An external OpenSSH client cannot use a fingerprint-only pin. Do not
+// silently drop that pin and trust a different system key (or ET accept-new).
+// Users can repair the record by reconnecting in OrbitSSH's built-in SSH
+// terminal and saving the verified public key, without rotating its fingerprint.
+const assertVaultPinsUsableForConnection = (knownHosts, connectionHosts = []) => {
+  if (!Array.isArray(knownHosts)) return;
+  for (const target of connectionHosts) {
+    const entries = knownHosts.filter((entry) =>
+      matchesHostAndPort(entry, target?.hostname, target?.port || 22));
+    for (const entry of entries) {
+      if (formatVaultKnownHostLine(entry)) continue;
+      const fingerprint = getKnownHostFingerprint(entry);
+      // If a usable copy of exactly the same pin exists, it already enforces
+      // the original trust. Other algorithms or older keys do not replace it.
+      if (fingerprint && entries.some((candidate) =>
+        formatVaultKnownHostLine(candidate) && getKnownHostFingerprint(candidate) === fingerprint)) continue;
+      throw new Error(`Saved host key for ${target.hostname}:${target.port || 22} has no usable public-key data. Reconnect using the built-in SSH terminal, verify the saved fingerprint and choose Add and continue to repair it before using Mosh or EternalTerminal.`);
+    }
+  }
 };
 
 /**
@@ -918,6 +945,7 @@ const buildExternalHostKeyConfigLines = ({
 };
 
 module.exports = {
+  assertVaultPinsUsableForConnection,
   buildAuthoritativeKnownHostsContent,
   buildExternalHostKeyConfigLines,
   buildExternalHostKeySshOptions,

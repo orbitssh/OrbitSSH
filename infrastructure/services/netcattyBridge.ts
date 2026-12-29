@@ -18,6 +18,7 @@ export interface RemoteDesktopStartOptions {
   quality?: "auto" | "high" | "medium" | "low" | "lossless";
   vncQuality?: number;
   vncCompressionLevel?: number;
+  allowInsecureVnc?: boolean;
   securityMode?: "auto" | "nla" | "tls" | "rdp" | "tls-legacy";
   allowLegacyTls?: boolean;
   ignoreCertErrors?: boolean;
@@ -362,16 +363,20 @@ export interface RemoteDesktopRecordingsBridgeApi {
   begin(options: {
     mimeType?: string;
     hostLabel?: string;
+    maxBytes?: number;
+    protectedIds?: string[];
     protocol: "rdp" | "vnc";
   }): Promise<{ recordingId: string }>;
   append(options: {
     recordingId: string;
     chunk: Uint8Array;
+    protectedIds?: string[];
   }): Promise<{ bytesWritten: number }>;
   finish(options: {
     recordingId: string;
     durationMs: number;
     hasAudio?: boolean;
+    recoverPartial?: boolean;
     maxBytes?: number;
     retentionDays?: number;
     protectedIds?: string[];
@@ -380,6 +385,7 @@ export interface RemoteDesktopRecordingsBridgeApi {
     bytes: number;
     durationMs: number;
     playbackUrl: string;
+    partial?: boolean;
   }>;
   abort(options: { recordingId: string }): Promise<{ ok: boolean }>;
   getPlaybackUrl(options: {

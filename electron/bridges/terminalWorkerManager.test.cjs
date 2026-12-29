@@ -5354,3 +5354,32 @@ test("canonical SSH debug log path is seeded in worker env and synced on updates
   parentPort.emit("message", { kind: "set-ssh-debug-log-path", value: null });
   assert.deepEqual(syncedPaths, ["/custom/Netcatty/456_2_netcatty-ssh.log", null]);
 });
+
+test("filewatch worker notifications stay private when workspace is locked or alternate", async t => {
+  const child = new FakeChild();
+  let allowed = false;
+  const notifications = [];
+  class Notification {
+    static isSupported() { return true; }
+    constructor(options) { this.options = options; }
+    show() { notifications.push(this.options); }
+  }
+  const manager = createTerminalWorkerManager({
+    utilityProcess: { fork: () => child },
+    electronModule: { Notification },
+    canShowFileWatchNotification: () => allowed,
+  });
+  t.after(() => manager.stop());
+  const pending = manager.request("netcatty:filewatch:cleanup", {});
+  child.emit("message", { kind: "filewatch-notification", body: "private recovery path" });
+  assert.deepEqual(notifications, []);
+  allowed = true;
+  child.emit("message", { kind: "filewatch-notification", body: "recovery saved" });
+  assert.deepEqual(notifications, [{ title: "OrbitSSH", body: "recovery saved" }]);
+  child.emit("message", {
+    kind: "response",
+    requestId: child.messages.find(message => message.kind === "request").requestId,
+    result: true,
+  });
+  assert.equal(await pending, true);
+});

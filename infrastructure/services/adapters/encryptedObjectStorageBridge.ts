@@ -178,6 +178,8 @@ export function encryptedObjectStorageAsCloudAdapter(
      */
     assumeVerifiedWrites?: boolean;
     remoteInspection?: Pick<CloudAdapter, 'inspectRemote' | 'remoteValidator'>;
+    /** Bind third-party WebDAV writes to the exact file used by the merge. */
+    bindWritesToRemoteSnapshot?: boolean;
   } = {},
 ): CloudAdapter {
   const objectKey = options.objectKey ?? DEFAULT_ENCRYPTED_SYNC_OBJECT_KEY;
@@ -193,6 +195,7 @@ export function encryptedObjectStorageAsCloudAdapter(
    * - undefined: unknown / unconditional
    */
   let lastRevision: string | null | undefined;
+  let revisionBySnapshot = new WeakMap<SyncedFile, string>();
 
   const refreshResourceId = (fallback?: string | null): string | null => {
     const resolved = options.resolveResourceId?.();
@@ -245,6 +248,7 @@ export function encryptedObjectStorageAsCloudAdapter(
       authenticated = false;
       sessionConnected = false;
       lastRevision = undefined;
+      revisionBySnapshot = new WeakMap();
       capabilities = null;
       account = null;
       resourceId = null;
@@ -264,7 +268,7 @@ export function encryptedObjectStorageAsCloudAdapter(
         throw error;
       }
     },
-    async upload(syncedFile: SyncedFile, uploadOptions?: { signal?: AbortSignal }): Promise<string> {
+    async upload(syncedFile: SyncedFile, uploadOptions?: { signal?: AbortSignal; expectedRemote?: SyncedFile | null }): Promise<string> {
       try {
         await ensureConnected();
         const bytes = syncedFileToBytes(syncedFile);
@@ -285,11 +289,15 @@ export function encryptedObjectStorageAsCloudAdapter(
           );
         }
         const conditional = capabilities?.conditionalWrites === true;
+        const snapshot = uploadOptions?.expectedRemote;
+        const expectedRevision = options.bindWritesToRemoteSnapshot
+          ? (snapshot === null ? null : snapshot ? revisionBySnapshot.get(snapshot) : undefined)
+          : lastRevision;
         let writeResult: EncryptedObjectWriteResult;
         try {
           writeResult = await storage.writeObject(objectKey, bytes, {
-            ...(conditional && lastRevision !== undefined
-              ? { expectedRevision: lastRevision }
+            ...(conditional && expectedRevision !== undefined
+              ? { expectedRevision }
               : {}),
             signal: uploadOptions?.signal,
           });
@@ -307,6 +315,9 @@ export function encryptedObjectStorageAsCloudAdapter(
           // maxObjectBytes above and refresh revision from the write result.
           if (typeof writeResult.revision === 'string' && writeResult.revision.length > 0) {
             lastRevision = writeResult.revision;
+            if (options.bindWritesToRemoteSnapshot) revisionBySnapshot.set(syncedFile, writeResult.revision);
+          } else if (options.bindWritesToRemoteSnapshot) {
+            lastRevision = undefined;
           }
         } else {
           // Host-owned write verification: re-read and compare ciphertext bytes.
@@ -351,7 +362,11 @@ export function encryptedObjectStorageAsCloudAdapter(
         } else {
           lastRevision = undefined;
         }
-        return bytesToSyncedFile(result.bytes);
+        const remote = bytesToSyncedFile(result.bytes);
+        if (options.bindWritesToRemoteSnapshot && typeof lastRevision === 'string') {
+          revisionBySnapshot.set(remote, lastRevision);
+        }
+        return remote;
       } catch (error) {
         markSessionStale();
         throw error;
@@ -377,12 +392,13 @@ export function encryptedObjectStorageAsCloudAdapter(
 }
 
 /**
- * WebDAV-specific capabilities: atomic replacement via temp+MOVE, no native revisions.
+ * Generic legacy adapter cannot promise conditional writes or atomic replacement.
+ * The production WebDAV storage wrapper carries HTTP revisions explicitly.
  */
 export function webdavEncryptedObjectCapabilities(): EncryptedObjectStorageCapabilities {
   return {
     revisions: false,
     conditionalWrites: false,
-    atomicReplacement: true,
+    atomicReplacement: false,
   };
 }

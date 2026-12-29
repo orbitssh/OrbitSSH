@@ -28,7 +28,11 @@ async function startServer(t, { etag = '"v1"' } = {}) {
       const chunks = [];
       req.on("data", (chunk) => chunks.push(chunk));
       req.on("end", () => {
-        state.files.set(req.url, JSON.parse(Buffer.concat(chunks).toString()));
+        if (req.headers["if-match"] !== state.etag) {
+          res.writeHead(412); res.end(); return;
+        }
+        state.file = JSON.parse(Buffer.concat(chunks).toString());
+        state.etag = '"uploaded"';
         res.writeHead(201);
         res.end();
       });
@@ -89,7 +93,7 @@ test("WebDAV without server validators keeps downloading for correctness", async
 
 test("WebDAV upload returns the verification GET ETag so the next inspect skips", async (t) => {
   const { state, config } = await startServer(t);
-  const result = await handleWebdavUpload(config, { ...file, payload: "uploaded-vault" });
+  const result = await handleWebdavUpload(config, { ...file, payload: "uploaded-vault" }, '"v1"');
   assert.equal(result.etag, '"uploaded"');
   const bodyGets = state.bodyGets;
   const inspection = await handleWebdavDownload(config, result.etag);

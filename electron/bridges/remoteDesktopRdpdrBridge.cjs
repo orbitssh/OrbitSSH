@@ -1493,7 +1493,9 @@ function createRemoteDesktopRdpdrBridge(options = {}) {
         const handle = state.handles.get(Number(request.fileId));
         if (!handle) return { ...baseResp, status: NTSTATUS.NO_SUCH_FILE };
         if (handle.fh && !drive.readOnly && typeof handle.fh.datasync === "function") {
-          try { await handle.fh.datasync(); } catch { /* ignore */ }
+          try { await handle.fh.datasync(); } catch (err) {
+            return { ...baseResp, status: mapErrnoToNtStatus(err) };
+          }
         }
         return { ...baseResp, status: NTSTATUS.SUCCESS };
       }

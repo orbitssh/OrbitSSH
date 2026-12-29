@@ -53,6 +53,7 @@ function createMoshStatsConnectionApi(ctx) {
   // signing stays on the hardware token via ssh-add / the FIDO agent. The
   // stats companion must not build a software certificate agent from them.
   const { looksLikeSkOpenSshMaterial } = require("../sshAuthHelper.cjs");
+  const { vaultHasHostKeyRecord } = require("../hostKeyVerifier.cjs");
   with (ctx) {
     // Resolve a usable, non-interactive private key (+ passphrase) for the
     // companion connection. Returns null when the key is missing, encrypted
@@ -139,11 +140,13 @@ function createMoshStatsConnectionApi(ctx) {
             fingerprint: keyInfo.fingerprint,
           });
           trust.trusted = decision.status === "trusted";
-          // Fall back to the system OpenSSH known_hosts (Mosh's real trust
-          // source) only when Netcatty's snapshot does not already vouch for
-          // the key. Matching is by the live key's fingerprint, so this can
-          // only confirm — never override a mismatch into acceptance.
-          if (!trust.trusted && isHostKeyTrustedBySystem) {
+          // The primary Mosh/ET bootstrap treats vault pins as authoritative.
+          // Never allow a stale system entry to override a changed key, or
+          // to introduce a different algorithm for an already-pinned endpoint.
+          // Even a legacy fingerprint-only vault entry is an explicit pin.
+          if (decision.status === "unknown"
+            && !vaultHasHostKeyRecord(knownHosts, hostname, port)
+            && isHostKeyTrustedBySystem) {
             trust.trusted = isHostKeyTrustedBySystem({
               hostname,
               port,

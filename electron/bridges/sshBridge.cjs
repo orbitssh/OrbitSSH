@@ -460,6 +460,7 @@ async function connectThroughChain(event, options, jumpHosts, targetHost, target
   const sshDiagnosticLogger = options?._sshDiagnosticLogger || log;
   const keyboardInteractiveScope = options?._keyboardInteractiveScope || "terminal";
   let currentSocket = null;
+  let pendingConnection = null;
 
   const sendProgress = (hop, total, label, status, error) => {
     if (!sender.isDestroyed()) {
@@ -482,6 +483,7 @@ async function connectThroughChain(event, options, jumpHosts, targetHost, target
 
       const SSHClient = getSsh2().Client;
       const conn = new SSHClient();
+      pendingConnection = conn;
       if (options?._tunnelRef) {
         options._tunnelRef.pendingConn = conn;
         options._tunnelRef.chainConnections = connections;
@@ -879,6 +881,7 @@ async function connectThroughChain(event, options, jumpHosts, targetHost, target
       });
 
       connections.push(conn);
+      pendingConnection = null;
 
       // Determine next target
       let nextHost, nextPort, nextConnectionTimeouts;
@@ -945,7 +948,10 @@ async function connectThroughChain(event, options, jumpHosts, targetHost, target
       options._tunnelRef.pendingConn = null;
       options._tunnelRef.chainConnections = connections;
     }
-    // Cleanup on error
+    // Cleanup on error, including the current hop if it failed before
+    // the ready handler could add it to the established connections list.
+    try { pendingConnection?.destroy?.(); } catch { }
+    try { currentSocket?.destroy?.(); } catch { }
     for (const conn of connections) {
       try { conn.end(); } catch { }
     }
@@ -1009,6 +1015,7 @@ function getExecCommandApi() {
       prepareSystemSshAgentForAuth, getAvailableAgentSocket,
       isPassphraseCancelledError, buildAlgorithms, buildAuthHandler, applyAuthToConnOpts,
       createKeyboardInteractiveHandler, shouldSkipKiPasswordAutoFill, resolveSshConnectionTimeouts,
+      connectThroughChain, createProxySocket,
     });
   }
   return _execCommandApi;

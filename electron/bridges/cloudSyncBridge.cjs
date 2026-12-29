@@ -21,128 +21,84 @@ const loadNodeHttpHandler = () => (nodeHttpHandlerModule ??= require("@smithy/no
 const SYNC_FILE_NAME = "netcatty-vault.json";
 
 /**
- * Some WebDAV servers (esp. lightweight / local ones) overwrite existing
- * files without truncating when the new body is shorter. That leaves trailing
- * non-whitespace bytes from the previous longer body and breaks JSON.parse
- * (#2223).
- *
- * Strategy:
- * 1) Prefer fixed-name temp PUT + MOVE (atomic, exact size) when supported.
- * 2) Otherwise in-place PUT padded with spaces to at least the previous
- *    length, then re-read and verify JSON. Retry with a larger pad if a
- *    concurrent writer grew the file (stale-length race). JSON.parse
- *    ignores trailing whitespace, so the canonical path never needs DELETE.
+ * Some WebDAV servers overwrite shorter files without truncating (#2223).
+ * Preserve compatibility by padding against the exact observed revision, and
+ * use a single conditional PUT on the canonical object. Never retry a
+ * mismatch: it can be another device's valid, newly committed snapshot.
+ * A temporary MOVE is not equivalent: ordinary HTTP If-Match on MOVE applies
+ * to the source, and target precondition support varies across DAV servers.
  */
 const serializeSyncedFileBody = (syncedFile) =>
   Buffer.from(JSON.stringify(syncedFile), "utf8");
 
-const safeDeleteWebdavPath = async (client, path) => {
-  try {
-    if (await client.exists(path)) {
-      await client.deleteFile(path);
-    }
-  } catch {
-    // Best-effort cleanup only (temp files).
-  }
-};
-
-/** Pad body with spaces so non-truncating PUTs cannot leave garbage. */
 const padBodyToAtLeast = (bodyBuffer, minLength) => {
-  if (!minLength || minLength <= bodyBuffer.length) return bodyBuffer;
+  if (minLength <= bodyBuffer.length) return bodyBuffer;
   return Buffer.concat([bodyBuffer, Buffer.alloc(minLength - bodyBuffer.length, 0x20)]);
 };
 
-/**
- * Strict upload check: remote must be exactly the intended body, optionally
- * followed only by whitespace. Do NOT use parseSyncedFileJson here — that
- * helper intentionally recovers trailing garbage on download.
- */
 const remoteMatchesUploadedBody = (remoteText, bodyBuffer) => {
   const bodyText = bodyBuffer.toString("utf8");
-  if (!remoteText.startsWith(bodyText)) return false;
-  return /^\s*$/.test(remoteText.slice(bodyText.length));
+  return remoteText.startsWith(bodyText) && /^\s*$/.test(remoteText.slice(bodyText.length));
 };
 
-const readExistingByteLengthStrict = async (client, path) => {
-  let exists = false;
-  try {
-    exists = await client.exists(path);
-  } catch (error) {
-    throw new Error(
-      `WebDAV replace aborted: could not check existing file (${
-        error instanceof Error ? error.message : String(error)
-      })`
-    );
-  }
-  if (!exists) return 0;
-  try {
-    const existing = await client.getFileContents(path, { format: "text" });
-    if (existing == null) return 0;
-    return Buffer.byteLength(String(existing), "utf8");
-  } catch (error) {
-    throw new Error(
-      `WebDAV replace aborted: could not read existing file length (${
-        error instanceof Error ? error.message : String(error)
-      })`
-    );
-  }
-};
+// Only a single strong HTTP validator can serve as the compare-and-swap key.
+const isStrongWebdavEtag = (etag) =>
+  typeof etag === "string" && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+
+const webdavConflict = (message) => new Error(`conditional write conflict: ${message}`);
+const webdavStatus = (error) => error?.status ?? error?.response?.status;
 
 const readRemoteText = async (client, path) => {
-  const remote = await client.getFileContents(path, { format: "text", details: true });
-  return { text: String(remote.data ?? ""), etag: remote.headers.etag || undefined };
+  try {
+    const remote = await client.getFileContents(path, { format: "text", details: true });
+    return { text: String(remote.data ?? ""), etag: remote.headers.etag || undefined };
+  } catch (error) {
+    if (webdavStatus(error) === 404) return null;
+    throw error;
+  }
 };
 
-const putWebdavFileReplacing = async (client, path, bodyBuffer) => {
-  // Fixed temp name so failed cleanups cannot accumulate one full vault per sync.
-  const tmpPath = `${path}.tmp`;
+const webdavWritePrecondition = (remote, expected) => {
+  if (remote && !isStrongWebdavEtag(remote.etag)) {
+    throw new Error("This WebDAV server does not provide a strong ETag; safe synchronization cannot write or delete. Download is still available.");
+  }
+  if (expected === null) {
+    if (remote) throw webdavConflict("a remote vault already exists");
+    return { "If-None-Match": "*" };
+  }
+  if (!isStrongWebdavEtag(expected)) {
+    throw new Error("WebDAV safe synchronization requires a previously downloaded strong ETag or confirmed absence.");
+  }
+  if (!remote || remote.etag !== expected) {
+    throw webdavConflict("the remote vault changed since it was downloaded");
+  }
+  return { "If-Match": expected };
+};
 
-  // Optional atomic path: pad temp (in case a stale non-truncated .tmp remains),
-  // MOVE into place, then strictly verify the destination.
+const putWebdavFileReplacing = async (client, path, bodyBuffer, expected) => {
+  // This read obtains the exact byte length for non-truncating servers, NOT
+  // a new expected revision: only the caller's merge snapshot authorizes a write.
+  const current = await readRemoteText(client, path);
+  const headers = webdavWritePrecondition(current, expected);
+  const payload = padBodyToAtLeast(bodyBuffer, Buffer.byteLength(current?.text ?? "", "utf8"));
   try {
-    let tmpMinLen = 0;
-    try {
-      tmpMinLen = await readExistingByteLengthStrict(client, tmpPath);
-    } catch {
-      tmpMinLen = 0;
+    const written = await client.putFileContents(path, payload, { overwrite: true, headers });
+    if (written === false) throw webdavConflict("the remote vault changed before the write");
+  } catch (error) {
+    if ([404, 409, 412, 423].includes(webdavStatus(error))) {
+      throw webdavConflict("the remote vault changed before the write");
     }
-    await client.putFileContents(tmpPath, padBodyToAtLeast(bodyBuffer, tmpMinLen), {
-      overwrite: true,
-    });
-    await client.moveFile(tmpPath, path, { overwrite: true });
-    const moved = await readRemoteText(client, path);
-    if (remoteMatchesUploadedBody(moved.text, bodyBuffer)) {
-      return moved.etag;
-    }
-  } catch {
-    // fall through to padded in-place PUT
+    throw error;
   }
-  await safeDeleteWebdavPath(client, tmpPath);
 
-  // Keep the canonical path visible. Pad + strict verify so non-truncating
-  // servers and concurrent writers that grow the remote cannot leave garbage.
-  let minLen = await readExistingByteLengthStrict(client, path);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const payload = padBodyToAtLeast(bodyBuffer, minLen);
-    await client.putFileContents(path, payload, { overwrite: true });
-    let remote;
-    try {
-      remote = await readRemoteText(client, path);
-    } catch (error) {
-      throw new Error(
-        `WebDAV upload verification failed: could not re-read file (${
-          error instanceof Error ? error.message : String(error)
-        })`
-      );
-    }
-    if (remoteMatchesUploadedBody(remote.text, bodyBuffer)) {
-      return remote.etag;
-    }
-    minLen = Math.max(minLen, Buffer.byteLength(remote.text, "utf8"), bodyBuffer.length);
+  const remote = await readRemoteText(client, path);
+  if (!remote || !remoteMatchesUploadedBody(remote.text, bodyBuffer)) {
+    throw webdavConflict("the remote vault differs after the write; no overwrite was retried");
   }
-  throw new Error(
-    "WebDAV upload verification failed: remote file still does not match uploaded body after padded PUT"
-  );
+  if (!isStrongWebdavEtag(remote.etag)) {
+    throw new Error("WebDAV write returned no strong ETag; safe synchronization cannot confirm the new revision.");
+  }
+  return remote.etag;
 };
 
 /**
@@ -408,7 +364,7 @@ const handleWebdavUpload = async (config, syncedFile, expected) => {
     const client = await buildWebdavClient(config);
     const path = getWebdavPath();
     const body = serializeSyncedFileBody(syncedFile);
-    const etag = await putWebdavFileReplacing(client, path, body);
+    const etag = await putWebdavFileReplacing(client, path, body, expected);
     return { resourceId: path, etag };
   } catch (error) {
     throw wrapWebdavError("upload", error, config);
@@ -447,9 +403,20 @@ const handleWebdavDelete = async (config, expected) => {
   try {
     const client = await buildWebdavClient(config);
     const path = getWebdavPath();
-    const exists = await client.exists(path);
-    if (!exists) return { ok: true };
-    await client.deleteFile(path);
+    const current = await readRemoteText(client, path);
+    if (!current) {
+      if (expected == null) return { ok: true };
+      throw webdavConflict("the remote vault disappeared before deletion");
+    }
+    const headers = webdavWritePrecondition(current, expected);
+    try {
+      await client.deleteFile(path, { headers });
+    } catch (error) {
+      if ([404, 409, 412, 423].includes(webdavStatus(error))) {
+        throw webdavConflict("the remote vault changed before deletion");
+      }
+      throw error;
+    }
     return { ok: true };
   } catch (error) {
     throw wrapWebdavError("delete", error, config);
@@ -665,6 +632,7 @@ module.exports = {
   handleWebdavInitialize,
   handleWebdavUpload,
   handleWebdavDownload,
+  handleWebdavDelete,
   parseSyncedFileJson,
   putWebdavFileReplacing,
   buildBasicAuthHeader,

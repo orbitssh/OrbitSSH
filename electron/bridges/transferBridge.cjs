@@ -6955,6 +6955,8 @@ async function startTransferNow(event, payload, onProgress) {
         stagedPath: transfer.resumable ? deterministicStagePath : undefined,
         allowInPlaceFallback: !transfer.resumable && payload.requireSafeStaging !== true,
         requireSafeStaging: payload.requireSafeStaging === true,
+        expectedRemoteDigest: payload.expectedRemoteDigest,
+        expectedUploadDigest: payload.expectedUploadDigest,
         preserveStageOnUploadError: transfer.resumable,
         signal: transfer.signal,
         assertCanPromote() {
@@ -7040,13 +7042,17 @@ async function startTransferNow(event, payload, onProgress) {
       });
       transfer.warning = uploadResult?.warning;
       transfer.stagedRemote = null;
-      await restoreRemoteUploadModeBestEffort(
-        client,
-        targetSftpId,
-        targetPath,
-        resolvedTargetEncoding,
-        existingRemoteMode,
-      );
+      // External edits restore permissions on the stage before atomic
+      // publication; do not modify a possibly newer pathname afterwards.
+      if (payload.expectedRemoteDigest === undefined) {
+        await restoreRemoteUploadModeBestEffort(
+          client,
+          targetSftpId,
+          targetPath,
+          resolvedTargetEncoding,
+          existingRemoteMode,
+        );
+      }
 
     } else if (sourceType === 'sftp' && targetType === 'local') {
       const client = sftpClients.get(sourceSftpId);
@@ -7501,7 +7507,7 @@ async function startTransferNow(event, payload, onProgress) {
 
     sendProgress(fileSize, fileSize);
     // Stamp destination mtime from the source so skip-unchanged can match later.
-    await preserveTransferredDestinationMtime(transfer);
+    if (payload.expectedRemoteDigest === undefined) await preserveTransferredDestinationMtime(transfer);
     logTransferDiag(transfer, "done", {
       transferred: fileSize,
       total: fileSize,
@@ -7606,7 +7612,11 @@ async function startTransferNow(event, payload, onProgress) {
       }
       sendError(err);
     }
-    return { transferId, error: err.message };
+    return {
+      transferId,
+      error: err.message,
+      ...(err?.externalEditConflict ? { externalEditConflict: true } : {}),
+    };
   } finally {
     exclusiveSftpUploadTransaction?.release();
   }

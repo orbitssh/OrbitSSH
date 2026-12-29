@@ -1024,7 +1024,7 @@ function ownerFromAttrs(attrs) {
  *   keep mutating the final destination. Restore mode and ownership bits after
  *   promotion (owner/ACL/xattr/hard-links remain best-effort over SFTP v3).
  */
-async function planRemoteUploadReplace(client, encodedPath, remotePath, signal = null) {
+async function planRemoteUploadReplace(client, encodedPath, remotePath, signal = null, strictContentDigest = false) {
   try {
     const sftp = await requireSftpChannel(client);
     const hasNativeLstat = typeof sftp?.lstat === "function";
@@ -1052,7 +1052,7 @@ async function planRemoteUploadReplace(client, encodedPath, remotePath, signal =
         }
       }
       if (!attrs) return { writeInPlace: false, existingMode: null, destinationExisted: false, destinationSnapshot: null };
-      if (attrsIndicateSymlink(attrs)) {
+      if (attrsIndicateSymlink(attrs) || (strictContentDigest && !attrsIndicateRegularFile(attrs))) {
         return { writeInPlace: true, existingMode: null, destinationExisted: true };
       }
       const mode = Number(attrs.mode);
@@ -1071,7 +1071,7 @@ async function planRemoteUploadReplace(client, encodedPath, remotePath, signal =
           encodedPath,
           remotePath,
           snapshotRemoteTarget(attrs),
-          { scpMode: false, signal },
+          { scpMode: false, signal, forceSftpDigest: strictContentDigest },
         ),
       };
     }
@@ -1115,6 +1115,13 @@ function attrsIndicateDirectory(attrs) {
   if (typeof attrs.isDirectory === "boolean") return attrs.isDirectory;
   const mode = Number(attrs.mode);
   return Number.isFinite(mode) && (mode & 0o170000) === 0o040000;
+}
+
+function attrsIndicateRegularFile(attrs) {
+  if (typeof attrs?.isFile === "function") return !!attrs.isFile();
+  if (typeof attrs?.isFile === "boolean") return attrs.isFile;
+  const mode = Number(attrs?.mode);
+  return Number.isFinite(mode) && (mode & 0o170000) === 0o100000;
 }
 
 function snapshotRemoteTarget(attrs) {
@@ -1204,7 +1211,7 @@ async function tryRemoteSha256Sum(sshClient, remotePath, signal = null, owner = 
 async function computeRemoteContentDigest(client, encodedPath, remotePath, options = {}) {
   const signal = options.signal || null;
   throwIfAborted(signal);
-  const digest = await tryRemoteSha256Sum(client?.client, remotePath, signal, client);
+  const digest = options.forceSftpDigest ? null : await tryRemoteSha256Sum(client?.client, remotePath, signal, client);
   if (digest) {
     throwIfAborted(signal);
     return digest;
@@ -1271,6 +1278,7 @@ async function assertStagedPromotionTargetSafe(
   expectedExisted,
   expectedSnapshot,
   signal = null,
+  strictContentDigest = false,
 ) {
   throwIfAborted(signal);
   const sftp = await requireSftpChannel(client);
@@ -1279,7 +1287,7 @@ async function assertStagedPromotionTargetSafe(
       throw new Error(`Cannot safely recheck remote destination before replace: ${remotePath}`);
     }
     await assertTargetStillMissingWithoutLstat(sftp, encodedPath, remotePath);
-    return;
+    return sftp;
   }
   let attrs = null;
   try {
@@ -1291,7 +1299,7 @@ async function assertStagedPromotionTargetSafe(
       // Runtime lstat may be unsupported despite the method existing. A plain
       // stat may only authorize promotion when it still proves true absence.
       await assertTargetStillMissingWithoutLstat(sftp, encodedPath, remotePath);
-      return;
+      return sftp;
     } else {
       throw err;
     }
@@ -1309,6 +1317,9 @@ async function assertStagedPromotionTargetSafe(
   if (attrsIndicateDirectory(attrs)) {
     throw new Error(`Remote path is a directory: ${remotePath}`);
   }
+  if (strictContentDigest && !attrsIndicateRegularFile(attrs)) {
+    throw new Error(`Remote destination is not a regular file: ${remotePath}`);
+  }
   if (existsNow && !remoteTargetMatchesSnapshot(attrs, expectedSnapshot)) {
     throw new Error(`Remote destination changed during upload: ${remotePath}`);
   }
@@ -1318,9 +1329,10 @@ async function assertStagedPromotionTargetSafe(
       encodedPath,
       remotePath,
       expectedSnapshot,
-      { signal },
+      { signal, forceSftpDigest: strictContentDigest },
     );
   }
+  return sftp;
 }
 
 async function restoreRemoteMode(client, encodedPath, mode, options = {}) {
@@ -1573,6 +1585,22 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
   const preserveStageOnUploadError = options?.preserveStageOnUploadError === true;
   const { isScpModeClient, getScpBackendForClient } = require("./sftpBridge/scpBackend.cjs");
   const scpMode = isScpModeClient(client);
+  const strictEditVersion = options.expectedRemoteDigest !== undefined || options.expectedUploadDigest !== undefined;
+  const createEditConflict = (message, cause) => {
+    const error = new Error(message, { cause });
+    error.externalEditConflict = true;
+    return error;
+  };
+  if (strictEditVersion && (
+    !/^[a-f0-9]{64}$/.test(options.expectedRemoteDigest || "")
+    || !/^[a-f0-9]{64}$/.test(options.expectedUploadDigest || "")
+    || !options.requireSafeStaging
+  )) {
+    throw createEditConflict("External editor version verification is unavailable; reopen the file before editing.");
+  }
+  if (scpMode && strictEditVersion) {
+    throw createEditConflict("Safe remote replacement requires SFTP; SCP cannot publish this edit safely.");
+  }
   const encodedPath = encodePath(remotePath, encoding);
   // Build stable recovery paths before inspecting the destination. A previous
   // interrupted/unclean promotion must be reconciled before we snapshot the
@@ -1583,7 +1611,12 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
   const encodedBackupPath = encodePath(backupLogical, encoding);
   if (scpMode) {
     const backend = getScpBackendForClient(client);
-    await reconcileRemoteUploadBackup({
+    if (options.requireSafeStaging) {
+      const backup = await readRemotePathIfPresent(() => runCancelablePreflight(
+        () => backend.stat(backupLogical, { encoding, signal }),
+      ));
+      if (backup) throw new Error("An earlier remote recovery copy still exists; resolve it before copying.");
+    } else await reconcileRemoteUploadBackup({
       finalPath: remotePath,
       backupPath: backupLogical,
       statTarget: () => runCancelablePreflight(() => backend.stat(remotePath, { encoding, signal })),
@@ -1597,7 +1630,13 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
     // some adapters. Recovery must not make otherwise-valid raw SFTP clients
     // fail before the normal upload plan can run.
     const recoverySftp = await requireSftpChannel(client, { signal });
-    await reconcileRemoteUploadBackup({
+    if (strictEditVersion) {
+      const backup = await readRemotePathIfPresent(() =>
+        runCancelablePreflight(() => inspectRemoteRecoveryEntry(recoverySftp, encodedBackupPath)));
+      if (backup) {
+        throw createEditConflict("An earlier remote recovery copy still exists. Resolve it and reopen the file before editing.");
+      }
+    } else await reconcileRemoteUploadBackup({
       finalPath: remotePath,
       backupPath: backupLogical,
       statTarget: () => runCancelablePreflight(() => inspectRemoteRecoveryEntry(recoverySftp, encodedPath)),
@@ -1613,8 +1652,34 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
   const plan = await runCancelablePreflight(() => (
     scpMode
       ? planScpRemoteUploadReplace(client, remotePath, encoding, signal)
-      : planRemoteUploadReplace(client, encodedPath, remotePath, signal)
+      : planRemoteUploadReplace(client, encodedPath, remotePath, signal, strictEditVersion)
   ));
+  if (scpMode && options.requireSafeStaging && plan.destinationExisted !== false) {
+    // Copying a new pathname can use a single SCP rename. Replacing an
+    // existing pathname requires a two-rename backup sequence, which fails
+    // the safe-staging contract; ordinary non-strict SCP copies stay intact.
+    throw new Error("Safe replacement of an existing remote file requires SFTP; SCP cannot replace it atomically.");
+  }
+  if (strictEditVersion && (
+    plan.destinationExisted !== true
+    || plan.writeInPlace
+    || plan.destinationSnapshot?.contentDigest !== options.expectedRemoteDigest
+  )) {
+    throw createEditConflict("Remote destination changed or cannot be verified since it was opened. Reopen the file to reconcile the changes.");
+  }
+  // Recheck against the same downloaded/last-acknowledged bytes immediately
+  // before publication. Do not downgrade an external edit to metadata-only.
+  const assertPromotionTarget = async () => {
+    try {
+      return await runCancelablePreflight(() => assertStagedPromotionTargetSafe(
+        client, encodedPath, remotePath, plan.destinationExisted,
+        plan.destinationSnapshot, signal, strictEditVersion,
+      ));
+    } catch (error) {
+      if (!strictEditVersion || signal?.aborted || isAbortError(error)) throw error;
+      throw createEditConflict("Remote destination changed or cannot be verified. Reopen the file to reconcile the changes.", error);
+    }
+  };
   const fastPutOptions = { ...options };
   delete fastPutOptions.expectedSize;
   delete fastPutOptions.encoding;
@@ -1624,6 +1689,8 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
   delete fastPutOptions.runCancelablePreflight;
   delete fastPutOptions.allowInPlaceFallback;
   delete fastPutOptions.requireSafeStaging;
+  delete fastPutOptions.expectedRemoteDigest;
+  delete fastPutOptions.expectedUploadDigest;
   delete fastPutOptions.stagedPath;
   delete fastPutOptions.backupPath;
   delete fastPutOptions.preserveStageOnUploadError;
@@ -1752,7 +1819,17 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
         );
       }
     }
-    // Cancel may arrive during the awaited size verify; recheck before promote.
+    // The bytes acknowledged by the watcher must be exactly what we publish,
+    // even if an editor saved again while the local stream was being read.
+    if (strictEditVersion) {
+      const stagedDigest = await runCancelablePreflight(() => computeRemoteContentDigest(
+        client, encodedStagedPath, stagedLogical, { signal, forceSftpDigest: true },
+      ));
+      if (!stagedDigest || stagedDigest !== options.expectedUploadDigest) {
+        throw new Error("The staged external edit does not match the local save; the existing remote file was not written.");
+      }
+    }
+    // Cancel may arrive during the awaited size or digest verify; recheck.
     assertCanPromote();
     if (scpMode) {
       await promoteScpStagedUpload(
@@ -1770,14 +1847,7 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
         signal,
       );
     } else {
-      await runCancelablePreflight(() => assertStagedPromotionTargetSafe(
-          client,
-          encodedPath,
-          remotePath,
-          plan.destinationExisted,
-          plan.destinationSnapshot,
-          signal,
-        ));
+      let inspectedSftp = await assertPromotionTarget();
       assertCanPromote();
       const hasOwnerRestore =
         (Number.isInteger(plan.existingUid) && plan.existingUid >= 0)
@@ -1812,28 +1882,23 @@ async function runRemoteUploadTransaction(client, localPath, remotePath, options
         assertCanPromote();
       }
       if (hasOwnerRestore || hasModeRestore) {
-        await runCancelablePreflight(() => assertStagedPromotionTargetSafe(
-            client,
-            encodedPath,
-            remotePath,
-            plan.destinationExisted,
-            plan.destinationSnapshot,
-            signal,
-          ));
+        inspectedSftp = await assertPromotionTarget();
         assertCanPromote();
       }
       if (options.requireSafeStaging) {
         // Never move the original aside or write into it for a safe replacement.
-        const sftp = await requireSftpChannel(client);
         assertCanPromote();
         if (plan.destinationExisted !== true && plan.destinationExisted !== false) {
           throw new Error("Cannot safely determine remote destination existence.");
         }
         commitPromotion();
         try {
-          if (plan.destinationExisted === true) await posixRenameAsync(sftp, encodedStagedPath, encodedPath);
+          if (plan.destinationExisted === true) await posixRenameAsync(inspectedSftp, encodedStagedPath, encodedPath);
           else await client.rename(encodedStagedPath, encodedPath);
         } catch (error) {
+          if (strictEditVersion) {
+            throw createEditConflict("Safe remote publication was not acknowledged. Reopen the file to reconcile the changes.", error);
+          }
           throw new Error("Safe remote publication was not acknowledged. Refresh the destination before retrying.", { cause: error });
         }
       } else {

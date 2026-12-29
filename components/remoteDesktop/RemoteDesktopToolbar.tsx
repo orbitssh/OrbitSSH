@@ -108,6 +108,8 @@ export interface RemoteDesktopToolbarProps {
   graphicsDetail?: string;
   tunneled?: boolean;
   encrypted?: boolean;
+  encryptedSecurityLabel?: string | null;
+  encryptedSecurityVerified?: boolean;
   legacySecurityBadge?: string | null;
   resolution?: { width: number; height: number } | null;
   fps?: number;
@@ -452,6 +454,17 @@ const RemoteDesktopHostFpsLabel = React.memo(({
 });
 RemoteDesktopHostFpsLabel.displayName = 'RemoteDesktopHostFpsLabel';
 
+function localizeVncSecurityLabel(t: Parameters<typeof tr>[0], label: string | null | undefined, encrypted: boolean, verified: boolean): string {
+  if (encrypted && verified) return tr(t, 'remoteDesktop.network.vncTlsVerified', 'TLS (verified)');
+  if (encrypted && label === 'RSA-AES (unverified)') return tr(t, 'remoteDesktop.network.vncRsaUnverified', 'RSA-AES (unverified)');
+  if (encrypted && label === 'TLS (anonymous)') return tr(t, 'remoteDesktop.network.vncTlsAnonymous', 'TLS (anonymous, unverified)');
+  if (encrypted) return tr(t, 'remoteDesktop.network.vncUnverified', 'Encrypted (unverified)');
+  if (label === 'RFB (auth only)') return tr(t, 'remoteDesktop.network.vncAuthOnly', 'RFB (auth only, unencrypted)');
+  return label === 'RFB (unencrypted)'
+    ? tr(t, 'remoteDesktop.network.vncUnencrypted', 'RFB (unencrypted)')
+    : tr(t, 'remoteDesktop.network.vncUnknown', 'RFB (security unknown)');
+}
+
 const RemoteDesktopNetworkTelemetryPill = React.memo(({
   sessionId,
   protocol,
@@ -459,6 +472,8 @@ const RemoteDesktopNetworkTelemetryPill = React.memo(({
   fpsProp,
   resolutionLabel,
   encrypted,
+  encryptedSecurityLabel,
+  encryptedSecurityVerified = protocol === 'rdp',
   legacySecurityBadge,
   tunneled,
   narrowMode,
@@ -469,11 +484,16 @@ const RemoteDesktopNetworkTelemetryPill = React.memo(({
   fpsProp?: number;
   resolutionLabel: string;
   encrypted?: boolean;
+  encryptedSecurityLabel?: string | null;
+  encryptedSecurityVerified?: boolean;
   legacySecurityBadge?: string | null;
   tunneled?: boolean;
   narrowMode: boolean;
 }) => {
   const { t } = useI18n();
+  const vncBadgeLabel = protocol === 'vnc' && (encrypted || legacySecurityBadge)
+    ? localizeVncSecurityLabel(t, encrypted ? encryptedSecurityLabel : legacySecurityBadge, Boolean(encrypted), encryptedSecurityVerified)
+    : null;
   const [popoverOpen, setPopoverOpen] = useState(false);
   const popoverOpenRef = useRef(popoverOpen);
   popoverOpenRef.current = popoverOpen;
@@ -607,16 +627,16 @@ const RemoteDesktopNetworkTelemetryPill = React.memo(({
             {fpsLabel && <span>· {fpsLabel}</span>}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            {encrypted && (
+            {encrypted && encryptedSecurityVerified && (
               <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400">
                 <Lock size={10} />
-                <span>{tr(t, 'remoteDesktop.network.tlsEncrypted', 'TLS')}</span>
+                <span>{vncBadgeLabel || tr(t, 'remoteDesktop.network.tlsEncrypted', 'TLS')}</span>
               </span>
             )}
-            {!encrypted && legacySecurityBadge && (
+            {((encrypted && !encryptedSecurityVerified) || (!encrypted && legacySecurityBadge)) && (
               <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400">
                 <ShieldAlert size={10} />
-                <span>{legacySecurityBadge}</span>
+                <span>{vncBadgeLabel || legacySecurityBadge}</span>
               </span>
             )}
             {tunneled && (
@@ -642,6 +662,8 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
   graphicsDetail,
   tunneled,
   encrypted,
+  encryptedSecurityLabel,
+  encryptedSecurityVerified = protocol === 'rdp',
   legacySecurityBadge,
   resolution,
   fps,
@@ -714,6 +736,9 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
   onDisconnect,
 }) => {
   const { t } = useI18n();
+  const vncBadgeLabel = protocol === 'vnc' && status === 'connected'
+    ? localizeVncSecurityLabel(t, encrypted ? encryptedSecurityLabel : legacySecurityBadge, Boolean(encrypted), encryptedSecurityVerified)
+    : null;
   const [pinnedFullscreen, setPinnedFullscreen] = useState(false);
   const [hoverReveal, setHoverReveal] = useState(false);
   const [barDensity, setBarDensity] = useState<ToolbarBarDensity>('wide');
@@ -976,14 +1001,14 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                 <span>SSH</span>
               </span>
             )}
-            {!narrowMode && encrypted && (
+            {!narrowMode && encrypted && encryptedSecurityVerified && (
               <Lock
                 size={11}
                 className="shrink-0 text-emerald-500/80"
-                aria-label={tr(t, 'remoteDesktop.toolbar.encrypted', 'Encrypted TLS connection')}
+                aria-label={vncBadgeLabel || tr(t, 'remoteDesktop.toolbar.encrypted', 'Encrypted TLS connection')}
               />
             )}
-            {!narrowMode && !encrypted && legacySecurityBadge && (
+            {isRdp && !narrowMode && !encrypted && legacySecurityBadge && (
               <span
                 className="inline-flex items-center gap-0.5 rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400 shrink-0"
                 title={tr(
@@ -1031,6 +1056,19 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
           </div>
         </TooltipContent>
       </Tooltip>
+
+      {/* Keep an insecure VNC warning outside the clipped host-name container,
+          including compact toolbars. Never replace it with a green lock. */}
+      {vncBadgeLabel && !encryptedSecurityVerified && (
+        <span
+          className="inline-flex max-w-full shrink-0 items-center gap-0.5 rounded bg-amber-500/12 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+          title={vncBadgeLabel}
+          data-vnc-security-warning="true"
+        >
+          <ShieldAlert size={10} className="shrink-0" />
+          <span>{vncBadgeLabel}</span>
+        </span>
+      )}
 
       <div className="mx-0.5 h-3.5 w-px shrink-0 bg-border/50" />
 
@@ -1535,6 +1573,8 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
             fpsProp={fps}
             resolutionLabel={resolutionLabel}
             encrypted={encrypted}
+            encryptedSecurityLabel={encryptedSecurityLabel}
+            encryptedSecurityVerified={encryptedSecurityVerified}
             legacySecurityBadge={legacySecurityBadge}
             tunneled={tunneled}
             narrowMode={narrowMode}

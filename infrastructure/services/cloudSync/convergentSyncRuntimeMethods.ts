@@ -714,6 +714,7 @@ export async function syncConvergentProvidersUnlockedImpl(
         assertSyncSecurityGeneration(this, syncSecurityGeneration);
         runtime.resourceId = await runtime.adapter.upload(file, {
           signal: this.activeSyncAbortSignal,
+          ...(runtime.provider === 'webdav' ? { expectedRemote: runtime.latestRemote } : {}),
         });
         assertSyncSecurityGeneration(this, syncSecurityGeneration);
         runtime.latestRemote = file;
@@ -1260,6 +1261,7 @@ export async function downgradeConvergentSyncImpl(
         assertSyncSecurityGeneration(this, syncSecurityGeneration);
         await adapter.upload(file, {
           signal: this.activeSyncAbortSignal,
+          ...(provider === 'webdav' ? { expectedRemote: before } : {}),
         });
         assertSyncSecurityGeneration(this, syncSecurityGeneration);
         const verifiedFile = await adapter.download({

@@ -471,8 +471,8 @@ export const ruCoreMessages: Messages = {
   'update.restartNow': 'Перезапустить сейчас',
   'update.downloadFailed.title': 'Ошибка обновления',
   'update.downloadFailed.message': 'Не удалось скачать обновление. Вы можете скачать его вручную.',
-  'update.needsSave.title': 'Несохранённые изменения',
-  'update.needsSave.message': 'Сначала сохраните открытые редакторы, затем снова нажмите «Перезапустить сейчас», чтобы установить обновление.',
+  'update.needsSave.title': 'Обновление приостановлено',
+  'update.needsSave.message': 'Сохраните открытые редакторы, дождитесь ответа всех окон, затем снова нажмите «Перезапустить сейчас».',
 
   // Settings > Appearance
   'settings.appearance.uiTheme': 'Тема интерфейса',

@@ -22,19 +22,19 @@ function makeIronError(kind: number, backtrace: string) {
   };
 }
 
-test('classifyRdpConnectFailure falls back straight to rdp on xrdp STANDARD_RDP_SECURITY General error in auto mode', () => {
+test('classifyRdpConnectFailure requires explicit Standard RDP on xrdp STANDARD_RDP_SECURITY General error in auto mode', () => {
   const err = makeIronError(
     IRON_ERROR_KIND.General,
     '[Initiation] reason: client advertised SSL | HYBRID | HYBRID_EX, but server selected STANDARD_RDP_SECURITY\n  at ironrdp_connector',
   );
 
   const outcome = classifyRdpConnectFailure(err, IRON_ERROR_KIND, 'auto', 'none');
-  assert.equal(outcome.nextFallbackStage, 'rdp');
+  assert.equal(outcome.nextFallbackStage, null);
   assert.equal(outcome.isAuthError, false);
   assert.equal(outcome.kind, IRON_ERROR_KIND.General);
   assert.equal(
     outcome.message,
-    '[Initiation] reason: client advertised SSL | HYBRID | HYBRID_EX, but server selected STANDARD_RDP_SECURITY',
+    'Server requires Standard RDP, which cannot verify its certificate. Select Standard RDP explicitly in host settings only if you trust the connection.',
   );
 
   // Also works if already at the 'tls' fallback stage
@@ -47,7 +47,7 @@ test('classifyRdpConnectFailure falls back straight to rdp on xrdp STANDARD_RDP_
     'auto',
     'tls',
   );
-  assert.equal(fromTls.nextFallbackStage, 'rdp');
+  assert.equal(fromTls.nextFallbackStage, null);
 
   // Never loops once already at 'rdp' stage
   const fromRdp = classifyRdpConnectFailure(err, IRON_ERROR_KIND, 'auto', 'rdp');
@@ -124,7 +124,7 @@ test('classifyRdpConnectFailure never retries on auth, RDCleanPath, ProxyConnect
   }
 });
 
-test('classifyRdpConnectFailure steps NegotiationFailure none -> tls -> rdp -> null in auto mode', () => {
+test('classifyRdpConnectFailure steps NegotiationFailure none -> tls -> stop in auto mode', () => {
   const genericNego = makeIronError(IRON_ERROR_KIND.NegotiationFailure, 'SSL_REQUIRED_BY_SERVER');
   assert.equal(
     classifyRdpConnectFailure(genericNego, IRON_ERROR_KIND, 'auto', 'none').nextFallbackStage,
@@ -132,7 +132,7 @@ test('classifyRdpConnectFailure steps NegotiationFailure none -> tls -> rdp -> n
   );
   assert.equal(
     classifyRdpConnectFailure(genericNego, IRON_ERROR_KIND, 'auto', 'tls').nextFallbackStage,
-    'rdp',
+    null,
   );
   assert.equal(
     classifyRdpConnectFailure(genericNego, IRON_ERROR_KIND, 'auto', 'rdp').nextFallbackStage,

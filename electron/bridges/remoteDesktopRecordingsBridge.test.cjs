@@ -362,3 +362,43 @@ test("remoteDesktopRecordingsBridge saves, serves, caps, and garbage-collects JP
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+
+test("live recording quota caps concurrent writers, keeps acknowledged data and preserves crash recovery", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "nc-rec-budget-"));
+  const bridge = createRemoteDesktopRecordingsBridge({ recordingsDir: dir, diskReserveBytes: 100,
+    statfs: async () => ({ bavail: 10_000, bsize: 1 }) });
+  try {
+    const { recordingId: first } = await bridge.begin({ protocol: "rdp", maxBytes: 100 });
+    const { recordingId: second } = await bridge.begin({ protocol: "vnc", maxBytes: 100 });
+    await bridge.append({ recordingId: first, chunk: Buffer.alloc(60, 0x11) });
+    await assert.rejects(bridge.append({ recordingId: second, chunk: Buffer.alloc(41) }), /storage limit/);
+    const partial = await bridge.finish({ recordingId: first, durationMs: 1, maxBytes: 100, recoverPartial: true });
+    assert.equal(partial.partial, true);
+    assert.equal(partial.bytes, 60);
+    await bridge.abort({ recordingId: second });
+    // A crash/shutdown must not delete interrupted data.
+    const { recordingId: third } = await bridge.begin({ protocol: "rdp", maxBytes: 100, protectedIds: [first] });
+    await bridge.append({ recordingId: third, chunk: Buffer.alloc(30, 0x22) });
+    await bridge.cleanupAll();
+    assert.equal((await fs.promises.stat(path.join(dir, `${third}.recovery.webm`))).size, 30);
+    await bridge.runGc({ referencedIds: [first], purgeAllInactiveParts: true });
+    assert.equal((await fs.promises.stat(path.join(dir, `${third}.recovery.webm`))).size, 30);
+    assert.equal((await bridge.getStats()).totalBytes, 90);
+  } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
+});
+
+test("recording checks free-space reserve before writing", async () => {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "nc-rec-space-"));
+  let available = 1000;
+  const bridge = createRemoteDesktopRecordingsBridge({ recordingsDir: dir, diskReserveBytes: 100,
+    statfs: async () => ({ bavail: available, bsize: 1 }) });
+  try {
+    const { recordingId } = await bridge.begin({ protocol: "rdp", maxBytes: 1000 });
+    await bridge.append({ recordingId, chunk: Buffer.alloc(50) });
+    available = 120;
+    await assert.rejects(bridge.append({ recordingId, chunk: Buffer.alloc(21) }), /free-space reserve/);
+    const result = await bridge.finish({ recordingId, durationMs: 1, recoverPartial: true });
+    assert.equal(result.bytes, 50);
+  } finally { await fs.promises.rm(dir, { recursive: true, force: true }); }
+});

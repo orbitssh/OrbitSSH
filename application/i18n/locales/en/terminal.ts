@@ -395,6 +395,7 @@ export const enTerminalMessages: Messages = {
   'cloudSync.provider.disconnect.cloudRemains': 'Encrypted sync copies may still exist in your {name} storage. To remove them, delete the sync files there. Disconnecting does not clear this device for handover.',
   'cloudSync.provider.disconnect.failed': 'Could not finish disconnecting from {name}. Saved connection details may remain. Please try again.',
   'cloudSync.provider.webdav': 'WebDAV',
+  "cloudSync.webdav.safeWriteUnavailable": "WebDAV cannot safely write without a strong ETag. Download is still available. Check server support for conditional writes before syncing again.",
   'cloudSync.provider.s3': 'S3 Compatible',
   'cloudSync.live.archivePause': "Restoring an older version pauses automatic sync on this device. The latest cloud version stays intact. Resume sync after reviewing your data.",
   'cloudSync.live.title': "Cloud sync",

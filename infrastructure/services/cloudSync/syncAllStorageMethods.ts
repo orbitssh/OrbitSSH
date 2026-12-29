@@ -228,7 +228,7 @@ export async function tryAcceptIdenticalRemoteImpl(this: any,
   provider: CloudProvider,
   adapter: CloudAdapter,
   payload: SyncPayload,
-  checkedRemoteFile: SyncedFile | undefined,
+  checkedRemoteFile: SyncedFile | null | undefined,
   syncSecurityGeneration: number | undefined,
   expectedProviderIdentity: string,
 ): Promise<SyncResult | null> {
@@ -980,7 +980,7 @@ export async function syncAllProvidersImpl(this: any,
           baseVersion
         );
         assertSyncSecurityGeneration(this, syncSecurityGeneration);
-        const result = await this.uploadToProvider(provider, adapter, syncedFile, providerPayload, syncSecurityGeneration);
+        const result = await this.uploadToProvider(provider, adapter, syncedFile, providerPayload, syncSecurityGeneration, entry?.check?.remoteFile);
         results.set(provider, result);
       } catch (error) {
         assertSyncSecurityGeneration(this, syncSecurityGeneration);

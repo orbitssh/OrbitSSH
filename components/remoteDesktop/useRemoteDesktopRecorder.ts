@@ -36,16 +36,20 @@ export interface RemoteDesktopRecordingsApi {
   begin(options: {
     mimeType?: string;
     hostLabel?: string;
+    maxBytes?: number;
+    protectedIds?: string[];
     protocol: 'rdp' | 'vnc';
   }): Promise<{ recordingId: string }>;
   append(options: {
     recordingId: string;
     chunk: Uint8Array;
+    protectedIds?: string[];
   }): Promise<{ bytesWritten: number }>;
   finish(options: {
     recordingId: string;
     durationMs: number;
     hasAudio?: boolean;
+    recoverPartial?: boolean;
     maxBytes?: number;
     retentionDays?: number;
     protectedIds?: string[];
@@ -54,6 +58,7 @@ export interface RemoteDesktopRecordingsApi {
     bytes: number;
     durationMs: number;
     playbackUrl: string;
+    partial?: boolean;
   }>;
   abort(options: { recordingId: string }): Promise<{ ok: boolean }>;
   saveThumbnail?(options: {
@@ -201,7 +206,8 @@ interface ActiveRecordingRun {
   thumbnailPromise: Promise<boolean>;
   appendChain: Promise<void>;
   appendError: Error | null;
-  bytesQueued: number;
+  bytesSaved: number;
+  lastSavedAt: number;
   pendingIpcBytes: number;
   stopPromise: Promise<void> | null;
   aborted: boolean;
@@ -385,7 +391,7 @@ export function useRemoteDesktopRecorder({
           const durationMs = Math.max(1, endedAt - run.startedAt);
           if (!bridge) return;
 
-          if (run.aborted || run.appendError || run.bytesQueued <= 0) {
+          if (run.bytesSaved <= 0) {
             await bridge.abort({ recordingId: run.recordingId }).catch(() => {});
             if (run.appendError && !options?.silent) {
               toast.error(tr(t, 'remoteDesktop.recording.failed', 'Session recording failed'));
@@ -395,9 +401,11 @@ export function useRemoteDesktopRecorder({
 
           try {
             const hasThumbnail = await run.thumbnailPromise.catch(() => false);
+            const partial = run.aborted || Boolean(run.appendError);
             const finished = await bridge.finish({
               recordingId: run.recordingId,
-              durationMs,
+              durationMs: partial ? Math.max(1, run.lastSavedAt - run.startedAt) : durationMs,
+              recoverPartial: partial,
               hasAudio: run.hasAudio,
               maxBytes: run.settings.maxMb * 1024 * 1024,
               retentionDays: run.settings.retentionDays,
@@ -422,18 +430,21 @@ export function useRemoteDesktopRecorder({
             latestMetaRef.current.onRecordingLifecycleEvent?.({
               kind: 'recording_stopped',
               timestamp: endedAt,
-              summary: 'Recording saved',
+              summary: finished.partial || partial ? 'Partial recording saved' : 'Recording saved',
               detail: `${formatRecordingDuration(finalDurationMs)} \u00b7 ${formatTransferBytes(finished.bytes)}${run.hasAudio ? ' \u00b7 Audio' : ''}`,
             });
             if (!options?.silent) {
-              toast.success(
-                tr(t, 'remoteDesktop.recording.saved', 'Session recording saved to Connection Logs'),
-              );
+              if (finished.partial || partial) {
+                toast.error(tr(t, 'remoteDesktop.recording.partial', 'Recording stopped early. Saved the available video to Connection Logs.'));
+              } else {
+                toast.success(tr(t, 'remoteDesktop.recording.saved', 'Session recording saved to Connection Logs'));
+              }
             }
           } catch {
-            await bridge.abort({ recordingId: run.recordingId }).catch(() => {});
+            // Main process keeps any unfinished clip for recovery. Never abort
+            // an acknowledged recording when finalization/history failed.
             if (!options?.silent) {
-              toast.error(tr(t, 'remoteDesktop.recording.failed', 'Session recording failed'));
+              toast.error(tr(t, 'remoteDesktop.recording.recoverable', 'Recording could not be finalized. Look in the recordings folder for recovery data.'));
             }
           }
         } finally {
@@ -508,6 +519,8 @@ export function useRemoteDesktopRecorder({
             mimeType: mimeType || 'video/webm',
             hostLabel: meta.hostLabel,
             protocol: meta.protocol,
+            maxBytes: meta.settings.maxMb * 1024 * 1024,
+            protectedIds: collectProtectedRemoteDesktopMediaIds(),
           });
           recordingId = begun.recordingId;
         } catch {
@@ -553,7 +566,8 @@ export function useRemoteDesktopRecorder({
           thumbnailPromise: Promise.resolve(false),
           appendChain: Promise.resolve(),
           appendError: null,
-          bytesQueued: 0,
+          bytesSaved: 0,
+          lastSavedAt: startedAt,
           pendingIpcBytes: 0,
           stopPromise: null,
           aborted: false,
@@ -565,23 +579,26 @@ export function useRemoteDesktopRecorder({
           if (!ev.data || ev.data.size <= 0 || run.aborted) return;
           const blob = ev.data;
           const chunkSize = blob.size;
+          const capturedAt = Date.now();
           if (run.pendingIpcBytes + chunkSize > MAX_PENDING_IPC_BYTES) {
             run.appendError = new Error('Recording write queue exceeded memory limit');
             run.aborted = true;
             void stopRecordingRef.current({ silent: false });
             return;
           }
-          run.bytesQueued += chunkSize;
           run.pendingIpcBytes += chunkSize;
           run.appendChain = run.appendChain.then(async () => {
             try {
               if (run.aborted) return;
               const buffer = await blob.arrayBuffer();
               if (run.aborted) return;
-              await bridge.append({
+              const saved = await bridge.append({
                 recordingId: run.recordingId,
                 chunk: new Uint8Array(buffer),
+                protectedIds: collectProtectedRemoteDesktopMediaIds(),
               });
+              run.bytesSaved = saved.bytesWritten;
+              run.lastSavedAt = capturedAt;
             } catch (err) {
               run.appendError = err instanceof Error ? err : new Error(String(err));
               run.aborted = true;

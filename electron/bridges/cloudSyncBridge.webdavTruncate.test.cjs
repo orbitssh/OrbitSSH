@@ -6,172 +6,63 @@ const { URL } = require("node:url");
 const {
   handleWebdavUpload,
   handleWebdavDownload,
+  handleWebdavDelete,
   parseSyncedFileJson,
 } = require("./cloudSyncBridge.cjs");
 
-/**
- * Minimal WebDAV mock that reproduces #2223:
- * in-place PUT overwrites existing content WITHOUT truncating when the new
- * body is shorter — leaving trailing bytes from the previous longer body.
- *
- * Options:
- * - denyMove: MOVE returns 405 (forces DELETE + PUT fallback)
- * - denyDelete: DELETE returns 403 (fallback must abort, not in-place PUT)
- * - rejectPutMatching: regex tested against path; matching PUT returns 507
- */
-function startBuggyTruncateWebdavServer(options = {}) {
-  const {
-    denyMove = false,
-    denyDelete = false,
-    rejectPutMatching = null,
-  } = options;
-  /** @type {Map<string, Buffer>} */
+// Deliberately retains old trailing bytes on shorter PUT, but implements
+// standard strong HTTP preconditions. Hooks model independent device commits
+// at either side of the successful write.
+async function startBuggyTruncateWebdavServer({ weak = false, missingEtag = false } = {}) {
   const files = new Map();
-
-  const normalizePath = (reqUrl) => {
-    const u = new URL(reqUrl, "http://127.0.0.1");
-    let p = decodeURIComponent(u.pathname);
-    if (!p.startsWith("/")) p = `/${p}`;
-    return p;
-  };
-
-  const propfindResponse = (path, length) =>
-    `<?xml version="1.0" encoding="utf-8"?>
-<D:multistatus xmlns:D="DAV:">
-  <D:response>
-    <D:href>${path}</D:href>
-    <D:propstat>
-      <D:prop>
-        <D:displayname>${path.split("/").pop()}</D:displayname>
-        <D:getlastmodified>Sat, 10 May 2026 00:00:00 GMT</D:getlastmodified>
-        <D:getcontentlength>${length}</D:getcontentlength>
-        <D:resourcetype/>
-      </D:prop>
-      <D:status>HTTP/1.1 200 OK</D:status>
-    </D:propstat>
-  </D:response>
-</D:multistatus>`;
-
-  const readBody = (req) =>
-    new Promise((resolve, reject) => {
-      const chunks = [];
-      req.on("data", (c) => chunks.push(c));
-      req.on("end", () => resolve(Buffer.concat(chunks)));
-      req.on("error", reject);
-    });
-
+  const state = { files, requests: [], beforeWrite: null, afterWrite: null, failGet: false };
+  const target = "/netcatty-vault.json";
+  const etagFor = (body) => missingEtag ? undefined :
+    (weak ? "W/" : "") + '"' + require("node:crypto").createHash("sha256").update(body).digest("hex") + '"';
   const server = http.createServer(async (req, res) => {
-    const path = normalizePath(req.url || "/");
-    const method = (req.method || "GET").toUpperCase();
-
-    try {
-      if (method === "PROPFIND") {
-        if (!files.has(path)) {
-          res.writeHead(404, { "Content-Type": "text/plain" });
-          res.end("Not Found");
-          return;
-        }
-        const body = files.get(path);
-        res.writeHead(207, { "Content-Type": "application/xml; charset=utf-8" });
-        res.end(propfindResponse(path, body.length));
-        return;
-      }
-
-      if (method === "PUT") {
-        if (rejectPutMatching && rejectPutMatching.test(path)) {
-          await readBody(req);
-          res.writeHead(507, { "Content-Type": "text/plain" });
-          res.end("Insufficient Storage");
-          return;
-        }
-        const incoming = await readBody(req);
-        const existing = files.get(path);
-        if (existing && incoming.length < existing.length) {
-          // Buggy non-truncate overwrite: keep the tail of the old file.
-          const merged = Buffer.alloc(existing.length);
-          existing.copy(merged);
-          incoming.copy(merged, 0, 0, incoming.length);
-          files.set(path, merged);
-        } else {
-          files.set(path, incoming);
-        }
-        res.writeHead(201, { "Content-Type": "text/plain" });
-        res.end("Created");
-        return;
-      }
-
-      if (method === "GET") {
-        if (!files.has(path)) {
-          res.writeHead(404);
-          res.end("Not Found");
-          return;
-        }
-        const body = files.get(path);
-        res.writeHead(200, {
-          "Content-Type": "application/octet-stream",
-          "Content-Length": String(body.length),
-        });
-        res.end(body);
-        return;
-      }
-
-      if (method === "DELETE") {
-        if (denyDelete) {
-          res.writeHead(403, { "Content-Type": "text/plain" });
-          res.end("Forbidden");
-          return;
-        }
-        files.delete(path);
-        res.writeHead(204);
-        res.end();
-        return;
-      }
-
-      if (method === "MOVE") {
-        if (denyMove) {
-          res.writeHead(405, { "Content-Type": "text/plain" });
-          res.end("Method Not Allowed");
-          return;
-        }
-        const destHeader = req.headers.destination;
-        if (!destHeader) {
-          res.writeHead(400);
-          res.end("Missing Destination");
-          return;
-        }
-        const destUrl = new URL(destHeader);
-        const destPath = normalizePath(destUrl.pathname);
-        if (!files.has(path)) {
-          res.writeHead(404);
-          res.end("Not Found");
-          return;
-        }
-        // Correct replace: destination becomes an exact copy of source.
-        files.set(destPath, Buffer.from(files.get(path)));
-        files.delete(path);
-        res.writeHead(201);
-        res.end("Created");
-        return;
-      }
-
-      res.writeHead(405);
-      res.end("Method Not Allowed");
-    } catch (err) {
-      res.writeHead(500);
-      res.end(String(err && err.message ? err.message : err));
+    const path = new URL(req.url, "http://127.0.0.1").pathname;
+    state.requests.push({ method: req.method, path, ifMatch: req.headers["if-match"], ifNoneMatch: req.headers["if-none-match"] });
+    const existing = () => files.get(path);
+    if (req.method === "GET") {
+      if (state.failGet) { res.writeHead(500); return res.end("failed"); }
+      if (!existing()) { res.writeHead(404); return res.end(); }
+      const etag = etagFor(existing());
+      res.writeHead(200, etag ? { ETag: etag } : {});
+      return res.end(existing());
     }
+    if (req.method === "PUT" || req.method === "DELETE") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      state.beforeWrite?.();
+      if ((req.headers["if-none-match"] === "*" && existing())
+        || (req.headers["if-match"] && (!existing() || req.headers["if-match"] !== etagFor(existing())))) {
+        res.writeHead(412); return res.end();
+      }
+      if (req.method === "DELETE") files.delete(path);
+      else {
+        const incoming = Buffer.concat(chunks);
+        files.set(path, existing() && incoming.length < existing().length
+          ? Buffer.concat([incoming, existing().subarray(incoming.length)])
+          : incoming);
+      }
+      state.afterWrite?.();
+      res.writeHead(req.method === "DELETE" ? 204 : 201);
+      return res.end();
+    }
+    res.writeHead(405); res.end();
   });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const config = {
+    endpoint: `http://127.0.0.1:${server.address().port}`,
+    authType: "basic", username: "u", password: "p",
+  };
+  return { state, target, config, server, etagFor };
+}
 
-  return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address();
-      resolve({
-        server,
-        endpoint: `http://127.0.0.1:${port}`,
-        files,
-      });
-    });
-  });
+async function setup(t, options = {}) {
+  const h = await startBuggyTruncateWebdavServer(options);
+  t.after(() => new Promise((resolve) => h.server.close(resolve)));
+  return h;
 }
 
 const longSyncedFile = {
@@ -210,178 +101,104 @@ test("parseSyncedFileJson rethrows genuine JSON errors", () => {
   assert.throws(() => parseSyncedFileJson("{not-json"), /JSON|Unexpected|Expected/i);
 });
 
-test("handleWebdavUpload replaces shorter body without trailing garbage on buggy servers (#2223)", async () => {
-  const { server, endpoint, files } = await startBuggyTruncateWebdavServer();
-  const config = {
-    endpoint,
-    authType: "basic",
-    username: "u",
-    password: "p",
-  };
+test("conditional padded PUT preserves valid JSON and returns a new revision", async (t) => {
+  const { state, target, config } = await setup(t);
+  const first = await handleWebdavUpload(config, longSyncedFile, null);
+  assert.equal(state.files.get(target).toString(), JSON.stringify(longSyncedFile));
+  const second = await handleWebdavUpload(config, shortSyncedFile, first.etag);
+  assert.notEqual(second.etag, first.etag);
+  assert.equal(state.files.get(target).length, Buffer.byteLength(JSON.stringify(longSyncedFile)));
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), shortSyncedFile);
+  assert.deepEqual((await handleWebdavDownload(config)).syncedFile, shortSyncedFile);
+  assert.deepEqual(state.requests.filter(r => r.method === "PUT").map(r => [r.path, r.ifNoneMatch, r.ifMatch]),
+    [[target, "*", undefined], [target, undefined, first.etag]]);
+  assert.deepEqual([...state.files.keys()], [target]);
+});
 
-  try {
-    // First upload (create) — full long body.
-    await handleWebdavUpload(config, longSyncedFile);
-    const afterLong = files.get("/netcatty-vault.json");
-    assert.ok(afterLong);
-    assert.equal(afterLong.toString("utf8"), JSON.stringify(longSyncedFile));
+test("download preserves old trailing garbage compatibility", async (t) => {
+  const { state, target, config } = await setup(t);
+  const corrupt = Buffer.from(JSON.stringify(shortSyncedFile) + "trailing-garbage");
+  state.files.set(target, corrupt);
+  const downloaded = await handleWebdavDownload(config);
+  assert.deepEqual(downloaded.syncedFile, shortSyncedFile);
+  const updated = await handleWebdavUpload(config, shortSyncedFile, downloaded.etag);
+  assert.ok(updated.etag);
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), shortSyncedFile);
+});
 
-    // Second upload — shorter body. Direct non-truncating PUT would corrupt;
-    // atomic replace (temp + MOVE) must leave clean JSON only.
-    await handleWebdavUpload(config, shortSyncedFile);
-    const afterShort = files.get("/netcatty-vault.json");
-    assert.ok(afterShort);
-    const text = afterShort.toString("utf8");
-    assert.equal(text, JSON.stringify(shortSyncedFile));
-    // No leftover temp files.
-    for (const key of files.keys()) {
-      assert.ok(!key.includes(".tmp-"), `leftover temp file: ${key}`);
-    }
+test("a stale known revision or unknown merge revision cannot overwrite an existing vault", async (t) => {
+  const { state, target, config } = await setup(t);
+  const first = await handleWebdavUpload(config, longSyncedFile, null);
+  const newer = { ...shortSyncedFile, payload: "other-client-data" };
+  state.files.set(target, Buffer.from(JSON.stringify(newer)));
+  state.requests.length = 0;
+  await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile, first.etag), /conditional write conflict/i);
+  await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile), /strong ETag or confirmed absence/i);
+  assert.equal(state.requests.filter(r => r.method === "PUT").length, 0);
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), newer);
+});
 
-    const downloaded = await handleWebdavDownload(config);
-    assert.deepEqual(downloaded.syncedFile, shortSyncedFile);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
+test("competing update in the read-to-PUT window receives 412 without retry", async (t) => {
+  const { state, target, config } = await setup(t);
+  const first = await handleWebdavUpload(config, longSyncedFile, null);
+  const newer = { ...longSyncedFile, payload: "other-client-update-before-CAS" };
+  state.requests.length = 0;
+  state.beforeWrite = () => state.files.set(target, Buffer.from(JSON.stringify(newer)));
+  await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile, first.etag), /conditional write conflict/i);
+  assert.equal(state.requests.filter(r => r.method === "PUT").length, 1);
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), newer);
+});
+
+test("competing update after successful PUT is never overwritten by verification retries", async (t) => {
+  const { state, target, config } = await setup(t);
+  const first = await handleWebdavUpload(config, longSyncedFile, null);
+  const newer = { ...longSyncedFile, payload: "other-client-update-after-CAS" };
+  state.requests.length = 0;
+  state.afterWrite = () => state.files.set(target, Buffer.from(JSON.stringify(newer)));
+  await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile, first.etag), /conditional write conflict/i);
+  assert.equal(state.requests.filter(r => r.method === "PUT").length, 1);
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), newer);
+});
+
+test("two first-time writers cannot overwrite the initial winner", async (t) => {
+  const { state, target, config } = await setup(t);
+  state.beforeWrite = () => state.files.set(target, Buffer.from(JSON.stringify(longSyncedFile)));
+  await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile, null), /conditional write conflict/i);
+  assert.equal(state.requests.filter(r => r.method === "PUT").length, 1);
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), longSyncedFile);
+});
+
+test("weak or missing WebDAV validators allow download but not replacement", async (t) => {
+  for (const options of [{ weak: true }, { missingEtag: true }]) {
+    const { state, target, config } = await setup(t, options);
+    const initial = Buffer.from(JSON.stringify(longSyncedFile));
+    state.files.set(target, initial);
+    const read = await handleWebdavDownload(config);
+    assert.deepEqual(read.syncedFile, longSyncedFile);
+    await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile, read.etag), /does not provide a strong ETag/i);
+    assert.equal(state.requests.filter(r => r.method === "PUT").length, 0);
+    assert.deepEqual(state.files.get(target), initial);
   }
 });
 
-test("handleWebdavDownload recovers already-corrupt remote JSON (#2223)", async () => {
-  const { server, endpoint, files } = await startBuggyTruncateWebdavServer();
-  const config = {
-    endpoint,
-    authType: "basic",
-    username: "u",
-    password: "p",
-  };
-
-  try {
-    const good = JSON.stringify(shortSyncedFile);
-    const corrupt = Buffer.from(
-      `${good}n9lPHR9rL64LuAxzCMbND55onY+j9mCvRibnNm4lUX3ybfZLeqq+9cG/od4CrcdVGcde9FKYZ8UVS9g1UtxGzwW8zMW1kTH3L950WGQqrDosKusj+wTabh6lLdMdMRF7TOiMjmgRzMvQ=="}`,
-      "utf8"
-    );
-    files.set("/netcatty-vault.json", corrupt);
-
-    const downloaded = await handleWebdavDownload(config);
-    assert.deepEqual(downloaded.syncedFile, shortSyncedFile);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
+test("read failure aborts with no PUT", async (t) => {
+  const { state, target, config } = await setup(t);
+  const before = Buffer.from(JSON.stringify(longSyncedFile));
+  state.files.set(target, before);
+  state.failGet = true;
+  await assert.rejects(() => handleWebdavUpload(config, shortSyncedFile, '"previous"'), /WebDAV upload failed/i);
+  assert.deepEqual(state.files.get(target), before);
+  assert.equal(state.requests.filter(r => r.method === "PUT").length, 0);
 });
 
-test("padded in-place PUT keeps JSON parseable when MOVE is unsupported (#2223)", async () => {
-  const { server, endpoint, files } = await startBuggyTruncateWebdavServer({
-    denyMove: true,
-  });
-  const config = {
-    endpoint,
-    authType: "basic",
-    username: "u",
-    password: "p",
-  };
-
-  try {
-    await handleWebdavUpload(config, longSyncedFile);
-    await handleWebdavUpload(config, shortSyncedFile);
-    const afterShort = files.get("/netcatty-vault.json");
-    assert.ok(afterShort);
-    const text = afterShort.toString("utf8");
-    // Non-truncating server keeps length; padding is trailing spaces only.
-    assert.equal(afterShort.length, Buffer.byteLength(JSON.stringify(longSyncedFile), "utf8"));
-    assert.match(text, /^\{[\s\S]*\}\s*$/);
-    assert.deepEqual(JSON.parse(text), shortSyncedFile);
-    // Fixed temp name must be cleaned up when DELETE works.
-    assert.equal(files.has("/netcatty-vault.json.tmp"), false);
-    const downloaded = await handleWebdavDownload(config);
-    assert.deepEqual(downloaded.syncedFile, shortSyncedFile);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("padded fallback still works when temp PUT is rejected", async () => {
-  const { server, endpoint, files } = await startBuggyTruncateWebdavServer({
-    denyMove: true,
-    rejectPutMatching: /\.tmp$/,
-  });
-  const config = {
-    endpoint,
-    authType: "basic",
-    username: "u",
-    password: "p",
-  };
-
-  try {
-    files.set("/netcatty-vault.json", Buffer.from(JSON.stringify(longSyncedFile), "utf8"));
-    await handleWebdavUpload(config, shortSyncedFile);
-    const remaining = files.get("/netcatty-vault.json");
-    assert.ok(remaining);
-    assert.deepEqual(JSON.parse(remaining.toString("utf8")), shortSyncedFile);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("canonical vault stays present; fixed temp does not accumulate when DELETE denied", async () => {
-  const { server, endpoint, files } = await startBuggyTruncateWebdavServer({
-    denyMove: true,
-    denyDelete: true,
-  });
-  const config = {
-    endpoint,
-    authType: "basic",
-    username: "u",
-    password: "p",
-  };
-
-  try {
-    files.set("/netcatty-vault.json", Buffer.from(JSON.stringify(longSyncedFile), "utf8"));
-    await handleWebdavUpload(config, shortSyncedFile);
-    await handleWebdavUpload(config, shortSyncedFile);
-    const remaining = files.get("/netcatty-vault.json");
-    assert.ok(remaining, "vault must never disappear during fallback");
-    assert.deepEqual(JSON.parse(remaining.toString("utf8")), shortSyncedFile);
-    // At most one fixed temp path — never one random full vault per sync.
-    const tmpKeys = [...files.keys()].filter((k) => k.includes(".tmp"));
-    assert.ok(tmpKeys.length <= 1);
-    assert.deepEqual(tmpKeys, tmpKeys.length ? ["/netcatty-vault.json.tmp"] : tmpKeys);
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
-});
-
-test("read length failure aborts instead of unpadded corrupt PUT", async () => {
-  const { server, endpoint, files } = await startBuggyTruncateWebdavServer({
-    denyMove: true,
-  });
-  const config = {
-    endpoint,
-    authType: "basic",
-    username: "u",
-    password: "p",
-  };
-
-  // Break GET so length read fails after MOVE fallback.
-  const original = server.listeners("request")[0];
-  server.removeAllListeners("request");
-  server.on("request", (req, res) => {
-    if ((req.method || "").toUpperCase() === "GET") {
-      res.writeHead(500);
-      res.end("boom");
-      return;
-    }
-    original.call(server, req, res);
-  });
-
-  try {
-    files.set("/netcatty-vault.json", Buffer.from(JSON.stringify(longSyncedFile), "utf8"));
-    await assert.rejects(
-      () => handleWebdavUpload(config, shortSyncedFile),
-      /could not read existing file length|WebDAV upload failed/i
-    );
-    // Original vault must remain untouched (GET failed before PUT).
-    assert.equal(files.get("/netcatty-vault.json").toString("utf8"), JSON.stringify(longSyncedFile));
-  } finally {
-    await new Promise((resolve) => server.close(resolve));
-  }
+test("conditional delete cannot remove a newly written remote version", async (t) => {
+  const { state, target, config } = await setup(t);
+  const first = await handleWebdavUpload(config, longSyncedFile, null);
+  state.beforeWrite = () => state.files.set(target, Buffer.from(JSON.stringify(shortSyncedFile)));
+  await assert.rejects(() => handleWebdavDelete(config, first.etag), /conditional write conflict/i);
+  assert.deepEqual(JSON.parse(state.files.get(target).toString()), shortSyncedFile);
+  state.beforeWrite = null;
+  const current = await handleWebdavDownload(config);
+  await handleWebdavDelete(config, current.etag);
+  assert.equal(state.files.has(target), false);
 });

@@ -79,9 +79,19 @@ wipes; empty-vault upload guards ignore last-known-only evidence.
 ## WebDAV
 
 The production WebDAV adapter is wrapped as EncryptedObjectStorage so it shares
-the same encrypt→write / read→decrypt surface as plugin providers. WebDAV's
-native pad+verify upload already satisfies write verification and may leave
-trailing padding on the remote object; the shared bridge therefore skips a
-full byte re-read on that path (`assumeVerifiedWrites`) — without that flag the
-host compare would false-fail on padded bodies. Plugin providers keep
-host-owned byte compare after write.
+the same encrypt→write / read→decrypt surface as plugin providers. Ordinary
+WebDAV writes use a strong HTTP ETag from the exact encrypted merge snapshot
+(`If-Match`), or `If-None-Match: *` for first creation. The server must honor
+these HTTP preconditions. Downloads remain available when a server omits a
+strong validator, but replacement/deletion are intentionally disabled instead
+of silently risking lost updates. A stale or changed revision is reported as
+a conflict; the client never repeats an unconditional overwrite after a
+verification mismatch.
+
+A single conditional PUT pads to the size of the previously downloaded
+representation for compatibility with non-truncating servers. Since the
+main-process bridge already verifies the remote body, the shared bridge skips
+a second byte read (`assumeVerifiedWrites`); trailing padding is allowed.
+WebDAV is not advertised as guaranteeing atomic replacement across disparate
+servers. Orbit Cloud uses its dedicated conditional transport, and plugin
+providers retain their host-owned post-write byte verification.

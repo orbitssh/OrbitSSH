@@ -63,14 +63,14 @@ export function useServerBillingReminders({records, enabled, onOpenBilling}: Rem
         // 'active' already checked on both sides of the transaction. Keep the
         // per-record guard cheap for large fleets (no DOM/date/storage work).
         reserve: claims => reserveBillingReminders(claims, () => !disposed),
-        deliver: async () => {
+        deliver: async (_count, authorized) => {
           // Do not race main's lock/profile transition while reading IDB or after waking.
           // A cross-window edit/archive may already be committed before its storage
           // event reaches React. Only emit against the current local ledger.
           const latestDue = dueReminders(await serverBillingStore.read(), today, settings);
           const latest = new Map(latestDue.map(r => [r.id, r]));
           if (!due.every(r => latest.get(r.id)?.dueDate === r.dueDate && latest.get(r.id)?.threshold === r.threshold)
-            || !stillCurrent() || await bridge?.canUseServerOperations?.() !== true || !stillCurrent()) return false;
+            || !stillCurrent() || await bridge?.canUseServerOperations?.() !== true || !await authorized() || !stillCurrent()) return false;
           const channel = reminderChannel(settings, visible());
           if (channel === 'inApp') {
             notify.info(t('billing.reminder.inApp'), {

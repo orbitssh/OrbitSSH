@@ -81,7 +81,7 @@ export class WebDAVAdapter {
     return this.resource ?? this.getSyncPath();
   }
 
-  async uploadWithRevision(syncedFile: SyncedFile, expected?: string): Promise<string | undefined> {
+  async uploadWithRevision(syncedFile: SyncedFile, expected?: string | null): Promise<string | undefined> {
     return this.withWebdavErrorContext('upload', async () => {
       if (!this.config) {
         throw new Error('Missing WebDAV config');

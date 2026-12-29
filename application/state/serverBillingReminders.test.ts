@@ -3,7 +3,7 @@ import test from 'node:test';
 import { billingToday } from '../../domain/serverBilling';
 import { DEFAULT_REMINDER_SETTINGS as defaults, MUTED_REMINDER_SETTINGS as off,
   dueReminders, dispatchDueReminders, reminderChannel, validateReminderSettings } from '../../domain/billingReminders';
-import { reserveBillingReminders, reminderDigest } from '../../infrastructure/persistence/billingReminderClaims';
+import { reserveBillingReminders, reminderDigest, REMINDER_LEASE_MS } from '../../infrastructure/persistence/billingReminderClaims';
 import { decodeReminderSettings } from '../../infrastructure/persistence/billingReminderSettings';
 import { installFakeIndexedDb } from './testSupport/fakeIndexedDb';
 
@@ -74,10 +74,15 @@ test('durable opaque receipts dedupe subsequent windows/restarts and clock rollb
     const key = await reminderDigest(row);
     assert.match(key, /^[0-9a-f]{64}$/);
     const claim = (threshold: number) => reserveBillingReminders([{key, threshold}], () => true);
-    assert.equal((await claim(7)).count, 1);
+    const first = await claim(7);
+    assert.equal(first.count, 1);
     assert.equal((await claim(7)).count, 0);
+    assert.equal((await claim(1)).count, 0); // no overlap with live owner
+    await first.confirm();
     assert.equal((await claim(30)).count, 0);
-    assert.equal((await claim(1)).count, 1);
+    const urgent = await claim(1);
+    assert.equal(urgent.count, 1);
+    await urgent.confirm();
     assert.equal((await claim(7)).count, 0);
     const next = await reminderDigest({...row, dueDate:'2026-04-10'});
     assert.notEqual(next, key);
@@ -128,9 +133,59 @@ test('release cannot erase a newer reservation by a different window', async () 
   try {
     const key = 'synthetic';
     const attempt = await reserveBillingReminders([{key,threshold:7}], () => true);
-    const newer = await reserveBillingReminders([{key,threshold:1}], () => true);
+    const originalNow = Date.now;
+    Date.now = () => originalNow() + REMINDER_LEASE_MS + 100;
+    let newer;
+    try {
+      newer = await reserveBillingReminders([{key,threshold:1}], () => true);
+    } finally { Date.now = originalNow; }
     assert.equal(newer.count, 1);
     await attempt.release();
+    await newer.confirm();
     assert.equal((await reserveBillingReminders([{key,threshold:1}], () => true)).count, 0);
+  } finally { fake.restore(); }
+});
+
+test('abandoned expiry-day claim recovers after its lease but confirmed delivery does not replay', async () => {
+  const fake = installFakeIndexedDb();
+  const originalNow = Date.now;
+  let now = originalNow();
+  Date.now = () => now;
+  try {
+    const key = 'due-today';
+    const claims = [{ key, threshold: 0 }];
+    const abandoned = await reserveBillingReminders(claims, () => true);
+    assert.equal(abandoned.count, 1);
+    assert.equal(await abandoned.stillHeld(), true);
+    now += REMINDER_LEASE_MS - 1;
+    assert.equal((await reserveBillingReminders(claims, () => true)).count, 0);
+    now += 1;
+    assert.equal(await abandoned.stillHeld(), false);
+    let sent = 0;
+    const ports = { active: () => true, claims: async () => claims, reserve: reserveBillingReminders,
+      deliver: async (_count: number, authorized: () => Promise<boolean>) => {
+        if (!await authorized()) return false;
+        sent++; return true;
+      } };
+    await dispatchDueReminders(ports);
+    // A late callback from the dead owner's reservation cannot touch the receipt.
+    await abandoned.release();
+    await abandoned.confirm();
+    now += REMINDER_LEASE_MS;
+    await dispatchDueReminders(ports);
+    assert.equal(sent, 1);
+  } finally { Date.now = originalNow; fake.restore(); }
+});
+
+test('old durable receipts survive the pending-lease migration', async () => {
+  const fake = installFakeIndexedDb();
+  try {
+    const key = 'legacy';
+    fake.db.getOrCreateStore('receipts').put({ key, threshold: 7, owner: 'legacy-owner' });
+    assert.equal((await reserveBillingReminders([{ key, threshold: 7 }], () => true)).count, 0);
+    const next = await reserveBillingReminders([{ key, threshold: 1 }], () => true);
+    assert.equal(next.count, 1);
+    await next.release();
+    assert.equal((await reserveBillingReminders([{ key, threshold: 7 }], () => true)).count, 0);
   } finally { fake.restore(); }
 });

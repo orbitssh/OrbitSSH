@@ -119,7 +119,7 @@ async function uploadLocalPayloadImpl(this: any,
   );
   assertSyncSecurityGeneration(this, syncSecurityGeneration);
 
-  const result = await this.uploadToProvider(provider, adapter, syncedFile, payloadForUpload, syncSecurityGeneration);
+  const result = await this.uploadToProvider(provider, adapter, syncedFile, payloadForUpload, syncSecurityGeneration, remoteFile);
 
   if (result.success) {
     this.exitBlockedState();
@@ -176,11 +176,13 @@ export async function uploadToProviderImpl(this: any,
   syncedFile: SyncedFile,
   payloadForBase?: SyncPayload,
   syncSecurityGeneration?: number,
+  expectedRemote?: SyncedFile | null,
 ): Promise<SyncResult> {
     try {
       assertSyncSecurityGeneration(this, syncSecurityGeneration);
       const resourceId = await adapter.upload(syncedFile, {
         signal: this.activeSyncAbortSignal,
+        ...(provider === 'webdav' && expectedRemote !== undefined ? { expectedRemote } : {}),
       });
       assertSyncSecurityGeneration(this, syncSecurityGeneration);
       this.state.lastError = null;
@@ -578,6 +580,7 @@ export async function syncToProviderImpl(this: any,
             mergedSyncedFile,
             mergedPayload,
             syncSecurityGeneration,
+            checkResult.remoteFile,
           );
 
           if (uploadResult.success) {

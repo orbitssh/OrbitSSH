@@ -371,6 +371,7 @@ export const arTerminalMessages: Messages = {
   "cloudSync.provider.disconnect.cloudRemains": "قد تظل نسخ المزامنة المشفّرة موجودة في مساحة تخزين {name}. لإزالتها، احذف ملفات المزامنة هناك. قطع الاتصال لا يُفرغ هذا الجهاز لتسليمه إلى شخص آخر.",
   "cloudSync.provider.disconnect.failed": "تعذّر إكمال قطع الاتصال بـ {name}. قد تبقى تفاصيل الاتصال المحفوظة. حاول مرة أخرى.",
   "cloudSync.provider.webdav": "WebDAV",
+  "cloudSync.webdav.safeWriteUnavailable": "لا يمكن لـ WebDAV الكتابة بأمان دون ETag قوي. لا يزال التنزيل متاحًا. تحقق من دعم الخادم للكتابة الشرطية قبل المزامنة مرة أخرى.",
   "cloudSync.provider.s3": "متوافق مع S3",
   "cloudSync.webdav.title": "إعدادات WebDAV",
   "cloudSync.webdav.desc": "تكوين نقطة نهاية WebDAV للمزامنة المشفّرة.",

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nProvider } from '../application/i18n/I18nProvider';
 import { createDomRenderer, dispatchDomEvent, flushEffects, installDomEnvironment, runWithAct } from './test-support/renderReactDom';
 
@@ -91,4 +92,19 @@ test('provider disconnect waits for completion, reports failure and permits retr
     }
     dom.cleanup();
   }
+});
+
+test('a connected WebDAV account explains why unsafe writes were blocked', async () => {
+  const { ProviderCard } = await import('./cloud-sync/CloudSyncControls');
+  const html = renderToStaticMarkup(
+    <I18nProvider locale="en">
+      <ProviderCard provider="webdav" name="WebDAV" icon={null} isConnected isSyncing={false}
+        account={{ name: 'fixture' }}
+        error="WebDAV upload failed: no strong ETag; other raw provider details"
+        onConnect={() => {}} onSync={() => {}} onDisconnect={() => {}} />
+    </I18nProvider>,
+  );
+  assert.match(html, /Download is still available/);
+  assert.match(html, /conditional writes/);
+  assert.doesNotMatch(html, /other raw provider details/);
 });

@@ -270,6 +270,7 @@ function createTerminalWorkerManager(options = {}) {
     electronModule = null,
     onRendererEvent = null,
     userDataDir = "",
+    canShowFileWatchNotification = () => false,
   } = options;
   let child = null;
   let pluginSessionAuthorityEpoch = 0;
@@ -1422,6 +1423,20 @@ function createTerminalWorkerManager(options = {}) {
       if (!closedSessions.has(message.sessionId)) {
         outputPortReady.add(message.sessionId);
         flushOutputToWorker(message.sessionId);
+      }
+      return;
+    }
+    if (message.kind === "filewatch-notification") {
+      try {
+        // File names and recovery paths are sensitive. Do not display them
+        // from the worker while the application is locked or in duress.
+        const Notification = electronModule?.Notification;
+        if (canShowFileWatchNotification() && Notification?.isSupported?.()
+          && typeof message.body === "string" && message.body.length <= 4096) {
+          new Notification({ title: "OrbitSSH", body: message.body }).show();
+        }
+      } catch (error) {
+        console.warn("[FileWatcher] Worker notification failed:", error?.message || error);
       }
       return;
     }

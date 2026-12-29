@@ -37,10 +37,11 @@ before(async()=>{
   ({createRoot:makeRoot}=await import("react-dom/client"));({ServerMonitorPage:Page}=await import("./ServerMonitorPage"));
 });
 after(()=>{for(const [k,v] of originals)if(v)Object.defineProperty(globalThis,k,v);else Reflect.deleteProperty(globalThis,k);dom.window.close();});
-function Harness({initial=["one","two","three"],onConnect,onRetry}:{initial?:string[];onConnect?:(h:Host)=>void;onRetry?:(id:string)=>void}) {
+function Harness({initial=["one","two","three"],onConnect,onRetry,saveError}:{initial?:string[];onConnect?:(h:Host)=>void;onRetry?:(id:string)=>void;saveError?:'conflict'|'storage-error'}) {
   const [selectedIds,setSelectedIds]=useState(initial),[detailHostId,setDetailHostId]=useState<string|null>(null);
   const [view,setView]=useState<"list"|"cards">("list"),[paused,setPaused]=useState(false),[background,setBackground]=useState(false),[interval,setIntervalSeconds]=useState<15|30|60>(15);
-  const monitor:ServerMonitorController={eligibleIds:hosts.filter(h=>h.protocol==="ssh").map(h=>h.id),selectedIds,setSelectedIds,paused,setPaused,background,setBackground,
+  const monitor:ServerMonitorController={eligibleIds:hosts.filter(h=>h.protocol==="ssh").map(h=>h.id),selectedIds,selectionNeedsReview:false,selectionSnapshot:{key:'fixture',token:null,routes:new Map(hosts.map(h=>[h.id,'fixture']))},
+    setSelectedIds:async ids=>{if(saveError)return saveError;setSelectedIds(ids);return 'saved';},paused,setPaused,background,setBackground,
     interval,setIntervalSeconds,view,setView,detailHostId,setDetailHostId,states,totals:fleetTotals(selectedIds,states,now,interval,detailHostId),now,
     unavailable:false,localOffline:false,retryHost:id=>onRetry?.(id)};
   return <I18nProvider locale="en"><Page hosts={hosts} monitor={monitor} onConnect={onConnect}/></I18nProvider>;
@@ -115,3 +116,20 @@ test("warming-up, invalid and truly idle counters remain distinguishable",async(
   assert.equal(formatServerRate(Infinity),"--");
 });
 
+
+test("selection conflict keeps dialog open and requires reloading before another save",async()=>{
+  const close=await render({initial:["one"],saveError:"conflict"});
+  try{
+    await click(byText("serverMonitor.choose"));
+    const dialog=document.querySelector('[role="dialog"]')!;
+    await click(byText("serverMonitor.selectFiltered",dialog));
+    await click(byText("serverMonitor.save",dialog));
+    assert.ok(dialog.querySelector('[role="alert"]'));
+    assert.equal(dialog.querySelectorAll('input:checked').length,4);
+    assert.deepEqual(hostIds(),["one"]);
+    await click(byText("serverMonitor.selectionReload",dialog));
+    assert.equal(dialog.querySelector('[role="alert"]'),null);
+    assert.equal(dialog.querySelectorAll('input:checked').length,1);
+    await click(byText("common.cancel",dialog));
+  }finally{await close();}
+});

@@ -559,9 +559,26 @@ export const useSftpExternalOperations = (
         return { localTempPath: "" };
       }
 
+      let watchId: string | undefined;
+      const watchGeneration = captureExternalFileWatchGeneration();
       try {
+        // Establish the downloaded-byte baseline before an externally
+        // launched editor can modify it. Never silently open an unwatched
+        // file when automatic remote saving was requested.
+        if (options?.enableWatch) {
+          if (!bridge.startFileWatch) throw new Error("External editor auto-sync is unavailable.");
+          const result = await bridge.startFileWatch(
+            localTempPath, remotePath, sftpId, pane.filenameEncoding,
+          );
+          watchId = result.watchId;
+          if (captureExternalFileWatchGeneration() !== watchGeneration) {
+            throw new Error("File watch was closed before opening the editor.");
+          }
+        }
         await bridge.openWithApplication(localTempPath, appPath);
+        if (watchId) rememberExternalFileWatch(watchId, watchGeneration);
       } catch (err) {
+        if (watchId) await bridge.stopFileWatch?.(watchId, true).catch(() => {});
         await cleanupFailedExternalOpenTemp(bridge, sftpId, localTempPath).catch(() => {});
         forgetExternalEditTemp(localTempPath);
         if (externalTransferId) {
@@ -573,23 +590,6 @@ export const useSftpExternalOperations = (
           });
         }
         throw err;
-      }
-
-      let watchId: string | undefined;
-      if (options?.enableWatch && bridge.startFileWatch) {
-        const watchGeneration = captureExternalFileWatchGeneration();
-        try {
-          const result = await bridge.startFileWatch(
-            localTempPath,
-            remotePath,
-            sftpId,
-            pane.filenameEncoding,
-          );
-          watchId = result.watchId;
-          rememberExternalFileWatch(watchId, watchGeneration);
-        } catch (err) {
-          console.warn("[SFTP] Failed to start file watch:", err);
-        }
       }
 
       return { localTempPath, watchId };
@@ -629,17 +629,24 @@ export const useSftpExternalOperations = (
 
         if (!localTempPath) return;
 
-        let result;
+        let watchId: string | undefined;
+        const watchGeneration = captureExternalFileWatchGeneration();
         try {
-          result = await bridgeMethods.openWithSystemDefault(localTempPath);
-        } catch (error) {
-          if (!pane.connection.isLocal) {
-            await cleanupFailedExternalOpenTemp(bridgeMethods, sftpId, localTempPath).catch(() => {});
-            forgetExternalEditTemp(localTempPath);
+          if (options?.enableWatch && !pane.connection.isLocal) {
+            if (!bridgeMethods.startFileWatch) throw new Error("External editor auto-sync is unavailable.");
+            const watch = await bridgeMethods.startFileWatch(
+              localTempPath, remotePath, sftpId, pane.filenameEncoding,
+            );
+            watchId = watch.watchId;
+            if (captureExternalFileWatchGeneration() !== watchGeneration) {
+              throw new Error("File watch was closed before opening the editor.");
+            }
           }
-          throw error;
-        }
-        if (!result.success) {
+          const result = await bridgeMethods.openWithSystemDefault(localTempPath);
+          if (!result.success) throw new Error(result.error || "Failed to open file");
+          if (watchId) rememberExternalFileWatch(watchId, watchGeneration);
+        } catch (error) {
+          if (watchId) await bridgeMethods.stopFileWatch?.(watchId, true).catch(() => {});
           if (!pane.connection.isLocal) {
             await cleanupFailedExternalOpenTemp(bridgeMethods, sftpId, localTempPath).catch(() => {});
             forgetExternalEditTemp(localTempPath);
@@ -648,27 +655,11 @@ export const useSftpExternalOperations = (
             sftpTransferCenterStore.patchTask(externalTransferId, {
               status: "failed" as TransferStatus,
               endTime: Date.now(),
-              error: result.error || "Failed to open file",
+              error: error instanceof Error ? error.message : String(error),
               speed: 0,
             });
           }
-          throw new Error(result.error || "Failed to open file");
-        }
-
-        // Start file watch for remote SFTP auto-sync (mirrors downloadToTempAndOpen behavior)
-        if (options?.enableWatch && !pane.connection.isLocal && bridgeMethods.startFileWatch) {
-          const watchGeneration = captureExternalFileWatchGeneration();
-          try {
-            const result = await bridgeMethods.startFileWatch(
-              localTempPath,
-              remotePath,
-              sftpId,
-              pane.filenameEncoding,
-            );
-            rememberExternalFileWatch(result.watchId, watchGeneration);
-          } catch (err) {
-            console.warn("[SFTP] Failed to start file watch for default app open:", err);
-          }
+          throw error;
         }
       } catch (err) {
         notify.error(err instanceof Error ? err.message : String(err), "SFTP");

@@ -21,3 +21,14 @@ test('privacy-preserving endpoint binding; supported saved SSH only; no second-f
  jumpHosts:[{hostname:'h',port:22,username:'u',totp:{uri:'seed-fixture'}}]});
  assert.ok(opts.verifyHostKeys && opts.requiresMfa && opts.jumpHosts?.[0].requiresMfa);assert.equal(opts.agentForwarding,false);assert.ok(!JSON.stringify(opts).includes('seed-fixture'));
 });
+
+test('identity usernames, proxy identities and commands are part of the bound route',()=>{
+ const h={id:'a',hostname:'host.invalid',os:'linux',username:'u',protocol:'ssh',identityId:'id'} as Host;
+ const id={id:'id',label:'account',username:'old',authMethod:'password' as const,created:1,password:'secret'};
+ assert.notEqual(monitoredRoute(h,[],[id]),monitoredRoute(h,[],[{...id,username:'new'}]));
+ assert.equal(monitoredRoute(h,[],[id]),monitoredRoute(h,[],[{...id,password:'new-secret'}]));
+ const via={...h,proxyConfig:{type:'command' as const,command:'first-command',host:'',port:0}};
+ assert.notEqual(monitoredRoute(via,[]),monitoredRoute({...via,proxyConfig:{...via.proxyConfig,command:'second-command'}},[]));
+ const proxy={...h,proxyConfig:{type:'http' as const,host:'proxy.invalid',port:3128,identityId:'id'}};
+ assert.notEqual(monitoredRoute(proxy,[],[id]),monitoredRoute(proxy,[],[{...id,username:'proxy-user'}]));
+});

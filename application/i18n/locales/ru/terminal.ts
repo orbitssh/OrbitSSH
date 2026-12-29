@@ -400,6 +400,7 @@ export const ruTerminalMessages: Messages = {
   'cloudSync.provider.disconnect.cloudRemains': 'Зашифрованные копии синхронизации могут остаться в хранилище {name}. Чтобы удалить их, удалите там файлы синхронизации. Отключение не очищает устройство для передачи другому человеку.',
   'cloudSync.provider.disconnect.failed': 'Не удалось завершить отключение от {name}. Сохранённые данные подключения могут остаться. Повторите попытку.',
   'cloudSync.provider.webdav': 'WebDAV',
+  "cloudSync.webdav.safeWriteUnavailable": "WebDAV не может безопасно записывать данные без сильного ETag. Скачивание по-прежнему доступно. Перед повторной синхронизацией убедитесь, что сервер поддерживает условную запись.",
   'cloudSync.provider.s3': 'Совместимое с S3',
   'cloudSync.webdav.title': 'Настройки WebDAV',
   'cloudSync.webdav.desc': 'Настройка WebDAV endpoint для зашифрованной синхронизации.',

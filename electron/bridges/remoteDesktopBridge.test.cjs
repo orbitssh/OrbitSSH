@@ -11,6 +11,7 @@ const {
   VNC_C2S,
   attachVncSessionToWebSocket,
   buildPreferredVncSecurity,
+  describeVncTransport,
   isAllowedLoopbackOrigin,
   createRemoteDesktopService,
   buildDefaultRdpFileContent,
@@ -62,7 +63,7 @@ describe("remoteDesktopBridge loopback WS security (Origin + one-time 256-bit to
     try {
       const fakeEvent = { sender: { id: 101, isDestroyed: () => false, send: () => {} } };
       const started = await service.startSession(fakeEvent, {
-        protocol: "vnc",
+        protocol: "vnc", allowInsecureVnc: true,
         hostname: "127.0.0.1",
         port: 5900,
       });
@@ -84,7 +85,7 @@ describe("remoteDesktopBridge loopback WS security (Origin + one-time 256-bit to
 
       // 5. Start fresh session, open once with valid Origin + valid token, then verify reuse is 401
       const started2 = await service.startSession(fakeEvent, {
-        protocol: "vnc",
+        protocol: "vnc", allowInsecureVnc: true,
         hostname: "127.0.0.1",
         port: 5900,
       });
@@ -175,7 +176,7 @@ describe("remoteDesktopBridge rfb2 binary framing against in-memory mock RFB ser
     try {
       const fakeEvent = { sender: { id: 202, isDestroyed: () => false, send: () => {} } };
       const started = await service.startSession(fakeEvent, {
-        protocol: "vnc",
+        protocol: "vnc", allowInsecureVnc: true,
         hostname: "127.0.0.1",
         port: rfbPort,
         password: "secret",
@@ -561,7 +562,7 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
       },
     });
     const result = await h.openSystemClient({}, {
-      protocol: "vnc", hostname: "192.0.2.10",
+      protocol: "vnc", allowInsecureVnc: true, hostname: "192.0.2.10",
       jumpHosts: [{ hostname: "jump.example", port: 22, username: "ops" }],
     });
     assert.equal(result.ok, false);
@@ -878,7 +879,7 @@ describe("remoteDesktopBridge Windows mstsc Credential Manager lifecycle", () =>
     // 5. VNC never uses Credential Manager and never embeds password in URL
     const hVnc = setupSystemClientHarness();
     const resVnc = await hVnc.openSystemClient({}, {
-      protocol: "vnc",
+      protocol: "vnc", allowInsecureVnc: true,
       hostname: "10.0.0.14",
       port: 5901,
       username: "bob",
@@ -1521,7 +1522,7 @@ describe("remoteDesktopBridge VNC Fence RTT, stats IPC, and RDPDR OS handler wir
 
     try {
       const started = await service.startSession(fakeEvent, {
-        protocol: "vnc",
+        protocol: "vnc", allowInsecureVnc: true,
         hostname: "127.0.0.1",
         port: 5900,
       });
@@ -1659,7 +1660,7 @@ describe("remoteDesktopBridge VNC Fence RTT, stats IPC, and RDPDR OS handler wir
 
     try {
       const started = await service.startSession(fakeEvent, {
-        protocol: "vnc",
+        protocol: "vnc", allowInsecureVnc: true,
         hostname: "127.0.0.1",
         port: 5900,
       });
@@ -1715,7 +1716,7 @@ describe("remoteDesktopBridge VNC Fence RTT, stats IPC, and RDPDR OS handler wir
   });
 
   it("buildPreferredVncSecurity filters anonymous-DH VeNCrypt subtypes when BoringSSL disallows aNULL while preferring X509/RA2 over plaintext", () => {
-    const boringOrder = buildPreferredVncSecurity(rfb2, false, { allowAnonymousDh: false });
+    const boringOrder = buildPreferredVncSecurity(rfb2, false, { allowAnonymousDh: false, allowInsecureVnc: true });
     const S = rfb2.security;
     assert.equal(boringOrder.includes(S.TLSNone), false);
     assert.equal(boringOrder.includes(S.TLSVnc), false);
@@ -1723,7 +1724,7 @@ describe("remoteDesktopBridge VNC Fence RTT, stats IPC, and RDPDR OS handler wir
     assert.equal(boringOrder.includes(S.X509Vnc), true);
     assert.ok(boringOrder.indexOf(S.X509Vnc) < boringOrder.indexOf(S.VNC));
 
-    const opensslOrder = buildPreferredVncSecurity(rfb2, false, { allowAnonymousDh: true });
+    const opensslOrder = buildPreferredVncSecurity(rfb2, false, { allowAnonymousDh: true, allowInsecureVnc: true });
     assert.equal(opensslOrder.includes(S.TLSVnc), true);
     assert.ok(opensslOrder.indexOf(S.TLSVnc) < opensslOrder.indexOf(S.VNC));
   });
@@ -1823,7 +1824,7 @@ describe("remoteDesktopBridge VNC ContinuousUpdates autoUpdate guard (#4740)", (
 
     try {
       const started = await service.startSession(fakeEvent, {
-        protocol: "vnc",
+        protocol: "vnc", allowInsecureVnc: true,
         hostname: "127.0.0.1",
         port: 5900,
       });
@@ -1890,7 +1891,7 @@ describe("remoteDesktopBridge VNC ContinuousUpdates autoUpdate guard (#4740)", (
     const ws = createFakeWs();
     const sessionPromise = attachVncSessionToWebSocket({
       ws,
-      config: { hostname: "127.0.0.1", port: 5900 },
+      config: { hostname: "127.0.0.1", port: 5900, allowInsecureVnc: true },
       dial: async () => ({
         stream: new EventEmitter(),
         serverAddr: "127.0.0.1:5900",
@@ -1935,7 +1936,7 @@ describe("remoteDesktopBridge VNC ContinuousUpdates autoUpdate guard (#4740)", (
     const ws = createFakeWs();
     const sessionPromise = attachVncSessionToWebSocket({
       ws,
-      config: { hostname: "127.0.0.1", port: 5900 },
+      config: { hostname: "127.0.0.1", port: 5900, allowInsecureVnc: true },
       dial: async () => ({
         stream: new EventEmitter(),
         serverAddr: "127.0.0.1:5900",
@@ -1987,7 +1988,7 @@ describe("remoteDesktopBridge VNC ContinuousUpdates autoUpdate guard (#4740)", (
     const ws1 = createFakeWs();
     const session1 = attachVncSessionToWebSocket({
       ws: ws1,
-      config: { hostname: "127.0.0.1", port: 5900 },
+      config: { hostname: "127.0.0.1", port: 5900, allowInsecureVnc: true },
       dial: async () => ({
         stream: new EventEmitter(),
         serverAddr: "127.0.0.1:5900",
@@ -2010,7 +2011,7 @@ describe("remoteDesktopBridge VNC ContinuousUpdates autoUpdate guard (#4740)", (
     const ws2 = createFakeWs();
     const session2 = attachVncSessionToWebSocket({
       ws: ws2,
-      config: { hostname: "127.0.0.1", port: 5900 },
+      config: { hostname: "127.0.0.1", port: 5900, allowInsecureVnc: true },
       dial: async () => ({
         stream: new EventEmitter(),
         serverAddr: "127.0.0.1:5900",
@@ -2213,7 +2214,7 @@ it("a late VNC dial from an old session generation cannot stop its replacement",
   const upstream = () => ({ stream: new EventEmitter(), cleanup: () => {} });
   let firstWs, secondWs;
   try {
-    const opts = { sessionId: "replacement-test", protocol: "vnc", hostname: "example.invalid" };
+    const opts = { sessionId: "replacement-test", protocol: "vnc", allowInsecureVnc: true, hostname: "example.invalid" };
     const first = await service.startSession(event, opts);
     firstWs = new WebSocket(first.wsUrl, { headers: { Origin: "app://netcatty" } });
     await new Promise((resolve, reject) => { firstWs.once("open", resolve); firstWs.once("error", reject); });
@@ -2231,4 +2232,68 @@ it("a late VNC dial from an old session generation cannot stop its replacement",
     for (const resolve of dialResolvers) resolve(upstream());
     await service.stopAll();
   }
+});
+
+
+describe("remote desktop security floors", () => {
+  it("only accepts X509 by default, even if encrypted unverified protocols are offered", () => {
+    const S = rfb2.security;
+    const defaults = buildPreferredVncSecurity(rfb2, true, { allowAnonymousDh: true });
+    assert.deepEqual(new Set(defaults), new Set([S.X509None, S.X509Vnc, S.X509Plain]));
+    const compatibility = buildPreferredVncSecurity(rfb2, true, { allowAnonymousDh: true, allowInsecureVnc: true });
+    for (const legacy of [S.RA2, S.RA2_256, S.TLSPlain, S.Plain]) assert.ok(compatibility.includes(legacy));
+    const pinned = buildPreferredVncSecurity(rfb2, true, { allowInsecureVnc: true, requireCertificate: true });
+    assert.deepEqual(new Set(pinned), new Set([S.X509None, S.X509Vnc, S.X509Plain]));
+    assert.equal(describeVncTransport({securityType: S.VeNCrypt}, rfb2).encrypted, false);
+    assert.equal(describeVncTransport({securityType: S.Tight}, rfb2).encrypted, false);
+    assert.equal(describeVncTransport({securityType: S.ARD}, rfb2).encrypted, false);
+    assert.equal(describeVncTransport({securityType: S.RA2ne}, rfb2).encrypted, false);
+    assert.equal(describeVncTransport({securityType: S.RA2}, rfb2).label, "RSA-AES (unverified)");
+    assert.equal(describeVncTransport({securityType: S.VeNCrypt, stream: { encrypted: true, getPeerCertificate: () => ({raw: Buffer.from([1])}) }}, rfb2).label, "TLS");
+    assert.equal(describeVncTransport({securityType: S.VeNCrypt, stream: { encrypted: true, getPeerCertificate: () => ({}) }}, rfb2).label, "TLS (anonymous)");
+  });
+  it("rejects an explicit Standard RDP request when a saved certificate exists", async () => {
+    const service = createRemoteDesktopService();
+    try {
+      await assert.rejects(service.startSession(null, { hostname: "example.invalid", protocol: "rdp", securityMode: "rdp", expectedCertFingerprint: "AA:BB" }), /cannot verify a saved server certificate/);
+    } finally { await service.stopAll(); }
+  });
+  it("still requires explicit trust of a presented certificate, even with RDP-only ignoreCertErrors set", async () => {
+    const ws = new EventEmitter();
+    ws.readyState = 1;
+    ws.close = () => { ws.readyState = 3; };
+    ws.send = () => {};
+    let released = false;
+    let prompts = 0;
+    const fake = { ...rfb2, createConnection: (options) => {
+      const client = new EventEmitter();
+      client.securityType = rfb2.security.VeNCrypt;
+      client.stream = { encrypted: true, getPeerCertificate: () => ({ raw: Buffer.from([1]) }) };
+      client.destroy = () => {};
+      queueMicrotask(() => { options.credentials({ securityType: rfb2.security.X509Plain, needs: ["username", "password"] }).then(() => { released = true; client.emit("connect"); }, (err) => client.emit("error", err)); });
+      return client;
+    }};
+    await attachVncSessionToWebSocket({ ws, config: { hostname: "localhost", ignoreCertErrors: true, username: "dummy", password: "dummy" }, dial: async () => ({ stream: new EventEmitter(), cleanup: () => {} }), rfb2Module: fake,
+      verifyCertificate: async () => { prompts += 1; return { accepted: false }; } });
+    assert.equal(prompts, 1);
+    assert.equal(released, false);
+  });
+  for (const kind of ["plain", "rsa-aes", "anonymous-tls"]) it(`rejects ${kind} VNC before releasing credentials, even if the library selects outside its advertised list`, async () => {
+    const S = rfb2.security;
+    let released = false;
+    const ws = new EventEmitter();
+    ws.readyState = 1;
+    ws.close = () => { ws.readyState = 3; };
+    ws.send = () => {};
+    const fake = { ...rfb2, createConnection: (options) => {
+      const client = new EventEmitter();
+      client.securityType = kind === "rsa-aes" ? S.RA2 : S.VeNCrypt;
+      if (kind === "anonymous-tls") client.stream = { encrypted: true, getPeerCertificate: () => ({}) };
+      client.destroy = () => {};
+      queueMicrotask(() => { options.credentials({ securityType: client.securityType, needs: ["username", "password"] }).then(() => { released = true; client.emit("connect"); }, (err) => client.emit("error", err)); });
+      return client;
+    }};
+    await assert.rejects(attachVncSessionToWebSocket({ ws, config: { hostname: "localhost", username: "dummy", password: "dummy" }, dial: async () => ({ stream: new EventEmitter(), cleanup: () => {} }), rfb2Module: fake }), /not protected/);
+    assert.equal(released, false);
+  });
 });

@@ -141,6 +141,26 @@ const classifyHostKey = ({ knownHosts = [], hostname, port = 22, keyType, finger
   return { status: "unknown" };
 };
 
+// Recognize the old corrupted binary-UTF8 representation and fingerprint-only
+// records. A fresh live key can repair them only after matching the saved
+// fingerprint. Do not attempt to reconstruct bytes lost to UTF-8 replacement.
+const hasMissingPublicKeyBlob = (knownHost) => {
+  const value = String(knownHost?.publicKey || "");
+  if (!value || /[\u0000\uFFFD]/.test(value) || /^SHA256:/i.test(value.trim())) return true;
+  const parts = value.trim().split(/\s+/);
+  const blob = Buffer.from(parts.length >= 2 ? parts[1] : parts[0], "base64");
+  const raw = describeRawPublicKeyBlob(blob);
+  if (!raw || (parts.length >= 2 && parts[0] !== raw.keyType)) return true;
+  const fingerprint = getKnownHostFingerprint(knownHost);
+  if (!/^[A-Za-z0-9+/]{43}$/.test(fingerprint)) return false;
+  return crypto.createHash("sha256").update(extractCertificatePublicKey(blob) || blob)
+    .digest("base64").replace(/=+$/g, "") !== fingerprint;
+};
+
+const vaultHasHostKeyRecord = (knownHosts, hostname, port = 22) =>
+  Array.isArray(knownHosts)
+    && knownHosts.some((entry) => matchesHostAndPort(entry, hostname, port));
+
 const describeHostKey = (rawKey) => {
   const key = Buffer.isBuffer(rawKey) ? rawKey : Buffer.from(rawKey || "");
   const fingerprint = crypto.createHash("sha256")
@@ -156,6 +176,10 @@ const describeHostKey = (rawKey) => {
     publicKey = rawPublicKey.publicKey;
   }
 
+  // The wire blob already describes the exact presented key. ssh2's
+  // getPublicSSH() returns binary bytes, never an OpenSSH text line. Keep the
+  // canonical wire type and base64 whenever we have it (certificates too).
+  if (rawPublicKey) return { keyType, fingerprint, publicKey };
   try {
     const { utils: sshUtils } = require("ssh2");
     const parsed = sshUtils.parseKey(key);
@@ -164,8 +188,11 @@ const describeHostKey = (rawKey) => {
     // base algorithm or underlying public key as metadata.
     if (parsedKey && !(parsedKey instanceof Error) && !/-cert-v0[01]@openssh\.com$/.test(keyType)) {
       keyType = parsedKey.type || keyType;
-      const publicSsh = parsedKey.getPublicSSH?.();
-      if (publicSsh) publicKey = publicSsh.toString("utf8");
+      const publicSsh = describeRawPublicKeyBlob(parsedKey.getPublicSSH?.());
+      if (publicSsh) {
+        keyType = publicSsh.keyType;
+        publicKey = publicSsh.publicKey;
+      }
     }
   } catch {
     // Keep the fingerprint; key type/public key are best-effort metadata.
@@ -272,7 +299,17 @@ const createHostVerifier = ({
       fingerprint: keyInfo.fingerprint,
     });
 
-    if (decision.status === "trusted") {
+    // Older versions could save a lossy UTF-8 string or just a fingerprint.
+    // For an attended connection with the *same* saved fingerprint, give the
+    // user the existing Save-and-Continue action to replace the bad record
+    // with the live canonical public key. An unattended connection can still
+    // rely on its original pin; it cannot rewrite the vault.
+    const repairLegacyKey = decision.status === "trusted"
+      && keyInfo.publicKey
+      && hasMissingPublicKeyBlob(decision.knownHost)
+      && !unattended && sender && !sender.isDestroyed?.()
+      && /^[A-Za-z0-9+/]{43}$/.test(keyInfo.fingerprint);
+    if (decision.status === "trusted" && !repairLegacyKey) {
       noteAccepted();
       callback(true);
       return;
@@ -287,7 +324,7 @@ const createHostVerifier = ({
       sessionId,
       hostname,
       port,
-      status: decision.status,
+      status: repairLegacyKey ? "unknown" : decision.status,
       keyType: keyInfo.keyType,
       fingerprint: keyInfo.fingerprint,
       publicKey: keyInfo.publicKey,
@@ -332,6 +369,9 @@ module.exports = {
   createHostVerifier,
   describeHostKey,
   getKnownHostFingerprint,
+  hasMissingPublicKeyBlob,
+  matchesHostAndPort,
+  vaultHasHostKeyRecord,
   handleResponse,
   normalizeFingerprint,
   registerHandler,

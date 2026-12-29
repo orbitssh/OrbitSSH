@@ -450,6 +450,7 @@ export function buildRemoteDesktopStartPayload(args: {
     quality: quality ?? 'auto',
     vncQuality: spec.vncConfig?.quality,
     vncCompressionLevel: spec.vncConfig?.compressionLevel,
+    allowInsecureVnc: spec.vncConfig?.allowInsecureVnc === true,
     securityMode: securityMode ?? spec.rdpConfig?.securityMode ?? 'auto',
     ignoreCertErrors: ignoreCertErrors ?? spec.rdpConfig?.ignoreCertErrors ?? false,
     knownCertFingerprints,

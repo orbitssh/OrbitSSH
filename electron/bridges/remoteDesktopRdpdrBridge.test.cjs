@@ -840,3 +840,28 @@ describe("remoteDesktopRdpdrBridge full IRP operations, handle limits, and IPC",
     }
   });
 });
+
+
+describe("remoteDesktopRdpdrBridge flush durability status", () => {
+  it("propagates disk-full and I/O errors instead of acknowledging an undurable save", async () => {
+    const sb = createTempSandbox();
+    let errCode = "ENOSPC";
+    const impl = { ...fs, promises: { ...fs.promises, open: async (...args) => {
+      const handle = await fs.promises.open(...args);
+      handle.datasync = async () => { if (errCode) throw Object.assign(new Error("simulated I/O failure"), { code: errCode }); };
+      return handle;
+    } } };
+    const bridge = createRemoteDesktopRdpdrBridge({ fsImpl: impl });
+    try {
+      await bridge.registerDrives("flush", [{ deviceId: 1, name: "Shared", path: sb.driveRoot, readOnly: false }]);
+      const created = await bridge.handleOp("flush", { op: "create", deviceId: 1, completionId: 1, path: "\\save.txt", desiredAccess: DESIRED_ACCESS.GENERIC_WRITE, createDisposition: CREATE_DISPOSITION.FILE_CREATE, createOptions: 0 });
+      assert.equal(created.status, NTSTATUS.SUCCESS);
+      const flush = () => bridge.handleOp("flush", { op: "flush", deviceId: 1, completionId: 2, fileId: created.fileId });
+      assert.equal((await flush()).status, NTSTATUS.DISK_FULL);
+      errCode = "EIO";
+      assert.equal((await flush()).status, NTSTATUS.UNSUCCESSFUL);
+      errCode = null;
+      assert.equal((await flush()).status, NTSTATUS.SUCCESS);
+    } finally { await bridge.cleanupAll(); sb.cleanup(); }
+  });
+});

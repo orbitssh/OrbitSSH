@@ -610,6 +610,7 @@ function createBridgeRegistrar(context) {
           terminalOutputChannel,
           MessageChannelMain: electronModule.MessageChannelMain,
           userDataDir,
+          canShowFileWatchNotification: () => context.canUseServerOperations?.() === true,
         })
       : null;
     registerTransportIdleTtlSettingsSync(ipcMain, terminalWorkerManager);
@@ -659,7 +660,10 @@ function createBridgeRegistrar(context) {
     sftpBridge.init(deps);
     transferBridge.init(deps);
     terminalBridge.init(deps);
-    fileWatcherBridge.init(deps);
+    fileWatcherBridge.init({
+      ...deps,
+      canShowSystemNotification: () => context.canUseServerOperations?.() === true,
+    });
     globalShortcutBridge.init({
       ...deps,
       getAppLockController,
@@ -850,6 +854,15 @@ function createBridgeRegistrar(context) {
       },
     });
     fileWatcherBridge.registerHandlers(ipcMain, { terminalWorkerManager });
+    require("../plugins/shutdownCoordinator.cjs").registerPluginShutdown(async () => {
+      if (terminalWorkerManager) {
+        if (terminalWorkerManager.isRunning()) {
+          await terminalWorkerManager.request("netcatty:filewatch:cleanup", {}, {});
+        }
+      } else {
+        await fileWatcherBridge.cleanup();
+      }
+    });
     tempDirBridge.registerHandlers(ipcMain, shell, electronModule, terminalWorkerManager, {
       onTempDirChanged: syncSshDebugLogPath,
     });

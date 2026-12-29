@@ -16,7 +16,7 @@ import {
 import React, { useCallback, useMemo, useRef, useState } from "react";
 import { useI18n } from "../application/i18n/I18nProvider";
 import { useStoredViewMode } from "../application/state/useStoredViewMode";
-import type { GroupConfig } from "../domain/models";
+import type { GroupConfig, KnownHost } from "../domain/models";
 import { detectSshKeyType } from "../domain/keyTypeDetect";
 import { reorderVaultItems, sortByVaultOrder } from "../domain/vaultOrder";
 import { STORAGE_KEY_VAULT_KEYS_VIEW_MODE } from "../infrastructure/config/storageKeys";
@@ -44,6 +44,8 @@ import {
 } from "./ui/context-menu";
 import { Dropdown, DropdownContent, DropdownTrigger } from "./ui/dropdown";
 import { toast } from "./ui/toast";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+import { TerminalHostKeyVerification } from "./terminal/TerminalHostKeyVerification";
 import { KeychainExportPanel } from "./KeychainExportPanel";
 import { KeychainEditPanel } from "./KeychainEditPanel";
 import {
@@ -84,6 +86,8 @@ interface KeychainManagerProps {
    * the export opens its one-off SSH connection.
    */
   groupConfigs?: GroupConfig[];
+  knownHosts?: KnownHost[];
+  onAddKnownHost?: (host: KnownHost) => void;
   managedSources?: ManagedSource[];
   onSave: (key: SSHKey) => void;
   onUpdate: (key: SSHKey) => void;
@@ -104,6 +108,8 @@ const KeychainManager: React.FC<KeychainManagerProps> = ({
   proxyProfiles = [],
   customGroups = [],
   groupConfigs = [],
+  knownHosts = [],
+  onAddKnownHost,
   managedSources = [],
   onSave,
   onUpdate,
@@ -117,7 +123,7 @@ const KeychainManager: React.FC<KeychainManagerProps> = ({
   onCreateGroup,
 }) => {
   const { t } = useI18n();
-  const { generateKeyPair, execCommand } = useKeychainBackend();
+  const { generateKeyPair, execCommand, hostKeyInfo, respondHostKey } = useKeychainBackend(onAddKnownHost);
   const [search, setSearch] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<{
     type: "key" | "identity";
@@ -1000,6 +1006,9 @@ echo $3 >> "$FILE"`);
                 setIsExporting={setIsExporting}
                 keys={keys}
                 identities={identities}
+                hosts={hosts}
+                proxyProfiles={proxyProfiles}
+                knownHosts={knownHosts}
                 groupConfigs={groupConfigs}
                 execCommand={execCommand}
                 onSaveIdentity={onSaveIdentity}
@@ -1057,6 +1066,21 @@ echo $3 >> "$FILE"`);
         }}
         onConfirm={confirmDeleteTarget}
       />
+      <Dialog open={!!hostKeyInfo} onOpenChange={(open) => { if (!open) respondHostKey(false); }}>
+        <DialogContent hideCloseButton>
+          <DialogTitle className="sr-only">{t("terminal.hostKey.unknownTitle")}</DialogTitle>
+          {hostKeyInfo && (
+            <TerminalHostKeyVerification
+              hostKeyInfo={hostKeyInfo}
+              showLogs={false}
+              progressLogs={[]}
+              onClose={() => respondHostKey(false)}
+              onContinue={() => respondHostKey(true)}
+              onAddAndContinue={() => respondHostKey(true, true)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

@@ -882,3 +882,32 @@ test("install handler installs directly when no main window is reachable", async
     global.setTimeout = originalSetTimeout;
   }
 });
+
+test("unresponsive editor defers install until a later explicitly clean reply", async () => {
+  let result = "unverified";
+  let installed = 0;
+  const win = makeBroadcastWindow();
+  const windowManager = makeWindowManagerWithMainWindow();
+  const updater = { on() {}, quitAndInstall() { installed++; } };
+  const dirtyEditorGuard = { async queryDirtyEditors(_wc, _timeout, options) {
+    assert.equal(options.requireReply, true);
+    return result;
+  } };
+  const originalSetTimeout = global.setTimeout;
+  global.setTimeout = () => ({ unref() {} });
+  try {
+    await withMocks({ autoUpdater: updater, windowManager, dirtyEditorGuard, browserWindows: [win] },
+      async ({ bridge }) => {
+        const ipcMain = makeIpcMain();
+        bridge.registerHandlers(ipcMain);
+        await ipcMain.invoke("netcatty:update:install");
+        assert.equal(installed, 0);
+        assert.deepEqual(windowManager.calls, []);
+        assert.ok(win.sentChannels.includes("netcatty:update:needs-save"));
+        result = false;
+        await ipcMain.invoke("netcatty:update:install");
+        assert.equal(installed, 1);
+        assert.deepEqual(windowManager.calls, [true]);
+      });
+  } finally { global.setTimeout = originalSetTimeout; }
+});

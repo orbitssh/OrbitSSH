@@ -2,6 +2,7 @@
 const crypto = require("node:crypto");
 const { createSystemKnownHostsApi } = require("../sshBridge/systemKnownHosts.cjs");
 const {
+  assertVaultPinsUsableForConnection,
   buildAuthoritativeKnownHostsContent,
   buildExternalHostKeyConfigLines,
   buildExternalHostKeySshOptions,
@@ -446,6 +447,12 @@ main();
         throw new Error("EternalTerminal currently supports at most one jump host in OrbitSSH.");
       }
 
+      if (options.verifyHostKeys !== false) {
+        assertVaultPinsUsableForConnection(options.knownHosts, [
+          { hostname: options.hostname, port: options.port || 22 },
+          ...jumpHosts,
+        ]);
+      }
       const effectiveEnv = mergeEtEnv(process.env,options.env);
       const effectivePath = typeof effectiveEnv.PATH === "string" ? effectiveEnv.PATH : "";
       // Resolve before prepending our own wrapper or persisting any credentials.
@@ -1070,6 +1077,9 @@ main();
       const hostname = session.etStatsAuth?.hostname
         || session.sshUserHost?.split("@").pop()
         || "localhost";
+      assertVaultPinsUsableForConnection(knownHosts, [
+        { hostname, port: session.etStatsAuth?.port || 22 },
+      ]);
       let content = buildAuthoritativeKnownHostsContent({
         knownHosts,
         fs,

@@ -194,7 +194,7 @@ declare global {
     cloudSyncWebdavUpload?(
       config: WebDAVConfig,
       syncedFile: SyncedFile,
-      expected?: string
+      expected?: string | null
     ): Promise<{ resourceId: string; etag?: string }>;
     cloudSyncWebdavDownload?(config: WebDAVConfig, etag?: string): Promise<{
       syncedFile: SyncedFile | null;

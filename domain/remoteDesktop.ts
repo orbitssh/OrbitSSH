@@ -69,6 +69,7 @@ export type NormalizedVncConfig = VncConfig & {
   sharedSession: boolean;
   clipboardSync: boolean;
   showRemoteCursor: boolean;
+  allowInsecureVnc: boolean;
 };
 
 export const DEFAULT_RDP_CONFIG: Readonly<NormalizedRdpConfig> = {
@@ -93,6 +94,7 @@ export const DEFAULT_VNC_CONFIG: Readonly<NormalizedVncConfig> = {
   sharedSession: true,
   clipboardSync: true,
   showRemoteCursor: true,
+  allowInsecureVnc: false,
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
@@ -629,6 +631,8 @@ export const sanitizeVncConfig = (value: unknown): VncConfig | undefined => {
   if (sharedSession !== undefined) out.sharedSession = sharedSession;
   const clipboardSync = readBoolean(value.clipboardSync);
   if (clipboardSync !== undefined) out.clipboardSync = clipboardSync;
+  const allowInsecureVnc = readBoolean(value.allowInsecureVnc);
+  if (allowInsecureVnc !== undefined) out.allowInsecureVnc = allowInsecureVnc;
   const showRemoteCursor = readBoolean(value.showRemoteCursor);
   if (showRemoteCursor !== undefined) out.showRemoteCursor = showRemoteCursor;
 
@@ -1253,15 +1257,14 @@ export function resolveEffectiveRdpSecurityMode(
   const mode = configuredMode ?? DEFAULT_RDP_SECURITY_MODE;
   if (mode !== 'auto') return mode;
   if (autoFallbackStage === 'tls') return 'tls';
-  if (autoFallbackStage === 'rdp') return 'rdp';
+  // Ignore stale legacy fallback state from pre-hardening clients.
   return 'auto';
 }
 
 /**
  * Decide the next `auto`-mode negotiation fallback stage after a pre-auth
- * negotiation failure or X.224 initiation mismatch where the server selected
- * `STANDARD_RDP_SECURITY`. Explicit security modes (`nla`, `tls`, `rdp`) never
- * auto-downgrade, and auth or non-negotiation errors never retry.
+ * negotiation failure. Standard RDP has no certificate verification and must
+ * only be selected explicitly in host settings. Explicit modes never fall back.
  */
 export function resolveNextRdpAutoFallback(options: {
   configuredMode: RdpSecurityMode | undefined;
@@ -1278,21 +1281,9 @@ export function resolveNextRdpAutoFallback(options: {
     return null;
   }
   const errorMessage = options.errorMessage ?? '';
-  if (!options.isNegotiationFailure) {
-    if (STANDARD_RDP_PROTOCOL_MISMATCH_RE.test(errorMessage)) {
-      return 'rdp';
-    }
-    return null;
-  }
-  if (STANDARD_RDP_ONLY_ERROR_RE.test(errorMessage)) {
-    return 'rdp';
-  }
-  if (options.currentStage === 'none') {
-    return 'tls';
-  }
-  if (options.currentStage === 'tls') {
-    return 'rdp';
-  }
+  if (!options.isNegotiationFailure || STANDARD_RDP_PROTOCOL_MISMATCH_RE.test(errorMessage)
+    || STANDARD_RDP_ONLY_ERROR_RE.test(errorMessage)) return null;
+  if (options.currentStage === 'none') return 'tls';
   return null;
 }
 

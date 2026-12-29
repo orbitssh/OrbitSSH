@@ -103,6 +103,8 @@ export interface VncCanvasViewProps {
     height: number;
     name?: string;
     securityName?: string;
+    securityLabel?: string;
+    securityVerified?: boolean;
     encrypted?: boolean;
     supportsDynamicResize?: boolean;
     supportsXvp?: boolean;
@@ -883,6 +885,9 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
                 height?: number;
                 name?: string;
                 securityName?: string;
+                securityLabel?: string;
+                securityVerified?: boolean;
+                encrypted?: boolean;
                 supports?: VncCapabilities;
               };
               const caps = info.supports ?? {};
@@ -894,12 +899,14 @@ export const VncCanvasView = React.memo(forwardRef<RemoteDesktopCanvasHandle, Vn
                 resizeBackingCanvas(w, h);
               });
               const secName = info.securityName || '';
-              const encrypted = /tls|x509|vencrypt|ra2|ard/i.test(secName);
+              const encrypted = info.encrypted === true;
               callbacksRef.current.onConnected({
                 width: w,
                 height: h,
                 name: info.name,
                 securityName: secName,
+                securityLabel: info.securityLabel,
+                securityVerified: info.securityVerified === true,
                 encrypted,
                 supportsDynamicResize: Boolean(caps.extendedDesktopSize),
                 supportsXvp: Boolean(caps.xvp),

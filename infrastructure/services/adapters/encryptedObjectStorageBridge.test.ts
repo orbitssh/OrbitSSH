@@ -67,7 +67,7 @@ describe('encryptedObjectStorageBridge', () => {
     });
 
     const caps = await storage.getCapabilities();
-    assert.equal(caps.atomicReplacement, true);
+    assert.equal(caps.atomicReplacement, false);
     assert.equal(caps.revisions, false);
 
     const connected = await storage.connect();

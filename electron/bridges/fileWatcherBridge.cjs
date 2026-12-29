@@ -23,6 +23,16 @@ const TEMP_FILE_CLEANUP_RETRY_DELAYS_MS = [100, 250, 500, 1000, 2000];
 const debounceTimers = new Map();
 // Never unlink an edit whose version has not been acknowledged by the server.
 const retainedUnsyncedPaths = new Set();
+// Renderer teardown may precede window close. Keep the stopped watch's
+// acknowledgement until its registered temp is released.
+const stoppedWatchesByPath = new Map();
+const tempCleanupPromises = new Map();
+
+async function hashLocalFile(localPath) {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of fs.createReadStream(localPath)) hash.update(chunk);
+  return hash.digest("hex");
+}
 
 // Map of sftpId -> Map<localPath, Set<webContentsId>> to track temp files even without watching
 // This allows cleanup when SFTP session closes, regardless of auto-sync setting
@@ -31,6 +41,9 @@ const tempFilesMap = new Map();
 let sftpClients = null;
 let electronModule = null;
 let transferBridge = null;
+let recoveryUserDataDir = null;
+let notifySystem = null;
+let canShowSystemNotification = null;
 
 /**
  * Initialize the file watcher bridge with dependencies
@@ -39,6 +52,9 @@ function init(deps) {
   sftpClients = deps.sftpClients;
   electronModule = deps.electronModule;
   transferBridge = deps.transferBridge || null;
+  recoveryUserDataDir = deps.userDataDir || null;
+  notifySystem = deps.notifySystem || null;
+  canShowSystemNotification = deps.canShowSystemNotification || null;
 }
 
 /**
@@ -75,7 +91,7 @@ function releaseTempFileReference(
   const owners = files?.get(localPath);
   if (!files || !owners) return false;
 
-  if (!force && ownerId != null) owners.delete(ownerId);
+  if (!force && ownerId != null && !owners.delete(ownerId)) return false;
   if (!force && ownerId != null && owners.size > 0) return false;
 
   files.delete(localPath);
@@ -88,13 +104,14 @@ async function unregisterTempFile(event, payload = {}) {
   const { sftpId, localPath } = payload;
   if (!sftpId || !localPath) return { success: false };
   const ownerId = getOwnerId(event?.sender, payload.webContentsId);
-  const wasTracked = tempFilesMap.get(sftpId)?.has(localPath) === true;
-  releaseTempFileReference(sftpId, localPath, ownerId, {
-    force: ownerId == null,
-    cleanup: false,
-  });
-  const retained = tempFilesMap.get(sftpId)?.has(localPath) === true;
-  if (!retained) await cleanupTempFileAsync(localPath);
+  const owners = tempFilesMap.get(sftpId)?.get(localPath);
+  const wasTracked = !!owners;
+  if (!owners || ownerId == null || !owners.has(ownerId)) {
+    return { success: false, retained: wasTracked, wasTracked };
+  }
+  const released = releaseTempFileReference(sftpId, localPath, ownerId);
+  const retained = !released;
+  if (released) await cleanupTempFileAsync(localPath);
   return { success: true, retained, wasTracked };
 }
 
@@ -123,6 +140,11 @@ function observeOwnerSender(sender) {
  */
 function showSystemNotification(title, body) {
   try {
+    if (canShowSystemNotification && !canShowSystemNotification()) return;
+    if (notifySystem) {
+      notifySystem(title, body);
+      return;
+    }
     if (!electronModule?.Notification) {
       console.warn("[FileWatcher] Electron Notification API not available");
       return;
@@ -155,11 +177,17 @@ function showSystemNotification(title, body) {
 async function startWatching(event, { localPath, remotePath, sftpId, encoding }) {
   const ownerId = getOwnerId(event?.sender);
   observeOwnerSender(event?.sender);
+  const client = sftpClients?.get(sftpId);
+  if (!client) throw new Error("SFTP session not found or expired");
+  if (client.__netcattyFileProtocol === "scp") {
+    throw new Error("External editor auto-sync requires SFTP with safe replacement; disable auto-sync to open a local copy.");
+  }
   const watchKey = buildWatchKey(sftpId, localPath, remotePath);
   const existingWatchId = activeWatchIdsByKey.get(watchKey);
   const existingWatch = existingWatchId ? activeWatchers.get(existingWatchId) : null;
   if (existingWatch) {
     if (ownerId != null) existingWatch.owners.set(ownerId, event.sender);
+    registerTempFile(sftpId, localPath, ownerId);
     existingWatch.encoding = encoding;
     return { watchId: existingWatchId, reused: true };
   }
@@ -176,11 +204,19 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
   let lastModified;
   let lastSize;
   let acknowledgedVersion;
+  let acknowledgedRemoteDigest;
   try {
     const stat = await fs.promises.stat(localPath);
     lastModified = stat.mtimeMs;
     lastSize = stat.size;
     acknowledgedVersion = localVersion(stat);
+    // Setup precedes editor launch. Hash the downloaded bytes, not the
+    // destination's potentially newer content at the time of upload.
+    acknowledgedRemoteDigest = await hashLocalFile(localPath);
+    if (pendingStart.cancelled) throw new Error("File watch start cancelled");
+    if (localVersion(await fs.promises.stat(localPath)) !== acknowledgedVersion) {
+      throw new Error("Downloaded file changed before watch setup completed");
+    }
   } catch (err) {
     pendingWatchStarts.delete(pendingStart);
     throw new Error(`Cannot watch file: ${err.message}`);
@@ -197,6 +233,7 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
   const racedWatch = racedWatchId ? activeWatchers.get(racedWatchId) : null;
   if (racedWatch) {
     if (ownerId != null) racedWatch.owners.set(ownerId, event.sender);
+    registerTempFile(sftpId, localPath, ownerId);
     racedWatch.encoding = encoding;
     pendingWatchStarts.delete(pendingStart);
     return { watchId: racedWatchId, reused: true };
@@ -256,9 +293,13 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
       lastModified,
       lastSize,
       acknowledgedVersion,
+      acknowledgedRemoteDigest,
+      pendingSyncReceipt: null,
+      conflicted: false,
       dirty: false,
       retryCount: 0,
       retryTimer: null,
+      initialCheckTimer: null,
       recoveryVersion: null,
       recoveryPath: null,
       listener,
@@ -272,6 +313,15 @@ async function startWatching(event, { localPath, remotePath, sftpId, encoding })
       useWatchFile: true, // Flag to indicate we're using fs.watchFile
     });
     activeWatchIdsByKey.set(watchKey, watchId);
+    registerTempFile(sftpId, localPath, ownerId);
+    // fs.watchFile can establish its own first stat after a very fast editor
+    // save. Verify against our downloaded baseline once even if no event fired.
+    const watchInfo = activeWatchers.get(watchId);
+    watchInfo.initialCheckTimer = setTimeout(() => {
+      watchInfo.initialCheckTimer = null;
+      void handleFileChange(watchId);
+    }, pollInterval);
+    watchInfo.initialCheckTimer.unref?.();
   } finally {
     pendingWatchStarts.delete(pendingStart);
   }
@@ -301,9 +351,10 @@ async function preserveRecoveryCopy(watchInfo, stat) {
   retainedUnsyncedPaths.add(watchInfo.localPath);
   try {
     stat ??= await fs.promises.stat(watchInfo.localPath);
-    const version = localVersion(stat);
+    const digest = await hashLocalFile(watchInfo.localPath);
+    const version = JSON.stringify([localVersion(stat), digest]);
     if (watchInfo.recoveryVersion === version && watchInfo.recoveryPath) return watchInfo.recoveryPath;
-    const userData = electronModule?.app?.getPath?.("userData");
+    const userData = recoveryUserDataDir || electronModule?.app?.getPath?.("userData");
     if (!userData) return watchInfo.localPath;
     const directory = path.join(userData, "external-editor-recovery");
     await fs.promises.mkdir(directory, { recursive: true, mode: 0o700 });
@@ -324,10 +375,33 @@ async function preserveRecoveryCopy(watchInfo, stat) {
 }
 
 function releaseCleanProtection(watchInfo) {
-  if (![...activeWatchers.values()].some(info =>
+  if (!stoppedWatchesByPath.has(watchInfo.localPath) && ![...activeWatchers.values()].some(info =>
     info !== watchInfo && info.localPath === watchInfo.localPath && info.dirty)) {
     retainedUnsyncedPaths.delete(watchInfo.localPath);
   }
+}
+
+function completeAcknowledgedSync(watchId, watchInfo) {
+  // A queued observation may refer to different bytes even when stat is
+  // identical. Keep the pending receipt and dirty state until it is hashed.
+  if (watchInfo.syncRequested) return;
+  watchInfo.dirty = false;
+  watchInfo.retryCount = 0;
+  releaseCleanProtection(watchInfo);
+  const receipt = watchInfo.pendingSyncReceipt;
+  if (!receipt) return;
+  watchInfo.pendingSyncReceipt = null;
+  const { localPath, remotePath } = watchInfo;
+  const { bytesWritten, warning } = receipt;
+  console.log(`[FileWatcher] Sync complete: ${remotePath}`);
+  showSystemNotification("OrbitSSH", warning || `File synced to remote: ${path.basename(remotePath)}`);
+  notifyWatchOwners(watchInfo, "netcatty:filewatch:synced", {
+    watchId,
+    localPath,
+    remotePath,
+    bytesWritten,
+    ...(warning ? { warning } : {}),
+  });
 }
 
 async function syncFileChangeOnce(watchId, watchInfo) {
@@ -335,9 +409,6 @@ async function syncFileChangeOnce(watchId, watchInfo) {
   
   const { localPath, remotePath, sftpId, encoding } = watchInfo;
 
-  // Extract file name once for notifications and logging
-  const fileName = path.basename(remotePath);
-  
   console.log(`[FileWatcher] File change detected: ${localPath}`);
   
   // Check if file was actually modified (compare mtime and size).
@@ -353,6 +424,24 @@ async function syncFileChangeOnce(watchId, watchInfo) {
   if (!sftpClients?.has(sftpId)) throw new Error("SFTP session not found or expired");
   if (!transferBridge?.startInternalTransfer) throw new Error("Transfer runtime not initialized");
   if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
+
+  if (watchInfo.conflicted) {
+    await preserveRecoveryCopy(watchInfo, stat);
+    return;
+  }
+  const uploadDigest = await hashLocalFile(localPath);
+  if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
+  if (localVersion(await fs.promises.stat(localPath)) !== version) {
+    watchInfo.syncRequested = true;
+    return;
+  }
+  if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
+  // A duplicate polling/debounce notification can mark an already
+  // acknowledged version dirty again. Verify its bytes before uploading.
+  if (version === watchInfo.acknowledgedVersion && uploadDigest === watchInfo.acknowledgedRemoteDigest) {
+    completeAcknowledgedSync(watchId, watchInfo);
+    return;
+  }
 
   const transferId = `filewatch-${watchId}-${++watchInfo.syncSequence}`;
   watchInfo.activeTransferId = transferId;
@@ -370,38 +459,41 @@ async function syncFileChangeOnce(watchId, watchInfo) {
       totalBytes: stat.size,
       resumable: false,
       requireSafeStaging: true,
+      expectedRemoteDigest: watchInfo.acknowledgedRemoteDigest,
+      expectedUploadDigest: uploadDigest,
       sourceIsOwnedTemp: false,
     });
     if (result?.cancelled || /cancel/i.test(result?.error || "")) {
       throw new Error("Transfer cancelled");
     }
-    if (result?.error) throw new Error(result.error);
+    if (result?.error) {
+      const error = new Error(result.error);
+      error.externalEditConflict = result.externalEditConflict === true;
+      throw error;
+    }
     warning = result?.warning;
   } finally {
     if (watchInfo.activeTransferId === transferId) watchInfo.activeTransferId = null;
   }
 
   if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
+  // The upload transaction verified the staged bytes against this digest.
+  // Never rebase from someone else's current remote content.
+  watchInfo.acknowledgedRemoteDigest = uploadDigest;
   watchInfo.acknowledgedVersion = version;
   watchInfo.lastModified = stat.mtimeMs;
   watchInfo.lastSize = stat.size;
+  watchInfo.pendingSyncReceipt = { bytesWritten: stat.size, warning };
   const current = await fs.promises.stat(localPath);
-  if (localVersion(current) !== version || watchInfo.syncRequested) {
+  if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) return;
+  if (localVersion(current) !== version) {
     watchInfo.syncRequested = true;
     return;
   }
-  watchInfo.dirty = false;
-  watchInfo.retryCount = 0;
-  releaseCleanProtection(watchInfo);
-  console.log(`[FileWatcher] Sync complete: ${remotePath}`);
-  showSystemNotification("OrbitSSH", warning || `File synced to remote: ${fileName}`);
-  notifyWatchOwners(watchInfo, "netcatty:filewatch:synced", {
-    watchId,
-    localPath,
-    remotePath,
-    bytesWritten: stat.size,
-    ...(warning ? { warning } : {}),
-  });
+  // The queued observation is hashed in the next iteration. It either
+  // consumes the receipt above with no duplicate PUT, or publishes new bytes
+  // against this acknowledged remote digest.
+  completeAcknowledgedSync(watchId, watchInfo);
 }
 
 async function handleFileChange(watchId) {
@@ -427,7 +519,8 @@ async function handleFileChange(watchId) {
         // A newer save already queued behind this attempt will be retried; avoid
         // flashing a stale failure for the superseded version.
         if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) break;
-        if (watchInfo.syncRequested) continue;
+        if (err?.externalEditConflict) watchInfo.conflicted = true;
+        if (!watchInfo.conflicted && watchInfo.syncRequested) continue;
         const recoveryPath = await preserveRecoveryCopy(watchInfo);
         if (watchInfo.stopped || activeWatchers.get(watchId) !== watchInfo) break;
         const message = err?.message || String(err);
@@ -445,7 +538,7 @@ async function handleFileChange(watchId) {
         });
         const delays = [1000, 5000, 15000];
         const delay = delays[watchInfo.retryCount++];
-        if (delay !== undefined && sftpClients?.has(watchInfo.sftpId) && !watchInfo.syncRequested) {
+        if (!watchInfo.conflicted && delay !== undefined && sftpClients?.has(watchInfo.sftpId) && !watchInfo.syncRequested) {
           watchInfo.retryTimer = setTimeout(() => {
             watchInfo.retryTimer = null;
             void handleFileChange(watchId);
@@ -482,6 +575,7 @@ function stopWatching(event, {
   const ownerId = getOwnerId(event?.sender, webContentsId);
   // Protect before releasing temp registrations: a pending debounce or an
   // unobserved final save may not yet have reached the transfer loop.
+  if (!force && ownerId != null && !watchInfo.owners.has(ownerId)) return { success: false };
   if (cleanupTempFile) retainedUnsyncedPaths.add(watchInfo.localPath);
   let tempFileCleanupQueued = false;
   if (force) {
@@ -515,6 +609,12 @@ function stopWatching(event, {
   console.log(`[FileWatcher] Stopping watch: ${watchInfo.localPath}`);
   watchInfo.stopped = true;
   const hadPendingEdit = watchInfo.dirty || watchInfo.syncRequested || !!watchInfo.activeTransferId || debounceTimers.has(watchId);
+  retainedUnsyncedPaths.add(watchInfo.localPath);
+  const stoppedWatches = stoppedWatchesByPath.get(watchInfo.localPath) ?? [];
+  stoppedWatchesByPath.set(watchInfo.localPath, [...stoppedWatches, { watchInfo, hadPendingEdit }]);
+  watchInfo.owners.clear();
+  if (watchInfo.initialCheckTimer) clearTimeout(watchInfo.initialCheckTimer);
+  watchInfo.initialCheckTimer = null;
   watchInfo.syncRequested = false;
   if (watchInfo.retryTimer) clearTimeout(watchInfo.retryTimer);
   watchInfo.retryTimer = null;
@@ -565,36 +665,86 @@ function stopWatching(event, {
     activeWatchIdsByKey.delete(watchInfo.watchKey);
   }
   
-  if (cleanupTempFile) {
-    void (async () => {
-      try {
-        const stat = await fs.promises.stat(watchInfo.localPath);
-        if (hadPendingEdit || localVersion(stat) !== watchInfo.acknowledgedVersion) {
-          const recovery = await preserveRecoveryCopy(watchInfo, stat);
-          showSystemNotification("OrbitSSH", `Unsynced external editor copy retained at ${recovery}`);
-          return;
-        }
-        if ([...activeWatchers.values()].some(info => info.localPath === watchInfo.localPath)) return;
-        releaseCleanProtection(watchInfo);
-        await cleanupTempFileAsync(watchInfo.localPath);
-      } catch { /* Keep the protected local file when its version is uncertain. */ }
-    })();
-  }
+  if (cleanupTempFile) void cleanupTempFileAsync(watchInfo.localPath);
   return { success: true };
 }
 
 /**
  * Asynchronously delete a temp file, logging success and silently handling failures
  */
-async function cleanupTempFileAsync(filePath) {
+function cleanupTempFileAsync(filePath) {
+  const existing = tempCleanupPromises.get(filePath);
+  if (existing) return existing;
+  const run = Promise.resolve().then(() => cleanReleasedTempFile(filePath)).finally(() => {
+    if (tempCleanupPromises.get(filePath) === run) tempCleanupPromises.delete(filePath);
+  });
+  tempCleanupPromises.set(filePath, run);
+  return run;
+}
+
+function isTempStillOwned(filePath) {
+  return [...activeWatchers.values()].some(info => info.localPath === filePath)
+    || [...tempFilesMap.values()].some(files => files.has(filePath));
+}
+
+async function cleanReleasedTempFile(filePath) {
   for (let attempt = 0; ; attempt += 1) {
-    if (retainedUnsyncedPaths.has(filePath)) return false;
+    if (isTempStillOwned(filePath)) return false;
+    const stoppedWatches = stoppedWatchesByPath.get(filePath);
+    if (stoppedWatches) {
+      // Check even if stop(false) happened earlier during renderer teardown,
+      // and before every retry of a Windows file in use.
+      try {
+        let stat = await fs.promises.stat(filePath);
+        const version = localVersion(stat);
+        let dirty = stoppedWatches.find(({ watchInfo, hadPendingEdit }) =>
+          hadPendingEdit || version !== watchInfo.acknowledgedVersion);
+        if (!dirty) {
+          // Coarse or restored timestamps may hide a same-size final save.
+          const digest = await hashLocalFile(filePath);
+          stat = await fs.promises.stat(filePath);
+          dirty = stoppedWatches.find(({ watchInfo }) =>
+            localVersion(stat) !== version || digest !== watchInfo.acknowledgedRemoteDigest);
+        }
+        if (dirty) {
+          const recovery = await preserveRecoveryCopy(dirty.watchInfo, stat);
+          showSystemNotification("OrbitSSH", `Unsynced external editor copy retained at ${recovery}`);
+          // The recovery copy lives outside the temp directory. The original
+          // stays protected, but don't keep the former owner/session in memory.
+          if (stoppedWatchesByPath.get(filePath) === stoppedWatches) {
+            stoppedWatchesByPath.delete(filePath);
+          }
+          return false;
+        }
+        if (stoppedWatchesByPath.get(filePath) !== stoppedWatches || isTempStillOwned(filePath)) return false;
+      } catch (error) {
+        // Keep the protected source if its version cannot be determined.
+        if (error?.code !== "ENOENT") return false;
+        if (stoppedWatchesByPath.get(filePath) === stoppedWatches) {
+          stoppedWatchesByPath.delete(filePath);
+          retainedUnsyncedPaths.delete(filePath);
+        }
+        return true;
+      }
+    } else if (retainedUnsyncedPaths.has(filePath)) {
+      return false;
+    }
     try {
       await fs.promises.unlink(filePath);
       console.log(`[FileWatcher] Temp file cleaned up: ${filePath}`);
+      if (stoppedWatchesByPath.get(filePath) === stoppedWatches) {
+        stoppedWatchesByPath.delete(filePath);
+        retainedUnsyncedPaths.delete(filePath);
+      }
       return true;
     } catch (err) {
-      if (err?.code === "ENOENT") return true;
+      if (err?.code === "ENOENT") {
+        if (stoppedWatchesByPath.get(filePath) === stoppedWatches) {
+          stoppedWatchesByPath.delete(filePath);
+          retainedUnsyncedPaths.delete(filePath);
+        }
+        return true;
+      }
       const retryable = err?.code === "EBUSY"
         || err?.code === "EPERM"
         || err?.code === "EACCES";
@@ -636,12 +786,12 @@ function stopWatchersForSession(sftpId, cleanupTempFiles = true) {
   // Clean up any registered temp files that weren't being watched
   if (cleanupTempFiles && tempFilesMap.has(sftpId)) {
     const tempFiles = tempFilesMap.get(sftpId);
+    tempFilesMap.delete(sftpId);
     let cleanedCount = 0;
     for (const filePath of tempFiles.keys()) {
       cleanupTempFileAsync(filePath);
       cleanedCount++;
     }
-    tempFilesMap.delete(sftpId);
     if (cleanedCount > 0) {
       console.log(`[FileWatcher] Queued cleanup for ${cleanedCount} temp file(s) for SFTP session: ${sftpId}`);
     }
@@ -658,7 +808,7 @@ function releaseOwnerResources(webContentsId, cleanupTempFiles = true) {
     if (!watchInfo.owners.has(webContentsId)) continue;
     const result = stopWatching(null, {
       watchId,
-      cleanupTempFile: false,
+      cleanupTempFile: cleanupTempFiles,
       webContentsId,
     });
     if (result.success) removed += 1;
@@ -737,21 +887,31 @@ function registerHandlers(ipcMain, options = {}) {
     return { success: true };
   });
   ipcMain.handle("netcatty:filewatch:unregisterTempFile", unregisterTempFile);
-  ipcMain.handle("netcatty:filewatch:releaseOwner", (_event, payload = {}) => (
-    releaseOwnerResources(payload.webContentsId, payload.cleanupTempFiles !== false)
-  ));
+  ipcMain.handle("netcatty:filewatch:releaseOwner", async (_event, payload = {}) => {
+    const result = releaseOwnerResources(payload.webContentsId, payload.cleanupTempFiles !== false);
+    await Promise.allSettled([...tempCleanupPromises.values()]);
+    return result;
+  });
+  // Internal terminal-worker request, deliberately not exposed by the main
+  // process's renderer IPC handlers.
+  if (options.workerRuntime) {
+    ipcMain.handle("netcatty:filewatch:cleanup", () => cleanup());
+  }
 }
 
 /**
  * Cleanup all watchers on shutdown
  */
-function cleanup() {
+async function cleanup() {
   console.log(`[FileWatcher] Cleaning up ${activeWatchers.size} watcher(s)`);
   for (const pendingStart of pendingWatchStarts) pendingStart.cancelled = true;
   for (const [watchId] of activeWatchers.entries()) {
     stopWatching(null, { watchId, force: true, cleanupTempFile: true });
   }
   for (const [sftpId] of tempFilesMap) stopWatchersForSession(sftpId, true);
+  // The application shutdown coordinator already has a fixed global timeout.
+  // Await recovery copies/cleanup that owner-release requests started earlier.
+  await Promise.allSettled([...tempCleanupPromises.values()]);
 }
 
 module.exports = {

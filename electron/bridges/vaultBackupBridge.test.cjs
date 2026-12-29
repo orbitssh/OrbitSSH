@@ -154,6 +154,61 @@ test("readBackup tags decrypt failures without misclassifying invalid JSON", asy
   }
 });
 
+test("protective backup replaces unreadable or mismatched same-fingerprint records", async () => {
+  const rootDir = createTempRoot();
+  const service = createService(rootDir);
+  try {
+    const payload = samplePayload();
+    const first = await service.createBackup({ payload, reason: "app_version_change" });
+    const backupDir = path.join(rootDir, BACKUP_DIR_NAME);
+    const oldPath = path.join(backupDir, fs.readdirSync(backupDir).find(name => name.includes(first.backup.id)));
+    const old = JSON.parse(fs.readFileSync(oldPath, "utf8"));
+    old.payloadData = Buffer.from("bad encrypted data").toString("base64");
+    fs.writeFileSync(oldPath, JSON.stringify(old));
+    const replacement = await service.createBackup({ payload, reason: "before_restore" });
+    assert.equal(replacement.created, true);
+    assert.notEqual(replacement.backup.id, first.backup.id);
+    assert.deepEqual((await service.readBackup({ id: replacement.backup.id })).payload, payload);
+
+    const replacementPath = path.join(backupDir, fs.readdirSync(backupDir).find(name => name.includes(replacement.backup.id)));
+    const altered = JSON.parse(fs.readFileSync(replacementPath, "utf8"));
+    const different = { ...payload, hosts: [] };
+    altered.payloadData = Buffer.from("enc:" + zlib.gzipSync(JSON.stringify(different)).toString("base64")).toString("base64");
+    fs.writeFileSync(replacementPath, JSON.stringify(altered)); // still claims the same fingerprint
+    const fresh = await service.createBackup({ payload, reason: "before_restore" });
+    assert.equal(fresh.created, true);
+    assert.notEqual(fresh.backup.id, replacement.backup.id);
+    assert.deepEqual((await service.readBackup({ id: fresh.backup.id })).payload, payload);
+  } finally {
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("new protective backup cannot report success or prune old backup when readback fails", async () => {
+  const rootDir = createTempRoot();
+  const working = createService(rootDir);
+  try {
+    const payload = samplePayload();
+    const old = await working.createBackup({ payload, reason: "app_version_change" });
+    const broken = createVaultBackupService({
+      app: { getPath: () => rootDir },
+      safeStorage: {
+        isEncryptionAvailable: () => true,
+        getSelectedStorageBackend: () => "gnome_libsecret",
+        encryptString: () => Buffer.from("synthetic unreadable ciphertext"),
+        decryptString: () => { throw new Error("decrypt failed"); },
+      },
+    });
+    await assert.rejects(
+      () => broken.createBackup({ payload: { ...payload, hosts: [] }, reason: "before_restore", maxCount: 1 }),
+      /VAULT_BACKUP_DECRYPT_FAILED/,
+    );
+    assert.deepEqual((await working.readBackup({ id: old.backup.id })).payload, payload);
+  } finally {
+    fs.rmSync(rootDir, { recursive: true, force: true });
+  }
+});
+
 test("createBackup preview includes notes", async () => {
   const rootDir = createTempRoot();
   const service = createService(rootDir);

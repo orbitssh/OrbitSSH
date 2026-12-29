@@ -802,6 +802,7 @@ async function handleRdpCleanPathConnection(options) {
     dial,
     verifyCertificate,
     allowLegacyTls = false,
+    allowStandardRdp = false,
     handshakeTimeoutMs = 20_000,
     signal,
     onStatus,
@@ -962,6 +963,15 @@ async function handleRdpCleanPathConnection(options) {
       return;
     }
 
+    if (!negotiation.requiresTls && !allowStandardRdp) {
+      // Do not forward a byte of the authentication exchange to an unapproved transport.
+      // The X.224 confirm lets the client report the server's advertised security mode.
+      ws.send(encodeRDCleanPathResponse({ x224ConnectionPdu: x224Confirm, serverCertChain: [],
+        serverAddr: upstream.serverAddr || `${host}:${port}` }), { binary: true });
+      cleanup();
+      return;
+    }
+
     // 4. Upgrade to TLS using Node built-in TLS (if negotiated).
     // On Electron (BoringSSL), Windows default self-signed RDP certs only carry
     // `keyEncipherment` (no `digitalSignature`), causing TLS 1.3 / ECDHE to fail
@@ -997,6 +1007,11 @@ async function handleRdpCleanPathConnection(options) {
             );
             cleanup();
             return;
+          }
+          if (!negotiation.requiresTls) {
+            sendErrorPdu({ errorCode: TLS_HANDSHAKE_FAILED_ERROR_CODE });
+            cleanup();
+            throw new Error("RDP TLS retry cannot use Standard RDP security");
           }
           try {
             tlsSocket = await upgradeToTls(rawStream, {

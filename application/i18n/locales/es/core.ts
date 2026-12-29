@@ -472,8 +472,8 @@ export const esCoreMessages: Messages = {
   'update.restartNow': 'Reiniciar ahora',
   'update.downloadFailed.title': 'Actualización fallida',
   'update.downloadFailed.message': 'No se pudo descargar la actualización. Puedes descargarla manualmente.',
-  'update.needsSave.title': 'Cambios sin guardar',
-  'update.needsSave.message': 'Primero guarda los editores abiertos y luego haz clic en Reiniciar ahora de nuevo para instalar la actualización.',
+  'update.needsSave.title': 'Actualización pausada',
+  'update.needsSave.message': 'Guarda los editores abiertos y espera a que todas las ventanas respondan. Después, haz clic en Reiniciar ahora.',
 
   // Settings > Appearance
   'settings.appearance.uiTheme': 'Tema de la interfaz',

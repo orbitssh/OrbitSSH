@@ -400,6 +400,14 @@ export const CompanionRemoteDesktopInlineFields: React.FC<CompanionRemoteDesktop
         </HostDetailsSettingRow>
 
         <HostDetailsSettingRow
+          icon={<ShieldCheck />}
+          label={t("hostDetails.vnc.allowInsecure")}
+          hint={t("hostDetails.vnc.allowInsecureDesc")}
+        >
+          <Switch checked={vncNormalized.allowInsecureVnc} onCheckedChange={(checked) => updateVncConfig({ allowInsecureVnc: checked })} />
+        </HostDetailsSettingRow>
+
+        <HostDetailsSettingRow
           icon={<Eye />}
           label={t("hostDetails.vnc.viewOnly")}
           hint={t("hostDetails.vnc.viewOnlyDesc")}

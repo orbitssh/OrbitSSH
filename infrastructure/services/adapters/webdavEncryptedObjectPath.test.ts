@@ -119,7 +119,7 @@ describe('WebDAV EncryptedObjectStorage production path', () => {
       capabilities: webdavEncryptedObjectCapabilities(),
     });
     const caps = await storage.getCapabilities();
-    assert.equal(caps.atomicReplacement, true);
+    assert.equal(caps.atomicReplacement, false);
     assert.equal(caps.revisions, false);
 
     await storage.connect();

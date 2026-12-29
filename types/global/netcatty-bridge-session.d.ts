@@ -232,6 +232,10 @@ declare global {
       addKeysToAgent?: string;
       useKeychain?: boolean;
       passphrase?: string;
+      proxy?: NetcattyProxyConfig;
+      jumpHosts?: NetcattyJumpHost[];
+      knownHosts?: import("../../domain/models").KnownHost[];
+      verifyHostKeys?: boolean;
       command: string;
       timeout?: number;
       sshTcpConnectTimeoutMs?: number;

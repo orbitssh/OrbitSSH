@@ -186,29 +186,43 @@ function supportsAnonymousDhTls() {
 
 function buildPreferredVncSecurity(rfb2, hasUsername, opts = {}) {
   const defaults = typeof rfb2.defaultSecurity === "function" ? rfb2.defaultSecurity(hasUsername) : [];
-  if (!Array.isArray(defaults) || defaults.length <= 1) return defaults;
-  // Prefer X509/RA2/ARD encrypted types ahead of plaintext VNC (2) and None (1).
-  // Filter out anonymous-DH VeNCrypt subtypes (TLSNone=257, TLSVnc=258, TLSPlain=259)
-  // when the runtime TLS stack (e.g. Electron's BoringSSL) cannot negotiate aNULL@SECLEVEL=0,
-  // preventing OPENSSL_internal:INVALID_COMMAND handshake failures on TigerVNC.
+  if (!Array.isArray(defaults)) return [];
   const S = rfb2.security || {};
   const allowAnonDh = typeof opts.allowAnonymousDh === "boolean"
-    ? opts.allowAnonymousDh
-    : supportsAnonymousDhTls();
-  const anonDhTypes = new Set([
-    S.TLSNone ?? 257,
-    S.TLSVnc ?? 258,
-    S.TLSPlain ?? 259,
-  ]);
-  const plaintext = new Set([S.None ?? S.none ?? 1, S.VNC ?? S.vnc ?? 2, S.Plain ?? 256]);
-  const encrypted = [];
-  const plain = [];
-  for (const entry of defaults) {
-    if (!allowAnonDh && anonDhTypes.has(entry)) continue;
-    if (plaintext.has(entry)) plain.push(entry);
-    else encrypted.push(entry);
+    ? opts.allowAnonymousDh : supportsAnonymousDhTls();
+  const x509 = new Set([S.X509None ?? 260, S.X509Vnc ?? 261, S.X509Plain ?? 262]);
+  const anonymous = new Set([S.TLSNone ?? 257, S.TLSVnc ?? 258, S.TLSPlain ?? 259]);
+  const rsaAes = new Set([S.RA2 ?? 5, S.RA2_256 ?? 129]);
+  // rfb2 recognizes Tight as an outer type, but it can negotiate plain Unix
+  // login internally. Likewise RFB 3.3 ignores preferences: enforce again
+  // at the credentials callback and before announcing READY.
+  const preferred = defaults.filter((entry) => x509.has(entry));
+  if (opts.requireCertificate) return preferred;
+  if (opts.allowInsecureVnc === true) {
+    // RSA-AES, like anonymous TLS, encrypts the connection without authenticating
+    // the peer in rfb2. It needs the same deliberate compatibility opt-in.
+    preferred.push(...defaults.filter((entry) => rsaAes.has(entry)));
+    if (allowAnonDh) preferred.push(...defaults.filter((entry) => anonymous.has(entry)));
+    preferred.push(...defaults.filter((entry) => !x509.has(entry) && !rsaAes.has(entry) && !anonymous.has(entry)));
   }
-  return [...encrypted, ...plain];
+  return preferred;
+}
+
+// RfbClient.securityType is the *outer* security type. VeNCrypt and Tight do
+// not imply TLS; RA2ne/ARD/MSLogonII protect only authentication, not desktop traffic.
+function describeVncTransport(client, rfb2) {
+  const S = rfb2.security || {};
+  if (client?.stream?.encrypted === true) {
+    const cert = extractPeerCertInfo(client.stream);
+    return { encrypted: true, certificate: Boolean(cert?.fingerprintSha256),
+      label: cert?.fingerprintSha256 ? "TLS" : "TLS (anonymous)" };
+  }
+  const type = client?.securityType;
+  if (type === (S.RA2 ?? 5) || type === (S.RA2_256 ?? 129)) {
+    return { encrypted: true, certificate: false, label: "RSA-AES (unverified)" };
+  }
+  const authenticationOnly = [S.RA2ne ?? 6, S.RA2ne_256 ?? 130, S.ARD ?? 30, S.MSLogonII ?? 113, S.VNC ?? 2].includes(type);
+  return { encrypted: false, certificate: false, label: authenticationOnly ? "RFB (auth only)" : "RFB (unencrypted)" };
 }
 
 function buildVncEncodings(rfb2, qualityPreset, customOpts = {}) {
@@ -760,7 +774,6 @@ async function attachVncSessionToWebSocket({
   let readOnly = config.readOnly === true || config.viewOnly === true;
   const host = config.hostname || config.host || "127.0.0.1";
   const port = Number(config.port) || 5900;
-  const ignoreCertErrors = config.ignoreCertErrors === true;
   const isDirectConnection = isDirectRemoteDesktopConfig(config);
   const sessionTrusted = trustedFingerprints instanceof Set ? trustedFingerprints : new Set();
 
@@ -772,6 +785,11 @@ async function attachVncSessionToWebSocket({
     }
   }
 
+  if (typeof config.expectedCertFingerprint === "string" && config.expectedCertFingerprint.trim()) {
+    sessionTrusted.add(config.expectedCertFingerprint.trim().toUpperCase());
+  }
+  const requireCertificate = sessionTrusted.size > 0;
+  const allowInsecureVnc = config.allowInsecureVnc === true;
   let currentClient = null;
   let currentUpstream = null;
   let cancelHandshake = null;
@@ -862,10 +880,21 @@ async function attachVncSessionToWebSocket({
     if (!certInfo || !certInfo.fingerprintSha256) {
       return { untrusted: false, certInfo: null };
     }
-    if (ignoreCertErrors || sessionTrusted.has(certInfo.fingerprintSha256.toUpperCase())) {
+    if (sessionTrusted.has(certInfo.fingerprintSha256.toUpperCase())) {
       return { untrusted: false, certInfo };
     }
     return { untrusted: true, certInfo };
+  };
+
+  const requireSafeVncTransport = (client) => {
+    const security = describeVncTransport(client, rfb2);
+    if ((requireCertificate || sessionTrusted.size > 0) && !security.certificate) {
+      throw new Error("VNC server certificate is required for this pinned connection");
+    }
+    if (!allowInsecureVnc && !security.certificate) {
+      throw new Error("VNC security is not protected by a verified certificate. Enable legacy/unverified VNC explicitly in host settings if you trust the network.");
+    }
+    return security;
   };
 
   try {
@@ -936,7 +965,9 @@ async function attachVncSessionToWebSocket({
           pixelFormat: "rgbx",
           shared: config.shared !== false,
           encodings,
-          security: buildPreferredVncSecurity(rfb2, hasUsername),
+          security: buildPreferredVncSecurity(rfb2, hasUsername, {
+            allowInsecureVnc, requireCertificate: requireCertificate || sessionTrusted.size > 0,
+          }),
           tls: {
             rejectUnauthorized: false,
             ...(net.isIP(host) === 0 ? { servername: host } : {}),
@@ -947,6 +978,7 @@ async function attachVncSessionToWebSocket({
           credentials: async ({ needs }) => {
             // VeNCrypt TLS handshake has just completed (if TLS subtype was chosen),
             // and ZERO credentials have been sent over the wire yet.
+            requireSafeVncTransport(client);
             const check = checkPeerTlsCertificate(client);
             if (check.untrusted) {
               capturedUntrustedCert = check.certInfo;
@@ -968,6 +1000,11 @@ async function attachVncSessionToWebSocket({
 
         client.once("connect", () => {
           // Also check peer cert for X509None (where credentials callback is skipped).
+          try { requireSafeVncTransport(client); } catch (err) {
+            finishErr(err);
+            try { client.destroy(); } catch { /* ignore */ }
+            return;
+          }
           const check = checkPeerTlsCertificate(client);
           if (check.untrusted) {
             capturedUntrustedCert = check.certInfo;
@@ -1320,6 +1357,10 @@ async function attachVncSessionToWebSocket({
         }
       };
 
+      // Send what the negotiated record layer actually protects, not outer security names.
+      const negotiatedSecurity = describeVncTransport(client, rfb2);
+      const negotiatedCertificate = checkPeerTlsCertificate(client);
+      const securityVerified = Boolean(negotiatedCertificate.certInfo && !negotiatedCertificate.untrusted);
       // Send READY metadata frame, then request initial full framebuffer update + enable autoUpdate.
       const initialSupports = snapshotSupports();
       lastSupportsJson = JSON.stringify(initialSupports);
@@ -1329,6 +1370,9 @@ async function attachVncSessionToWebSocket({
         name: client.name || "",
         securityType: client.securityType,
         securityName: typeof rfb2.securityName === "function" ? rfb2.securityName(client.securityType) : String(client.securityType),
+        encrypted: negotiatedSecurity.encrypted,
+        securityVerified,
+        securityLabel: negotiatedSecurity.label,
         supports: initialSupports,
       }));
 
@@ -1538,7 +1582,7 @@ function createRemoteDesktopService(options = {}) {
       return Promise.resolve({ accepted: false, reason: "Session closed" });
     }
     const fpUpper = String(certInfo.fingerprintSha256 || "").toUpperCase();
-    if (session.config.ignoreCertErrors === true) {
+    if (session.protocol === "rdp" && session.config.ignoreCertErrors === true) {
       return Promise.resolve({ accepted: true, trustAlways: false });
     }
     if (fpUpper && session.trustedFingerprints.has(fpUpper)) {
@@ -1627,6 +1671,8 @@ function createRemoteDesktopService(options = {}) {
         dial,
         verifyCertificate,
         allowLegacyTls: session.config.allowLegacyTls === true || session.config.securityMode === "tls-legacy",
+        allowStandardRdp: session.config.securityMode === "rdp" && session.trustedFingerprints.size === 0
+          && !session.config.expectedCertFingerprint,
         handshakeTimeoutMs: Number(session.config.connectTimeoutMs) || 20_000,
         signal: session.abortController.signal,
         isDirectConnection: isDirectRemoteDesktopConfig(session.config),
@@ -1720,6 +1766,11 @@ function createRemoteDesktopService(options = {}) {
           trustedFingerprints.add(fp.trim().toUpperCase());
         }
       }
+    }
+
+    if (protocol === "rdp" && payload.securityMode === "rdp"
+      && (trustedFingerprints.size > 0 || payload.expectedCertFingerprint)) {
+      throw new Error("Standard RDP cannot verify a saved server certificate. Use TLS or NLA, or explicitly remove the saved certificate before changing security modes.");
     }
 
     const wsPort = await ensureWsServer();
@@ -2982,6 +3033,7 @@ module.exports = {
   VNC_S2C,
   VNC_C2S,
   buildPreferredVncSecurity,
+  describeVncTransport,
   isAllowedLoopbackOrigin,
   timingSafeTokenEquals,
   encodeVncJsonFrame,

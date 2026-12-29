@@ -297,7 +297,7 @@ function getDirtyEditorWebContentsList() {
       .map((win) => win.webContents)
       .filter((wc) => wc && !wc.isDestroyed?.() && !wc.isCrashed?.());
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -318,23 +318,21 @@ function notifyNeedsSave() {
 }
 
 /** Max time to wait for the renderer's unsaved-editors reply before the install
- *  fails open and proceeds (matches the before-quit guard timeout). */
+ *  is deferred if a still-live renderer has not confirmed it is clean. */
 const INSTALL_DIRTY_CHECK_TIMEOUT_MS = 5000;
 
 /**
  * Ask the main-window renderer whether it has unsaved editor changes, reusing
- * the shared dirty-editor round-trip. Resolves false (fail open) if the helper
- * is unavailable, so a missing module can never block an install. `ipcMain` is
- * the instance passed to registerHandlers; the helper needs it to listen for
- * the reply.
+ * the shared dirty-editor round-trip. Unknown status is not a clean reply.
+ * `ipcMain` is the instance passed to registerHandlers.
  */
-function queryDirtyEditorsSafe(webContents, ipcMain) {
+async function queryDirtyEditorsSafe(webContents, ipcMain) {
   try {
     const { queryDirtyEditors } = require("./dirtyEditorGuard.cjs");
-    return queryDirtyEditors(webContents, INSTALL_DIRTY_CHECK_TIMEOUT_MS, { ipcMain });
+    return await queryDirtyEditors(webContents, INSTALL_DIRTY_CHECK_TIMEOUT_MS, { ipcMain, requireReply: true });
   } catch (err) {
     console.warn("[AutoUpdate] dirty-editor guard unavailable:", err?.message || err);
-    return Promise.resolve(false);
+    return "unverified";
   }
 }
 
@@ -562,16 +560,28 @@ function registerHandlers(ipcMain) {
     // renderer) there's no user to ask, so we install directly — matching the
     // before-quit fail-open path.
     const editorWebContents = getDirtyEditorWebContentsList();
+    if (!editorWebContents) {
+      notifyNeedsSave();
+      return;
+    }
     if (editorWebContents.length > 0) {
       const dirtyResults = await Promise.all(
         editorWebContents.map((webContents) => queryDirtyEditorsSafe(webContents, ipcMain)),
       );
-      if (dirtyResults.some(Boolean)) {
+      if (dirtyResults.some(result => result !== false)) {
         // Broadcast so the notice reaches whichever window the user clicked
         // from (main or Settings), not just the main window we queried.
         notifyNeedsSave();
         return;
       }
+    }
+
+    // A new window could have opened during the asynchronous clean check.
+    // Require another attempt rather than dropping edits in an unqueried window.
+    const currentEditorWindows = getDirtyEditorWebContentsList();
+    if (!currentEditorWindows || currentEditorWindows.some(wc => !editorWebContents.includes(wc))) {
+      notifyNeedsSave();
+      return;
     }
 
     // Another request may have completed its dirty-editor check while this

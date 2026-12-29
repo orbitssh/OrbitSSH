@@ -1,6 +1,6 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
-import type { Host } from './models';
+import type { Host, Identity } from './models';
 import { getHostEnabledProtocols } from './remoteDesktop';
 import { classifyDistroId, hostRestrictsExtraSshChannels, resolveHostOs } from './host';
 import type { MonitorHostState } from './monitorRuntime';
@@ -14,10 +14,21 @@ export function monitorPreference(value?:unknown): MonitorPreference {
   return {selectedIds,...(Object.keys(routes).length?{routes}:{}),interval:raw.interval===30 || raw.interval===60?raw.interval:15,view:raw.view==='cards'?'cards':'list'};
 }
 /** Never store credential material or raw addresses with the local selection. */
-export function monitoredRoute(host:Host,hops:(Host|undefined)[]) {
-  const endpoint=(h:Host|undefined)=>h?[h.id,h.hostname.trim().toLowerCase(),h.port||22,h.identityId||h.username||'',h.proxyProfileId||'',
-    h.proxyConfig?[h.proxyConfig.type,h.proxyConfig.host,h.proxyConfig.port]:null]:null;
-  return bytesToHex(sha256(utf8ToBytes(JSON.stringify([endpoint(host),host.hostChain?.hostIds??[],hops.map(endpoint)]))));
+export function monitoredRoute(host:Host,hops:(Host|undefined)[],identities:readonly Identity[] = []) {
+  const users = new Map(identities.map(identity => [identity.id, identity.username.trim()]));
+  const endpoint = (h:Host|undefined) => h ? [
+    h.id,h.hostname.trim().toLowerCase(),h.port||22,
+    h.identityId||'',(h.identityId && users.get(h.identityId)) || h.username?.trim() || 'root',
+    h.proxyProfileId||'',
+    h.proxyConfig ? [
+      h.proxyConfig.type,h.proxyConfig.host.trim().toLowerCase(),h.proxyConfig.port,
+      h.proxyConfig.command?.trim() || '',h.proxyConfig.identityId || '',
+      h.proxyConfig.identityId ? users.get(h.proxyConfig.identityId) || '' : h.proxyConfig.username?.trim() || '',
+    ] : null,
+  ] : null;
+  // Changing the historical v1 binding forces fresh opt-in. Its digest could
+  // not distinguish identity-account changes or different proxy commands.
+  return bytesToHex(sha256(utf8ToBytes(JSON.stringify(['route-v2',endpoint(host),host.hostChain?.hostIds??[],hops.map(endpoint)]))));
 }
 export function isEligibleServerMonitorHost(host:Host) {
   const os=resolveHostOs(host);

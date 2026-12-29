@@ -655,7 +655,7 @@ export class CloudSyncManager {
     adapter: CloudAdapter
   ): Promise<{
     conflict: boolean;
-    remoteFile?: SyncedFile;
+    remoteFile?: SyncedFile | null;
   }> {
     return checkProviderConflictImpl.call(this, provider, adapter);
   }
@@ -697,8 +697,9 @@ export class CloudSyncManager {
     syncedFile: SyncedFile,
     payloadForBase?: SyncPayload,
     syncSecurityGeneration?: number,
+    expectedRemote?: SyncedFile | null,
   ): Promise<SyncResult> {
-    return uploadToProviderImpl.call(this, provider, adapter, syncedFile, payloadForBase, syncSecurityGeneration);
+    return uploadToProviderImpl.call(this, provider, adapter, syncedFile, payloadForBase, syncSecurityGeneration, expectedRemote);
   }
 
   /**

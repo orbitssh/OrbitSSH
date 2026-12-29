@@ -5,6 +5,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { EventEmitter } = require("node:events");
 const Module = require("node:module");
+const { describeHostKey, handleResponse } = require("./hostKeyVerifier.cjs");
+const rawHostKey = Buffer.from("AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH", "base64");
+const trustedHostKey = { hostname: "example.test", port: 22, ...describeHostKey(rawHostKey) };
 
 const passphraseHandler = require("./passphraseHandler.cjs");
 
@@ -65,11 +68,16 @@ class SuccessfulSshClient extends EventEmitter {
     this.connectOptions = options;
     queueMicrotask(() => {
       this.emit("connect");
-      this.emit("ready");
+      assert.equal(typeof options.hostVerifier, "function");
+      options.hostVerifier(rawHostKey, (ok) => {
+        if (ok) this.emit("ready");
+        else this.emit("error", new Error("host key rejected"));
+      });
     });
   }
 
   exec(_command, callback) {
+    this.commandExecuted = true;
     const stream = new EventEmitter();
     stream.stderr = new EventEmitter();
     callback(null, stream);
@@ -156,6 +164,7 @@ test("execCommand applies separate host connection timeouts", async (t) => {
       timeout: 30_000,
       sshTcpConnectTimeoutMs: 45_000,
       sshAuthReadyTimeoutMs: 300_000,
+      knownHosts: [trustedHostKey],
     },
   );
 
@@ -164,4 +173,34 @@ test("execCommand applies separate host connection timeouts", async (t) => {
   assert.equal(client.connectOptions.readyTimeout, 0);
   assert.deepEqual(client.socketTimeouts, [0]);
   assert.equal(result.code, 0);
+});
+
+
+test("registered key-export IPC command does not execute until host key is confirmed", async (t) => {
+  for (const accept of [false, true]) {
+    await t.test(String(accept), async (child) => {
+      SuccessfulSshClient.instances = [];
+      const { bridge } = loadBridgeWithMockedSsh2(child, SuccessfulSshClient);
+      const ipcMain = { handlers: new Map(), handle(name, handler) { this.handlers.set(name, handler); }, on() {} };
+      bridge.registerHandlers(ipcMain);
+      const requestEvents = [];
+      const sender = { id: 99, isDestroyed: () => false, send(channel, payload) {
+        if (channel === "netcatty:host-key:verify") {
+          requestEvents.push(payload);
+          assert.equal(SuccessfulSshClient.instances[0].commandExecuted, undefined);
+          handleResponse({ sender }, { requestId: payload.requestId, accept });
+        }
+      } };
+      const oldPin = { ...trustedHostKey, id: "old", publicKey: "SHA256:old", fingerprint: "old" };
+      const pending = ipcMain.handlers.get("netcatty:ssh:exec")({ sender }, {
+        hostname: "example.test", username: "alice", password: "fixture", command: "true",
+        sessionId: "export-key:test", knownHosts: [oldPin], verifyHostKeys: false,
+      });
+      if (accept) assert.equal((await pending).code, 0);
+      else await assert.rejects(pending, /host key rejected/);
+      assert.equal(requestEvents.length, 1);
+      assert.equal(requestEvents[0].status, "changed");
+      assert.equal(Boolean(SuccessfulSshClient.instances[0].commandExecuted), accept);
+    });
+  }
 });

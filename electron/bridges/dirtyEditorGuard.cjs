@@ -32,18 +32,18 @@ const { randomUUID } = require("node:crypto");
  *
  * @param {import("electron").WebContents | null | undefined} webContents
  * @param {number} timeoutMs - Max time to wait for the renderer reply.
- * @param {{ ipcMain?: import("electron").IpcMain }} [options] - Inject ipcMain
- *   for tests; defaults to electron's ipcMain.
- * @returns {Promise<boolean | "transfers">} Truthy when closing must be refused.
+ * Explicit update installation can set requireReply: a still-live renderer
+ * with an unknown or malformed reply returns "unverified", never permission.
+ * @param {{ ipcMain?: import("electron").IpcMain, requireReply?: boolean }} [options]
+ * @returns {Promise<boolean | "transfers" | "unverified">} Truthy when closing must be refused.
  */
 function queryDirtyEditors(webContents, timeoutMs, options = {}) {
   const ipcMain = options.ipcMain || resolveIpcMain();
 
-  // No renderer to ask, or no ipcMain to listen with — fail open.
-  if (!ipcMain || !webContents) return Promise.resolve(false);
-  if (webContents.isDestroyed?.() || webContents.isCrashed?.()) {
-    return Promise.resolve(false);
-  }
+  const gone = () => !webContents || webContents.isDestroyed?.() || webContents.isCrashed?.();
+  const unknown = () => options.requireReply && !gone() ? "unverified" : false;
+  if (gone()) return Promise.resolve(false);
+  if (!ipcMain) return Promise.resolve(unknown());
 
   return new Promise((resolve) => {
     const request = { requestId: randomUUID(), deadline: Date.now() + timeoutMs };
@@ -72,6 +72,7 @@ function queryDirtyEditors(webContents, timeoutMs, options = {}) {
         transfersPending = true;
         return;
       }
+      if (options.requireReply && (typeof payload.hasDirty !== "boolean" || payload.pending === true)) return;
       // "transfers": the user already declined the renderer's unfinished-
       // transfer quit prompt. Still truthy, so existing callers keep quit
       // cancelled; handleBeforeQuit uses it to skip the editor dialog.
@@ -82,17 +83,18 @@ function queryDirtyEditors(webContents, timeoutMs, options = {}) {
     // Timeout fallback: if the renderer never replies (crash, unhandled
     // exception in its listener, etc.) we must not hang forever. Once the
     // renderer identifies unfinished transfers, silence is not permission to
-    // discard them. Keep the ordinary unresponsive-editor fallback unchanged.
-    timeoutId = setTimeout(() => settle(transfersPending ? "transfers" : false), timeoutMs);
+    // discard them. Explicit update installation requires a clean reply from
+    // every still-live editor renderer. Ordinary close keeps its existing policy.
+    timeoutId = setTimeout(() => settle(transfersPending ? "transfers" : unknown()), timeoutMs);
 
     try {
       webContents.send("app:query-dirty-editors", request);
     } catch (err) {
       // webContents.send can throw if the renderer was destroyed between the
       // isCrashed?.() check above and this call (a real race when the GPU
-      // process is dying). Tear down synchronously and fail open.
+      // process is dying). Only an actually gone renderer can be skipped for an update.
       console.warn("[DirtyEditorGuard] Failed to query renderer for dirty editors:", err);
-      settle(false);
+      settle(unknown());
     }
   });
 }

@@ -140,6 +140,7 @@ function createFakeBridge(overrides?: Partial<RemoteDesktopRecordingsApi>) {
       maxBytes?: number;
       retentionDays?: number;
       protectedIds?: string[];
+      recoverPartial?: boolean;
     }>,
     abort: [] as Array<{ recordingId: string }>,
   };
@@ -341,13 +342,16 @@ test('useRemoteDesktopRecorder streams chunks, finishes with protectedIds, and u
   }
 });
 
-test('useRemoteDesktopRecorder aborts cleanly when chunk append fails', async () => {
+for (const savedFirstChunk of [false, true]) {
+test(`useRemoteDesktopRecorder ${savedFirstChunk ? 'preserves acknowledged data' : 'aborts empty clip'} on append failure`, async () => {
   const env = installDomEnv();
   FakeMediaRecorder.instances = [];
   Object.defineProperty(globalThis, 'MediaRecorder', { value: FakeMediaRecorder, configurable: true });
 
+  let appends = 0;
   const { bridge, calls } = createFakeBridge({
     append: async () => {
+      if (savedFirstChunk && appends++ === 0) return { bytesWritten: 3 };
       throw new Error('ENOSPC: disk full');
     },
   });
@@ -389,17 +393,23 @@ test('useRemoteDesktopRecorder aborts cleanly when chunk append fails', async ()
       await recorderApi.startRecording({ silent: true });
       FakeMediaRecorder.instances[0].emitChunk(new Uint8Array([1, 2, 3]));
       await new Promise((r) => setTimeout(r, 10));
+      if (savedFirstChunk) {
+        FakeMediaRecorder.instances[0].emitChunk(new Uint8Array([4, 5, 6]));
+        await new Promise((r) => setTimeout(r, 10));
+      }
     });
 
     assert.equal(recorderApi.isRecording, false);
-    assert.equal(calls.finish.length, 0);
-    assert.equal(calls.abort.length, 1);
-    assert.equal(calls.abort[0].recordingId, 'rec-test-1');
+    assert.equal(calls.finish.length, savedFirstChunk ? 1 : 0);
+    assert.equal(calls.abort.length, savedFirstChunk ? 0 : 1);
+    if (savedFirstChunk) assert.equal(calls.finish[0].recoverPartial, true);
+    else assert.equal(calls.abort[0].recordingId, 'rec-test-1');
   } finally {
     await act(async () => { root?.unmount(); });
     env.restore();
   }
 });
+}
 
 test('useRemoteDesktopRecorder preserves multiple clips, captures thumbnails, disposes capture, and flushes on app shutdown', async () => {
   const env = installDomEnv();

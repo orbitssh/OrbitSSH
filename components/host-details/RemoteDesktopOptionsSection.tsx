@@ -355,6 +355,14 @@ export const RemoteDesktopOptionsSection: React.FC<RemoteDesktopOptionsSectionPr
         </HostDetailsSettingRow>
 
         <HostDetailsSettingRow
+          icon={<ShieldCheck />}
+          label={t("hostDetails.vnc.allowInsecure")}
+          hint={t("hostDetails.vnc.allowInsecureDesc")}
+        >
+          <Switch checked={vnc.allowInsecureVnc} onCheckedChange={(checked) => updateVnc("allowInsecureVnc", checked)} />
+        </HostDetailsSettingRow>
+
+        <HostDetailsSettingRow
           icon={<Eye />}
           label={t("hostDetails.vnc.viewOnly")}
           hint={t("hostDetails.vnc.viewOnlyDesc")}

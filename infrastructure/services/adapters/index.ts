@@ -31,7 +31,11 @@ export interface CloudAdapter {
   
   signOut(): void;
   initializeSync(signal?: AbortSignal): Promise<string | null>;
-  upload(syncedFile: SyncedFile, options?: { signal?: AbortSignal }): Promise<string>;
+  upload(syncedFile: SyncedFile, options?: {
+    signal?: AbortSignal;
+    /** Exact remote file used for the merge (null only when confirmed absent). */
+    expectedRemote?: SyncedFile | null;
+  }): Promise<string>;
   download(options?: { signal?: AbortSignal }): Promise<SyncedFile | null>;
   deleteSync(options?: { signal?: AbortSignal }): Promise<void>;
   getTokens(): OAuthTokens | null;
@@ -70,6 +74,7 @@ export const createAdapter = async (
     case 'webdav': {
       const { WebDAVAdapter } = await import('./WebDAVAdapter');
       const { orbitBackupStorage } = await import('./orbitBackupStorage');
+      const { webdavBackupStorage } = await import('./webdavBackupStorage');
       // Production WebDAV path runs through EncryptedObjectStorage so plugin
       // providers and WebDAV share one encrypt→write / read→decrypt surface.
       const raw = new WebDAVAdapter(config as WebDAVConfig | undefined, resourceId);
@@ -77,7 +82,7 @@ export const createAdapter = async (
         capabilities: webdavEncryptedObjectCapabilities(),
       });
       const orbitStorage = orbitBackupStorage(config as WebDAVConfig | undefined, raw, storage);
-      return encryptedObjectStorageAsCloudAdapter(orbitStorage ?? storage, {
+      return encryptedObjectStorageAsCloudAdapter(orbitStorage ?? webdavBackupStorage(raw, storage), {
         account: raw.accountInfo,
         // Match raw WebDAVAdapter: config present ⇒ authenticated for cache reuse.
         initiallyAuthenticated: raw.isAuthenticated,
@@ -87,6 +92,7 @@ export const createAdapter = async (
         // WebDAVAdapter.upload already performs pad + strict body verify; skip the
         // shared bridge's second full re-read to avoid write amplification.
         assumeVerifiedWrites: !orbitStorage,
+        bindWritesToRemoteSnapshot: !orbitStorage,
         remoteInspection: raw,
       });
     }

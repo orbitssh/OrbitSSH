@@ -61,7 +61,7 @@ import {
 } from './ai/draftSendGate';
 import { draftsByScopeEqualIgnoringComposerText, selectDraftForAgentSwitch } from '../application/state/aiDraftState';
 import { MAX_AI_CHAT_ATTACHMENT_BYTES } from '../application/state/useFileUpload';
-import { latestAIActiveSessionMapSnapshot, latestAISessionsSnapshot } from '../application/state/aiStateSnapshots';
+import { getDraftUploadGeneration, latestAIActiveSessionMapSnapshot, latestAISessionsSnapshot } from '../application/state/aiStateSnapshots';
 import { recordTitleDiagnostic, titleRegenerationStore } from '../application/state/titleRegenerationFeedback';
 import { sanitizeContextWindow } from '../infrastructure/ai/contextCompaction';
 import {
@@ -829,10 +829,14 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
   }, [scopeKey, updateDraft]);
 
   const showScopeDraftView = useCallback(() => {
+    panelViewRef.current = { mode: 'draft' };
     showDraftView(scopeKey);
   }, [scopeKey, showDraftView]);
 
   const showScopeSessionView = useCallback((sessionId: string) => {
+    // Update now, not just after React renders: image preparation can fail
+    // before the newly selected session has rendered.
+    panelViewRef.current = { mode: 'session', sessionId };
     showSessionView(scopeKey, sessionId);
   }, [scopeKey, showSessionView]);
 
@@ -1844,6 +1848,16 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       const pending = pendingComposerTextRef.current;
       return pending != null && pending !== submittedText;
     };
+    // The ownership of a consumed draft ends with its last intentional clear.
+    // Also track the shared store generation for clears from sibling panels.
+    let imageDraftGeneration: number | undefined;
+    let imageDraftStoreGeneration: number | undefined;
+    const clearSubmittedDraft = () => {
+      if (!useDraftAttachments) return;
+      clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+      imageDraftGeneration = draftGenerationRef.current;
+      imageDraftStoreGeneration = getDraftUploadGeneration(sendScopeKey);
+    };
     const sendGateKey = currentSessionView?.id ?? `draft:${scopeKey}`;
     if (!tryBeginSendForKey(sendGateKey)) {
       return;
@@ -1927,7 +1941,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
         const createdSession = createSession(scope, sendAgentId, scopeLabel, scopeLabel);
         sessionId = createdSession.id;
         currentSession = createdSession;
-        if (useDraftAttachments) clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+        clearSubmittedDraft();
         showScopeSessionView(createdSession.id);
         setActiveSessionId(createdSession.id);
         sessionSendGateKey = sessionId;
@@ -1953,8 +1967,12 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
       const restoreImageDraft = () => {
         imageRejected = true;
         if (!useDraftAttachments || !draft || isSendStale() || pendingComposerTextRef.current) return;
+        if (
+          draftGenerationRef.current !== imageDraftGeneration
+          || getDraftUploadGeneration(sendScopeKey) !== imageDraftStoreGeneration
+        ) return;
         const view = panelViewRef.current;
-        if (view.mode === 'session' && view.sessionId !== sessionId) return;
+        if (view.mode !== 'session' || view.sessionId !== sessionId) return;
         updateScopeDraft(sendAgentId, current => current.text || current.attachments.length
           || current.selectedUserSkillSlugs?.length || current.agentId !== sendAgentId
           ? current : { ...draft, updatedAt: Date.now() });
@@ -1965,7 +1983,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
           id: generateId(), role: 'user', content: trimmed, timestamp: Date.now(),
           ...(attachments.length ? { attachments } : {}),
         });
-        if (useDraftAttachments) clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+        clearSubmittedDraft();
         showScopeSessionView(sessionId);
         setActiveSessionId(sessionId);
         if (isDraftMode) updateSessionTitle(sessionId, buildFallbackTitle(titleText), 'automatic');
@@ -2010,7 +2028,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
         });
         addMessageToSession(sessionId, { id: generateId(), role: 'assistant', content: t('ai.chat.noProvider'), timestamp: Date.now() });
         if (currentPanelView.mode === 'session') {
-          if (useDraftAttachments) clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+          clearSubmittedDraft();
           showScopeSessionView(sessionId);
         }
         return;
@@ -2025,7 +2043,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
         });
         addMessageToSession(sessionId, { id: generateId(), role: 'assistant', content: t('ai.chat.noProviderModel'), timestamp: Date.now() });
         if (currentPanelView.mode === 'session') {
-          if (useDraftAttachments) clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+          clearSubmittedDraft();
           showScopeSessionView(sessionId);
         }
         return;
@@ -2038,7 +2056,7 @@ const AIChatSidePanelActive: React.FC<AIChatSidePanelProps> = ({
         ...(selectedSkillSlugs.length > 0 ? { selectedUserSkillSlugs: selectedSkillSlugs } : {}),
         timestamp: Date.now(),
       });
-      if (useDraftAttachments) clearScopeDraft({ keepPendingText: keepPendingAfterSend() });
+      clearSubmittedDraft();
       showScopeSessionView(sessionId);
       setActiveSessionId(sessionId);
       setStreamingForScope(sessionId, true);

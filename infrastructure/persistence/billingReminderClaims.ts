@@ -1,7 +1,40 @@
 import type { DueReminder, ReminderClaim, ReminderReservation } from '../../domain/billingReminders';
 
 const STORE = 'receipts';
-type Receipt = { key: string; threshold: number; owner: string };
+export const REMINDER_LEASE_MS = 2 * 60_000;
+type Pending = { threshold: number; owner: string; startedAt: number; expiresAt: number };
+type Receipt = { key: string; sentThreshold: number | null; pending?: Pending };
+const isThreshold = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 365;
+
+function decodeReceipt(key: string, raw: unknown): Receipt | null {
+  if (raw === undefined) return { key, sentThreshold: null };
+  if (!raw || typeof raw !== 'object') return null;
+  const v = raw as Record<string, unknown>;
+  if (v.key !== key) return null;
+  // Older releases treated a reservation as sent. Preserve their dedupe:
+  // it is impossible to distinguish their completed alerts from abandoned ones.
+  if (!Object.hasOwn(v, 'sentThreshold')) {
+    return isThreshold(v.threshold) && typeof v.owner === 'string'
+      ? { key, sentThreshold: v.threshold } : null;
+  }
+  let sentThreshold: number | null = null;
+  if (v.sentThreshold !== null) {
+    const value = v.sentThreshold;
+    if (!isThreshold(value)) return null;
+    sentThreshold = value;
+  }
+  if (v.pending === undefined) return { key, sentThreshold };
+  const p = v.pending as Partial<Pending> | null;
+  if (!p || !isThreshold(p.threshold) || typeof p.owner !== 'string'
+    || !Number.isFinite(p.startedAt) || !Number.isFinite(p.expiresAt)
+    || p.expiresAt! - p.startedAt! !== REMINDER_LEASE_MS) return null;
+  return { key, sentThreshold, pending: p as Pending };
+}
+
+const leaseActive = (pending: Pending, now: number) =>
+  now >= pending.startedAt && now < pending.expiresAt;
+
 
 /** Browser-profile-local, opaque per due cycle. No server id/name/date/price is stored. */
 export async function reminderDigest(r: Pick<DueReminder, 'id' | 'dueDate'>): Promise<string> {
@@ -19,50 +52,81 @@ function openClaims(): Promise<IDBDatabase> {
   });
 }
 
-/** One readwrite transaction serializes all matching windows, including on reload.
- * Each (record, due-date) stores the smallest notified threshold, so rolling
- * clocks back never replays an earlier, less urgent notification. */
+/**
+ * Serialize pending claims in a readwrite transaction across renderers.
+ * Confirm only after presenting the notification. An abandoned pending claim
+ * expires so restart can catch it up, while confirmed thresholds remain
+ * monotonic (and keep deduping on clock rollback).
+ */
 export async function reserveBillingReminders(
   claims: readonly ReminderClaim[], active: () => boolean,
 ): Promise<ReminderReservation> {
   const db = await openClaims();
   const owner = crypto.randomUUID();
-  const prior = new Map<string, Receipt | undefined>();
+  const held = new Set<string>();
+  // Keep the most urgent valid threshold per record.
+  const distinct = new Map<string, number>();
+  for (const claim of claims) {
+    if (isThreshold(claim.threshold)) distinct.set(claim.key, Math.min(distinct.get(claim.key) ?? Infinity, claim.threshold));
+  }
   try {
     await writeTransaction(db, store => {
-      for (const claim of claims) {
-        const read = store.get(claim.key);
+      for (const [key, threshold] of distinct) {
+        const read = store.get(key);
         read.onsuccess = () => {
           if (!active()) return;
-          const prev = read.result as Receipt | undefined;
-          // If an existing receipt is corrupt, fail closed for that cycle.
-          if (prev !== undefined && (!prev || !Number.isInteger(prev.threshold)
-            || prev.threshold < 0 || prev.threshold > 365 || prev.threshold <= claim.threshold || typeof prev.owner !== 'string')) return;
-          prior.set(claim.key, prev);
-          store.put({ key: claim.key, threshold: claim.threshold, owner } satisfies Receipt);
+          const prev = decodeReceipt(key, read.result);
+          // Corruption must not replay a confirmed notification.
+          if (!prev || (prev.sentThreshold !== null && prev.sentThreshold <= threshold)) return;
+          const startedAt = Date.now();
+          // Never displace a live reservation, even for a more urgent day.
+          if (prev.pending && leaseActive(prev.pending, startedAt)) return;
+          held.add(key);
+          store.put({ key, sentThreshold: prev.sentThreshold,
+            pending: { owner, threshold, startedAt, expiresAt: startedAt + REMINDER_LEASE_MS } } satisfies Receipt);
         };
       }
     });
   } finally { db.close(); }
-  return {
-    count: prior.size,
-    release: async () => {
-      if (!prior.size) return;
-      const connection = await openClaims();
-      try {
-        await writeTransaction(connection, store => {
-          for (const [key, value] of prior) {
-            const read = store.get(key);
-            read.onsuccess = () => {
-              if (read.result?.owner !== owner) return;
-              if (value === undefined) store.delete(key);
-              else store.put(value);
-            };
-          }
-        });
-      } finally { connection.close(); }
-    },
+
+  const finish = async (confirm: boolean) => {
+    if (!held.size) return;
+    const connection = await openClaims();
+    try {
+      await writeTransaction(connection, store => {
+        for (const key of held) {
+          const read = store.get(key);
+          read.onsuccess = () => {
+            const receipt = decodeReceipt(key, read.result);
+            if (!receipt || receipt.pending?.owner !== owner) return;
+            const sentThreshold = confirm
+              ? Math.min(receipt.sentThreshold ?? Infinity, receipt.pending.threshold)
+              : receipt.sentThreshold;
+            if (sentThreshold === null) store.delete(key);
+            else store.put({ key, sentThreshold } satisfies Receipt);
+          };
+        }
+      });
+    } finally { connection.close(); }
   };
+  const stillHeld = async () => {
+    if (!held.size) return false;
+    const connection = await openClaims();
+    let count = 0;
+    try {
+      await writeTransaction(connection, store => {
+        for (const key of held) {
+          const read = store.get(key);
+          read.onsuccess = () => {
+            const receipt = decodeReceipt(key, read.result);
+            if (receipt?.pending?.owner === owner && leaseActive(receipt.pending, Date.now())) count++;
+          };
+        }
+      });
+    } finally { connection.close(); }
+    return count === held.size;
+  };
+  return { count: held.size, stillHeld, confirm: () => finish(true), release: () => finish(false) };
 }
 
 function writeTransaction(db: IDBDatabase, queue: (store: IDBObjectStore) => void): Promise<void> {

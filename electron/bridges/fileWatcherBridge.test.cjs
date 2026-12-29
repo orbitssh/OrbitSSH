@@ -3,6 +3,8 @@
 const assert = require("node:assert/strict");
 const EventEmitter = require("node:events");
 const fs = require("node:fs");
+const { createHash } = require("node:crypto");
+const sha256 = value => createHash("sha256").update(value).digest("hex");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -30,9 +32,11 @@ function createHarness(t) {
     if (listeners.size === 0) listenersByPath.delete(filePath);
   };
 
+  const sender = new EventEmitter();
+  sender.id = Math.floor(Math.random() * 1_000_000) + 1;
   const handlers = new Map();
   fileWatcherBridge.init({
-    sftpClients: new Map(),
+    sftpClients: new Map([[`sftp-${sender.id}`, {}]]),
     electronModule: {},
     transferBridge: require("./transferBridge.cjs"),
   });
@@ -42,8 +46,6 @@ function createHarness(t) {
     },
   });
 
-  const sender = new EventEmitter();
-  sender.id = Math.floor(Math.random() * 1_000_000) + 1;
   sender.isDestroyed = () => false;
   sender.send = () => {};
   const event = { sender };
@@ -293,11 +295,91 @@ test(`external edit sync streams without buffering and ${warning ? "preserves a 
   assert.equal(internalTransfers[0].sourceType, "local");
   assert.equal(internalTransfers[0].targetType, "sftp");
   assert.equal(internalTransfers[0].targetSftpId, harness.sftpId);
+  assert.equal(internalTransfers[0].expectedRemoteDigest, sha256("initial"));
+  assert.equal(internalTransfers[0].expectedUploadDigest, sha256("modified external edit"));
   assert.equal(wholeFileReadCalls, 0);
   assert.equal(directPutCalls, 0);
   assert.equal(sent.find((event) => event.channel === "netcatty:filewatch:synced")?.payload.warning, warning);
   assert.equal(sent.some((event) => event.channel === "netcatty:filewatch:error"), false);
 });
+}
+
+
+for (const scenario of ["duplicate", "new save", "same stat new save"]) {
+  test(`external edit coalesces in-flight duplicate polling but keeps newer saves (${scenario})`, async t => {
+    const newSave = scenario !== "duplicate";
+    const secondSave = scenario === "same stat new save" ? "later save" : "second genuine save";
+    const h = createHarness(t);
+    const calls = [];
+    const sent = [];
+    let finishFirst;
+    let notifyFirst;
+    const firstStarted = new Promise(resolve => { notifyFirst = resolve; });
+    h.sender.send = (channel, payload) => sent.push({ channel, payload });
+    fileWatcherBridge.init({
+      sftpClients: new Map([[h.sftpId, {}]]),
+      electronModule: {},
+      transferBridge: {
+        async startInternalTransfer(_event, payload) {
+          calls.push(payload);
+          if (calls.length === 1) {
+            await new Promise(resolve => { finishFirst = resolve; notifyFirst(); });
+          }
+          return { transferId: payload.transferId, warning: "retained cleanup warning" };
+        },
+      },
+    });
+    await h.handlers.get("netcatty:filewatch:start")(h.event, {
+      localPath: h.localPath, remotePath: "/remote/edit.txt", sftpId: h.sftpId,
+    });
+    const listener = [...h.listenersByPath.get(h.localPath)][0];
+    const previous = fs.statSync(h.localPath);
+    fs.writeFileSync(h.localPath, "first save");
+    const first = fs.statSync(h.localPath);
+    listener(first, previous);
+    await firstStarted;
+    if (scenario === "same stat new save") {
+      fs.writeFileSync(h.localPath, secondSave);
+      assert.equal(fs.statSync(h.localPath).size, first.size);
+      // Simulate stat's entire version tuple staying unchanged, even with
+      // different bytes, on a coarse filesystem or a restored timestamp.
+      const originalStat = fs.promises.stat;
+      fs.promises.stat = (candidate, ...args) => candidate === h.localPath
+        ? Promise.resolve(first) : originalStat(candidate, ...args);
+      t.after(() => { fs.promises.stat = originalStat; });
+      listener(first, previous);
+    } else if (newSave) {
+      fs.writeFileSync(h.localPath, secondSave);
+      listener(fs.statSync(h.localPath), first);
+    } else {
+      // Replay exactly the same observed change while the first transfer is
+      // waiting. The watch's initial baseline recheck may run concurrently.
+      listener(first, previous);
+    }
+    // Its debounce expires before release, so the save-observation loop has a
+    // queued request while the first successful upload is acknowledged.
+    await new Promise(resolve => setTimeout(resolve, 650));
+    finishFirst();
+    const deadline = Date.now() + 3000;
+    const expectedCalls = newSave ? 2 : 1;
+    while (calls.length < expectedCalls || !sent.some(event => event.channel === "netcatty:filewatch:synced")) {
+      if (Date.now() >= deadline) throw new Error("timed out waiting for acknowledgement");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    // Allow the queued observation/digest to settle, and replay a stale
+    // notification after acknowledgement to exercise the no-op guard.
+    if (!newSave) listener(first, previous);
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(calls.length, expectedCalls);
+    assert.equal(calls[0].expectedRemoteDigest, sha256("initial"));
+    assert.equal(calls[0].expectedUploadDigest, sha256("first save"));
+    if (newSave) {
+      assert.equal(calls[1].expectedRemoteDigest, sha256("first save"));
+      assert.equal(calls[1].expectedUploadDigest, sha256(secondSave));
+    }
+    assert.equal(sent.filter(event => event.channel === "netcatty:filewatch:synced").length, 1);
+    assert.equal(sent.find(event => event.channel === "netcatty:filewatch:synced")?.payload.warning, "retained cleanup warning");
+  });
 }
 
 test("closing the SFTP session cancels an active external edit stream", async (t) => {
@@ -490,4 +572,150 @@ test("failed external edit remains dirty, retries the same version, and is retai
   assert.equal(fs.readFileSync(harness.localPath, "utf-8"), "only unsynced edit");
   assert.equal(fs.readFileSync(recoveryPath, "utf-8"), "only unsynced edit");
   assert.equal(sent.some(event => event.channel === "netcatty:filewatch:synced"), false);
+});
+
+for (const detachedFirst of [false, true]) {
+  test(`owner close retains a save not yet polled (detached first: ${detachedFirst})`, async t => {
+    const h = createHarness(t);
+    fileWatcherBridge.init({
+      sftpClients: new Map([[h.sftpId, {}]]),
+      electronModule: { app: { getPath: () => path.dirname(h.localPath) } },
+    });
+    const { watchId } = await h.handlers.get("netcatty:filewatch:start")(h.event, {
+      localPath: h.localPath, sftpId: h.sftpId, remotePath: "/remote/edit.txt",
+    });
+    if (detachedFirst) {
+      await h.handlers.get("netcatty:filewatch:stop")(h.event, { watchId, cleanupTempFile: false });
+    }
+    fs.writeFileSync(h.localPath, "last unobserved save");
+    h.sender.emit("destroyed");
+    const recoveryDir = path.join(path.dirname(h.localPath), "external-editor-recovery");
+    const deadline = Date.now() + 2000;
+    while (!fs.existsSync(recoveryDir) || !fs.readdirSync(recoveryDir).some(
+      name => fs.readFileSync(path.join(recoveryDir, name), "utf8") === "last unobserved save"
+    )) {
+      if (Date.now() >= deadline) throw new Error("missing recovery copy of final unpolled save");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.equal(fs.readFileSync(h.localPath, "utf8"), "last unobserved save");
+    assert.equal(h.listenersByPath.has(h.localPath), false);
+  });
+}
+
+test("SCP-only sessions reject enabling external watch", async t => {
+  const h = createHarness(t);
+  fileWatcherBridge.init({ sftpClients: new Map([[h.sftpId, { __netcattyFileProtocol: "scp" }]]) });
+  await assert.rejects(h.handlers.get("netcatty:filewatch:start")(h.event, {
+    localPath: h.localPath, sftpId: h.sftpId, remotePath: "/remote/edit.txt",
+  }), /auto-sync requires SFTP/);
+  assert.equal(h.listenersByPath.has(h.localPath), false);
+});
+
+test("external edit conflict latches; subsequent saves retain local data without uploads", async t => {
+  const h = createHarness(t);
+  const sent = [];
+  const calls = [];
+  h.sender.send = (channel, payload) => sent.push({ channel, payload });
+  fileWatcherBridge.init({
+    sftpClients: new Map([[h.sftpId, {}]]),
+    electronModule: { app: { getPath: () => path.dirname(h.localPath) } },
+    transferBridge: {
+      async startInternalTransfer(_event, payload) {
+        calls.push(payload);
+        if (calls.length === 1) return { transferId: payload.transferId };
+        return { error: "Remote destination changed; reopen the file", externalEditConflict: true };
+      },
+    },
+  });
+  await h.handlers.get("netcatty:filewatch:start")(h.event, {
+    localPath: h.localPath, remotePath: "/remote/edit.txt", sftpId: h.sftpId,
+  });
+  const listener = [...h.listenersByPath.get(h.localPath)][0];
+  const save = text => {
+    const previous = fs.statSync(h.localPath);
+    fs.writeFileSync(h.localPath, text);
+    listener(fs.statSync(h.localPath), previous);
+  };
+  const wait = async predicate => {
+    const deadline = Date.now() + 2500;
+    while (!predicate()) {
+      if (Date.now() >= deadline) throw new Error("timed out waiting for watch result");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  save("first save");
+  await wait(() => sent.some(event => event.channel === "netcatty:filewatch:synced"));
+  save("second save");
+  await wait(() => sent.some(event => event.channel === "netcatty:filewatch:error"));
+  assert.equal(calls[0].expectedRemoteDigest, sha256("initial"));
+  assert.equal(calls[1].expectedRemoteDigest, sha256("first save"));
+  save("third save");
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  assert.equal(calls.length, 2);
+  assert.equal(fs.readFileSync(h.localPath, "utf8"), "third save");
+  const recovery = path.join(path.dirname(h.localPath), "external-editor-recovery");
+  assert.ok(fs.readdirSync(recovery).some(name =>
+    fs.readFileSync(path.join(recovery, name), "utf8") === "third save"));
+});
+
+test("unregister cannot delete an unregistered temp path or another owner's registration", async t => {
+  const h = createHarness(t);
+  const unregister = h.handlers.get("netcatty:filewatch:unregisterTempFile");
+  const payload = { sftpId: h.sftpId, localPath: h.localPath };
+  assert.equal((await unregister(h.event, payload)).success, false);
+  await h.handlers.get("netcatty:filewatch:registerTempFile")(h.event, payload);
+  assert.equal((await unregister({ sender: { id: h.sender.id + 1 } }, payload)).success, false);
+  assert.equal(fs.readFileSync(h.localPath, "utf8"), "initial");
+  assert.equal((await unregister(h.event, payload)).success, true);
+});
+
+for (const release of ["releaseOwner", "cleanup"]) {
+  test(`terminal worker ${release} awaits a durable recovery copy without Electron app`, async t => {
+    const h = createHarness(t);
+    const userDataDir = path.join(path.dirname(h.localPath), "profile");
+    const notifications = [];
+    fileWatcherBridge.init({
+      sftpClients: new Map([[h.sftpId, {}]]),
+      electronModule: { webContents: {} },
+      userDataDir,
+      notifySystem: (_title, body) => notifications.push(body),
+    });
+    fileWatcherBridge.registerHandlers({
+      handle(channel, handler) { h.handlers.set(channel, handler); },
+    }, { workerRuntime: true });
+    await h.handlers.get("netcatty:filewatch:start")(h.event, {
+      localPath: h.localPath, remotePath: "/remote/edit.txt", sftpId: h.sftpId,
+    });
+    fs.writeFileSync(h.localPath, "worker final unsynced save");
+    // In production the worker receives a releaseOwner request from the main
+    // process, or the application quit coordinator invokes cleanup.
+    await h.handlers.get(`netcatty:filewatch:${release}`)(null, {
+      webContentsId: h.sender.id, cleanupTempFiles: true,
+    });
+    const directory = path.join(userDataDir, "external-editor-recovery");
+    const copy = path.join(directory, fs.readdirSync(directory)[0]);
+    assert.equal(fs.readFileSync(copy, "utf8"), "worker final unsynced save");
+    assert.ok(notifications.some(body => body.includes(copy)));
+    fs.unlinkSync(h.localPath);
+    assert.equal(fs.readFileSync(copy, "utf8"), "worker final unsynced save");
+  });
+}
+
+test("cleanup detects a same-size unobserved external save even when local stat is unchanged", async t => {
+  const h = createHarness(t);
+  const userDataDir = path.join(path.dirname(h.localPath), "profile");
+  fileWatcherBridge.init({ sftpClients: new Map([[h.sftpId, {}]]), userDataDir });
+  await h.handlers.get("netcatty:filewatch:start")(h.event, {
+    localPath: h.localPath, remotePath: "/remote/edit.txt", sftpId: h.sftpId,
+  });
+  const initial = fs.statSync(h.localPath);
+  fs.writeFileSync(h.localPath, "changed"); // same size as "initial"
+  const originalStat = fs.promises.stat;
+  fs.promises.stat = candidate =>
+    candidate === h.localPath ? Promise.resolve(initial) : originalStat(candidate);
+  t.after(() => { fs.promises.stat = originalStat; });
+  await fileWatcherBridge.cleanup();
+  assert.equal(fs.readFileSync(h.localPath, "utf8"), "changed");
+  const directory = path.join(userDataDir, "external-editor-recovery");
+  assert.equal(fs.readFileSync(path.join(directory, fs.readdirSync(directory)[0]), "utf8"), "changed");
 });

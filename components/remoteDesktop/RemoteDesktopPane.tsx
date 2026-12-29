@@ -339,6 +339,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [resolution, setResolution] = useState<{ width: number; height: number } | null>(null);
   const [encrypted, setEncrypted] = useState<boolean>(false);
+  const [vncSecurityLabel, setVncSecurityLabel] = useState<string | null>(null);
+  const [vncSecurityVerified, setVncSecurityVerified] = useState(false);
   const [rdpSecurityInfo, setRdpSecurityInfo] = useState<RdpNegotiatedSecurityInfo | null>(null);
   const [desktopTitle, setDesktopTitle] = useState<string | null>(null);
   // Resolution presets, multi-monitor, RDPDR local shared folders, and live telemetry
@@ -1070,6 +1072,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
     setDisconnectError(null);
     setPendingCert(null);
     setRdpSecurityInfo(null);
+    setEncrypted(false);
+    setVncSecurityLabel(null);
+    setVncSecurityVerified(false);
     setRemoteClipboardFiles([]);
     setClipboardFileTransferStatus(null);
     setClipboardTransfer(null);
@@ -1433,13 +1438,10 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   const handleNegotiationFallback = useCallback((nextStage: Exclude<RdpAutoFallbackStage, 'none'>) => {
     // Clear wsUrl synchronously so RdpCanvasView unmounts immediately and never
     // starts a stale WASM connect() against the closing WebSocket on this render.
+    if (nextStage === 'rdp') return; // Standard RDP requires explicit host configuration.
     setWsUrl(null);
     setAutoFallbackStage(nextStage);
-    setStageMessage(
-      nextStage === 'rdp'
-        ? 'TLS unavailable, retrying with Standard RDP security...'
-        : 'CredSSP unavailable, retrying with TLS security...',
-    );
+    setStageMessage('CredSSP unavailable, retrying with TLS security...');
     setConnectAttempt((n) => n + 1);
   }, []);
 
@@ -1846,6 +1848,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
       encrypted?: boolean;
       supportsDynamicResize?: boolean;
       supportsXvp?: boolean;
+      securityLabel?: string;
+      securityVerified?: boolean;
     }) => {
       setResolution({ width: info.width, height: info.height });
       if (info.name) setDesktopTitle(info.name);
@@ -1857,7 +1861,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
       const isReconnect = hasConnectedOnceRef.current;
       hasConnectedOnceRef.current = true;
       lastLoggedResolutionRef.current = `${info.width}x${info.height}`;
-      const securityLabel = info.encrypted ? 'TLS' : 'RFB';
+      const securityLabel = info.securityLabel || 'RFB (security unknown)';
+      setVncSecurityLabel(securityLabel);
+      setVncSecurityVerified(info.securityVerified === true && info.encrypted === true);
       appendSessionEvent(
         isReconnect ? 'reconnected' : 'connected',
         isReconnect ? 'Reconnected to VNC desktop' : 'Connected to VNC desktop',
@@ -2000,7 +2006,9 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
         graphicsDetail={isRdp && status === 'connected' ? graphicsDetail : undefined}
         tunneled={tunneled}
         encrypted={encrypted}
-        legacySecurityBadge={isRdp ? formatStandardRdpSecurityBadge(rdpSecurityInfo) : null}
+        encryptedSecurityLabel={!isRdp ? vncSecurityLabel : undefined}
+        encryptedSecurityVerified={isRdp || vncSecurityVerified}
+        legacySecurityBadge={isRdp ? formatStandardRdpSecurityBadge(rdpSecurityInfo) : (!encrypted ? vncSecurityLabel : null)}
         resolution={resolution}
         isFullscreen={isFullscreen}
         keyboardGrabActive={keyboardGrabDesired}

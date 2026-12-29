@@ -277,3 +277,24 @@ test("wrong-window pending acknowledgement cannot change the timeout fallback", 
   });
   assert.equal(await waiting, false);
 });
+
+test("update requires an explicit clean reply from still-live renderers", async () => {
+  const wc = makeWebContents();
+  const ipcMain = makeIpcMain();
+  const waiting = queryDirtyEditors(wc, 15, { ipcMain, requireReply: true });
+  ipcMain.emit("app:dirty-editors-result", { sender: wc }, { requestId: wc.request.requestId });
+  assert.equal(await waiting, "unverified");
+  assert.equal(ipcMain.listenerCount("app:dirty-editors-result"), 0);
+  const retry = queryDirtyEditors(wc, 1000, { ipcMain, requireReply: true });
+  ipcMain.emit("app:dirty-editors-result", { sender: wc }, { requestId: wc.request.requestId, hasDirty: false });
+  assert.equal(await retry, false);
+});
+
+test("update checks distinguish a failed IPC send from a destroyed renderer", async () => {
+  const ipcMain = makeIpcMain();
+  const wc = makeWebContents();
+  wc.send = () => { throw new Error("IPC unavailable"); };
+  assert.equal(await queryDirtyEditors(wc, 10, { ipcMain, requireReply: true }), "unverified");
+  wc.isDestroyed = () => true;
+  assert.equal(await queryDirtyEditors(wc, 10, { ipcMain, requireReply: true }), false);
+});

@@ -446,14 +446,14 @@ test('fixed RDP resolution validation rejects invalid drafts before sanitization
   }
 });
 
-test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrading explicit modes', () => {
+test('RDP auto-fallback permits NLA -> TLS only and never downgrades explicit modes', () => {
   assert.equal(resolveEffectiveRdpSecurityMode('auto', 'none'), 'auto');
   assert.equal(resolveEffectiveRdpSecurityMode('auto', 'tls'), 'tls');
-  assert.equal(resolveEffectiveRdpSecurityMode('auto', 'rdp'), 'rdp');
+  assert.equal(resolveEffectiveRdpSecurityMode('auto', 'rdp'), 'auto');
   assert.equal(resolveEffectiveRdpSecurityMode('nla', 'rdp'), 'nla');
   assert.equal(resolveEffectiveRdpSecurityMode('tls', 'rdp'), 'tls');
 
-  // Generic negotiation failure steps none -> tls -> rdp -> null
+  // Generic negotiation failure steps none -> tls -> stop
   assert.equal(
     resolveNextRdpAutoFallback({
       configuredMode: 'auto',
@@ -470,7 +470,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
       isNegotiationFailure: true,
       errorMessage: 'negotiation failure',
     }),
-    'rdp',
+    null,
   );
   assert.equal(
     resolveNextRdpAutoFallback({
@@ -482,7 +482,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
     null,
   );
 
-  // Server explicitly advertising Standard-RDP-only jumps straight to 'rdp'
+  // Standard-RDP-only requires explicit configuration
   assert.equal(
     resolveNextRdpAutoFallback({
       configuredMode: 'auto',
@@ -490,7 +490,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
       isNegotiationFailure: true,
       errorMessage: '[negotiation failure] server only supports Standard RDP Security',
     }),
-    'rdp',
+    null,
   );
   assert.equal(
     resolveNextRdpAutoFallback({
@@ -499,7 +499,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
       isNegotiationFailure: true,
       errorMessage: 'SSL_NOT_ALLOWED_BY_SERVER',
     }),
-    'rdp',
+    null,
   );
 
   // IronRDP ConnectionInitiationWaitConfirm returns ConnectorErrorKind::Reason
@@ -513,7 +513,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
       errorMessage:
         '[Initiation] reason: client advertised SSL | HYBRID | HYBRID_EX, but server selected STANDARD_RDP_SECURITY',
     }),
-    'rdp',
+    null,
   );
   assert.equal(
     resolveNextRdpAutoFallback({
@@ -523,7 +523,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
       errorMessage:
         '[Initiation] reason: client advertised SSL, but server selected STANDARD_RDP_SECURITY',
     }),
-    'rdp',
+    null,
   );
   assert.equal(
     resolveNextRdpAutoFallback({
@@ -543,7 +543,7 @@ test('RDP auto-fallback steps NLA -> TLS -> Standard RDP safely without downgrad
       errorMessage:
         '[Initiation] reason: client advertised SSL | HYBRID | HYBRID_EX, but server selected STANDARD_RDP_SECURITY',
     }),
-    'rdp',
+    null,
   );
 
   // Explicit modes must never auto-downgrade even on STANDARD_RDP_SECURITY mismatch

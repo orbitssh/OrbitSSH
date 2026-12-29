@@ -356,6 +356,13 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
         return formatLastSync(timestamp);
     };
 
+    // Do not display arbitrary provider error details for connected accounts,
+    // but the deliberate third-party WebDAV safe-write block needs a clear
+    // localized action, not merely the generic "sync failed" message.
+    const webdavSafeWriteWarning = _provider === 'webdav' && /strong ETag/i.test(error ?? '')
+        ? t('cloudSync.webdav.safeWriteUnavailable') : undefined;
+    const displayError = webdavSafeWriteWarning ?? error;
+
     const status = error
         ? 'error'
         : isSyncing
@@ -407,10 +414,10 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                     <Tooltip>
                         <TooltipTrigger asChild>
                             <p className="text-xs text-red-500 truncate mt-1 max-w-[360px] cursor-help">
-                                {error}
+                                {displayError}
                             </p>
                         </TooltipTrigger>
-                        <TooltipContent>{error}</TooltipContent>
+                        <TooltipContent>{displayError}</TooltipContent>
                     </Tooltip>
                 ) : (
                     <p className="text-xs text-muted-foreground mt-1">
@@ -418,7 +425,7 @@ export const ProviderCard: React.FC<ProviderCardProps> = ({
                     </p>
                 )}
                 {isConnected && account && error && (
-                    <p role="status" className="mt-1 break-words text-xs text-destructive">{t('cloudSync.sync.failed')}</p>
+                    <p role="status" className="mt-1 break-words text-xs text-destructive">{webdavSafeWriteWarning ?? t('cloudSync.sync.failed')}</p>
                 )}
             </div>
 
