@@ -63,7 +63,7 @@ async function withFormHarness(
     const getStatus = () => dom.window.document.querySelector('[role="status"]');
     const getModelInput = () => {
       const input = dom.window.document.querySelector<HTMLInputElement>(
-        'input[placeholder="Search or type model ID..."], input[placeholder*="gpt-4o"]',
+        'input[placeholder="Search or type model ID…"], input[placeholder*="gpt-4o"]',
       );
       assert.ok(input, 'Expected default model input');
       return input;

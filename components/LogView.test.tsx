@@ -89,7 +89,7 @@ test("LogView renders remote desktop recording viewport with download/delete act
   assert.match(markup, /02:00/);
   assert.match(markup, /5 MB/);
   assert.match(markup, /Download \.webm/);
-  assert.match(markup, /Delete Recording/);
+  assert.match(markup, /Delete recording/);
   assert.doesNotMatch(markup, /Appearance/);
 });
 

@@ -151,7 +151,7 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
     await t.test('reviewed create saves only the synthetic SSH draft', async () => {
       const run = await begin('create');
       assert.match(document.body.textContent ?? '', /Changes to save/);
-      await click(button('Save Host'));
+      await click(button('Save host'));
       assert.deepEqual(await run.promise, { cancelled: false, status: 'saved' });
       assert.equal(saves, 1);
       const saved = hosts.find((host) => host.hostname === 'synthetic.invalid')!;
@@ -163,7 +163,7 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
       const run = await begin('edit'); await chooseGroup();
       await waitFor(() => document.body.textContent?.includes('Changes to save') === true);
       hosts = change === 'remove' ? [second] : [{ ...first }, second];
-      await click(button('Save Host'));
+      await click(button('Save host'));
       await assert.rejects(run.promise, /changed|cancelled|complete/);
       assert.equal(saves, 1); assert.equal(connections.length, 0);
     });
@@ -191,7 +191,7 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
       let release!: () => void; let preparing = false;
       beforeCommit = async () => { preparing = true; await new Promise<void>((resolve) => { release = resolve; }); };
       const run = await begin('edit'); await chooseGroup();
-      await waitFor(() => button('Save Host') !== undefined); await click(button('Save Host'));
+      await waitFor(() => button('Save host') !== undefined); await click(button('Save host'));
       await waitFor(() => preparing);
       await act(async () => { service.permissionEngine.setMode(service.database.getActivePlugin('com.netcatty.host-actions'), 'vault.write', 'deny'); release(); await settle(); });
       await assert.rejects(run.promise, /revoked|cancelled/); assert.equal(saves, 1); beforeCommit = undefined; service.permissionEngine.setMode(service.database.getActivePlugin('com.netcatty.host-actions'), 'vault.write', 'allow');
@@ -201,7 +201,7 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
       const run = await begin('create');
       const original = service.database.getRetainedPluginSource;
       service.database.getRetainedPluginSource = () => ({ id: 'changed-source', kind: 'local', origin: null });
-      try { await click(button('Save Host')); await assert.rejects(run.promise, /source binding/); }
+      try { await click(button('Save host')); await assert.rejects(run.promise, /source binding/); }
       finally { service.database.getRetainedPluginSource = original; }
       assert.equal(saves, 1); assert.equal(connections.length, 1);
     });
@@ -214,15 +214,15 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
         { id: 'synthetic-source-b', type: 'ssh_config', filePath: '/synthetic/b.conf', groupName: 'B', lastSyncedAt: 0 },
       ];
       const run = await begin('edit'); await chooseGroup();
-      await waitFor(() => button('Save Host') !== undefined);
+      await waitFor(() => button('Save host') !== undefined);
       const group = Array.from(document.querySelectorAll('label')).find((label) => label.querySelector('span')?.textContent === 'Group')?.querySelector('input');
       assert.ok(group);
       const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!;
       await act(async () => { setValue.call(group, 'B'); group.dispatchEvent(new dom.window.Event('input', { bubbles: true })); await settle(); });
       assert.match(document.querySelector('[role="dialog"]')?.textContent ?? '', /"A"\s*\u2192\s*"B"/u);
       assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /Managed SSH config changes require the Vault host editor/);
-      assert.equal(button('Save Host').disabled, true);
-      await click(button('Save Host')); assert.equal(saves, 1);
+      assert.equal(button('Save host').disabled, true);
+      await click(button('Save host')); assert.equal(saves, 1);
       await click(button('Cancel')); assert.deepEqual(await run.promise, { cancelled: true });
       assert.equal(hosts[0].group, 'A'); assert.equal(hosts[0].managedSourceId, 'synthetic-source-a');
       vault.managedSources = [];
@@ -232,7 +232,7 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
       vault.managedSources = [{ id: 'synthetic-source-b', type: 'ssh_config', filePath: '/synthetic/b.conf', groupName: 'Samples', lastSyncedAt: 0 }];
       const run = await begin('create');
       assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /Managed SSH config changes require the Vault host editor/);
-      assert.equal(button('Save Host').disabled, true);
+      assert.equal(button('Save host').disabled, true);
       await click(button('Cancel')); assert.deepEqual(await run.promise, { cancelled: true });
       assert.equal(saves, 1); vault.managedSources = [];
     });
@@ -295,7 +295,7 @@ test('installed sample entrypoint uses real SDK, source authority, signed host d
       set('ui.interact', 'ask'); set('vault.write', 'ask');
       const draft = await begin('create');
       assert.equal(document.querySelectorAll('[role="dialog"]').length, 1);
-      assert.ok(button('Save Host')); await click(button('Cancel'));
+      assert.ok(button('Save host')); await click(button('Cancel'));
       assert.deepEqual(await draft.promise, { cancelled: true });
       set('vault.write', 'allow'); set('vault.metadata', 'ask');
       const selection = await begin('select'); await chooseGroup();

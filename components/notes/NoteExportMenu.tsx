@@ -90,7 +90,7 @@ export const NoteExportMenu: React.FC<NoteExportMenuProps> = ({
     if (!note) return;
     const ok = await copyToClipboard(note.content);
     if (ok) {
-      toast.success(t("common.copied") || "已复制到剪贴板");
+      toast.success(t("notes.codeBlock.copied"));
     }
     closeAndRestoreFocus();
   };

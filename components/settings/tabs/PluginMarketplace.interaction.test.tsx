@@ -176,7 +176,7 @@ test('installing shows a spinner, same-version install hides Install and toggles
     catalog={{ ...catalog, entries: [downloadable], busy: true }} selected={downloadable.id} onSelect={() => {}}
     installed={[]} onToggleEnabled={() => {}} /></I18nProvider>);
   assert.match(busyHtml, /animate-spin/);
-  assert.match(busyHtml, /Installing\.\.\./);
+  assert.match(busyHtml, /Installing…/);
 
   const sameDisabledHtml = renderToStaticMarkup(<I18nProvider locale="en"><PluginMarketplaceContent
     catalog={{ ...catalog, entries: [downloadable] }} selected={downloadable.id} onSelect={() => {}}

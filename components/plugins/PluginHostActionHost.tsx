@@ -25,9 +25,9 @@ export function PluginHostActionHost() {
   const dialogTitle = selection
     ? t('plugins.hostActions.select')
     : directStreamConfirm
-      ? 'Confirm Network Connection'
+      ? t('plugins.hostActions.networkTitle')
       : tlsConfirm
-        ? 'Verify TLS Certificate'
+        ? t('plugins.hostActions.verifyTls')
         : isSftpConnect
           ? t('vault.hosts.openSftp')
           : connection
@@ -46,7 +46,7 @@ export function PluginHostActionHost() {
         <p className="px-4 pt-3 text-xs text-muted-foreground">{t('plugins.hostActions.selectionNote')}</p>
         {durableSelection && (
           <p className="px-4 pt-1 text-xs text-amber-600 dark:text-amber-400">
-            Selected hosts will remain bound to this plugin across sessions until revoked. SSH passwords and private keys are never shared.
+            {t('plugins.hostActions.durableHosts')}
           </p>
         )}
         <p className="px-4 pt-2 text-sm font-medium break-words">{request.title}</p>
@@ -54,15 +54,15 @@ export function PluginHostActionHost() {
         <SelectHostPanelContent hosts={entry.candidates} customGroups={entry.customGroups} selectedHostIds={state.selectedIds} multiSelect className="flex-1 min-h-0" confirmDisabled={state.busy || state.selectedIds.length > 50} onSelect={(host) => state.setSelectedIds((ids) => ids.includes(host.id) ? ids.filter((id) => id !== host.id) : [...ids, host.id])} onSelectionChange={state.setSelectedIds} onConfirm={() => { if (!state.busy && state.selectedIds.length <= 50) void state.respond('submit'); }} />
       </> : directStreamConfirm ? <div className="space-y-3">
         <div className="rounded-md border border-border/60 bg-muted/30 p-3 space-y-1">
-          <p className="text-xs text-muted-foreground">Destination Endpoint</p>
+          <p className="text-xs text-muted-foreground">{t('plugins.hostActions.destination')}</p>
           <p className="font-mono text-sm font-medium break-all">{request.endpoint}</p>
           <p className="text-xs text-muted-foreground">
             {request.transport.toUpperCase()} · {request.host}:{request.port}
-            {request.isLocal ? ' · Local / Private Network' : ''}
+            {request.isLocal ? ' · ' + t('plugins.hostActions.localNetwork') : ''}
           </p>
         </div>
         <p className="text-xs text-muted-foreground">
-          This plugin is requesting a direct {request.transport.toUpperCase()} connection to this endpoint. OrbitSSH&apos;s internal control ports remain blocked.
+          {t('plugins.hostActions.networkReason', { transport: request.transport.toUpperCase() })}
         </p>
         <label className="flex items-center gap-2 text-sm select-none cursor-pointer">
           <input
@@ -71,31 +71,31 @@ export function PluginHostActionHost() {
             disabled={state.busy}
             onChange={(event) => state.setRemember(event.target.checked)}
           />
-          <span>Remember for this endpoint</span>
+          <span>{t('plugins.hostActions.rememberEndpoint')}</span>
         </label>
       </div> : tlsConfirm ? <div className="space-y-3">
         <p className="text-sm text-amber-600 dark:text-amber-400 font-medium">
-          The server certificate could not be verified ({request.reason}).
+          {t('plugins.hostActions.tlsFailure', { reason: request.reason })}
         </p>
         <div className="rounded-md border border-border/60 bg-muted/30 p-3 space-y-1.5 text-xs">
           <div>
-            <span className="text-muted-foreground">Endpoint: </span>
+            <span className="text-muted-foreground">{t('plugins.hostActions.endpointLabel')} </span>
             <span className="font-mono break-all">{request.endpoint}</span>
           </div>
           {request.subject && <div>
-            <span className="text-muted-foreground">Subject: </span>
+            <span className="text-muted-foreground">{t('plugins.hostActions.subjectLabel')} </span>
             <span className="font-mono break-all">{request.subject}</span>
           </div>}
           {request.issuer && <div>
-            <span className="text-muted-foreground">Issuer: </span>
+            <span className="text-muted-foreground">{t('plugins.hostActions.issuerLabel')} </span>
             <span className="font-mono break-all">{request.issuer}</span>
           </div>}
           {request.validTo && <div>
-            <span className="text-muted-foreground">Valid Until: </span>
+            <span className="text-muted-foreground">{t('plugins.hostActions.expiryLabel')} </span>
             <span className="font-mono">{request.validTo}</span>
           </div>}
           <div>
-            <span className="text-muted-foreground">SHA-256 Fingerprint: </span>
+            <span className="text-muted-foreground">{t('plugins.hostActions.fingerprintLabel')} </span>
             <code className="block mt-1 font-mono text-[11px] break-all rounded bg-background/60 p-1.5 border border-border/40">
               {request.fingerprint256}
             </code>
@@ -108,7 +108,7 @@ export function PluginHostActionHost() {
             disabled={state.busy}
             onChange={(event) => state.setRemember(event.target.checked)}
           />
-          <span>Trust &amp; remember this certificate fingerprint</span>
+          <span>{t('plugins.hostActions.rememberTls')}</span>
         </label>
       </div> : connection && effective ? <>
         <p className="break-all text-sm font-medium">{effective.label}</p>
@@ -124,7 +124,7 @@ export function PluginHostActionHost() {
               disabled={state.busy}
               onChange={(event) => state.setRemember(event.target.checked)}
             />
-            <span>Remember this SSH tunnel binding</span>
+            <span>{t('plugins.hostActions.rememberTunnel')}</span>
           </label>
         </> : <>
         <p className="text-sm" role="note">{t(entry.scriptsRun ? 'plugins.hostActions.scriptsRun' : 'plugins.hostActions.noScripts')}</p>
@@ -134,7 +134,7 @@ export function PluginHostActionHost() {
       <DialogFooter className={selection ? 'p-3 border-t' : undefined}>
         <Button variant="outline" disabled={state.busy} onClick={() => void state.respond('cancel')}>{t('common.cancel')}</Button>
         {directStreamConfirm && <Button disabled={state.busy} onClick={() => void state.respond('submit')}>{t('common.connect')}</Button>}
-        {tlsConfirm && <Button disabled={state.busy} onClick={() => void state.respond('submit')}>Trust &amp; Continue</Button>}
+        {tlsConfirm && <Button disabled={state.busy} onClick={() => void state.respond('submit')}>{t('plugins.hostActions.trustAndContinue')}</Button>}
         {connection && <Button disabled={state.busy || (stream && protocol !== 'ssh')} onClick={() => void state.respond('submit')}>{t('common.connect')}</Button>}
       </DialogFooter>
     </DialogContent>

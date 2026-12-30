@@ -1523,13 +1523,13 @@ export const InlineMarkdownEditor = React.memo(
 
       if (host) {
         link.dataset.netcattyHostLink = "true";
-        link.title = `打开主机 ${label}`;
+        link.title = t("notes.hostLink.open", { label });
       } else {
         delete link.dataset.netcattyHostLink;
         link.removeAttribute("title");
       }
     });
-  }, []);
+  }, [t]);
 
   const annotateCodeBlockCopyButtons = useCallback(() => {
     const container = containerRef.current;
@@ -2126,7 +2126,7 @@ export const InlineMarkdownEditor = React.memo(
               <button
                 type="button"
                 data-note-link-action="true"
-                aria-label={`打开 ${linkAction.label}`}
+                aria-label={t("notes.link.open", { label: linkAction.label })}
                 className="absolute z-40 flex h-7 w-7 items-center justify-center rounded-md bg-popover text-muted-foreground shadow-sm hover:bg-secondary hover:text-foreground"
                 style={{ left: linkAction.left, top: linkAction.top }}
                 onPointerDown={(event) => activateLinkAction(event, linkAction)}
@@ -2136,7 +2136,7 @@ export const InlineMarkdownEditor = React.memo(
                 <ExternalLink size={14} />
               </button>
             </TooltipTrigger>
-            <TooltipContent side="top">{`打开 ${linkAction.label}`}</TooltipContent>
+            <TooltipContent side="top">{t("notes.link.open", { label: linkAction.label })}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
       )}
@@ -2146,7 +2146,7 @@ export const InlineMarkdownEditor = React.memo(
           style={{ left: hostPicker.left, top: hostPicker.top }}
         >
           <div className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground">
-            {hostPicker.query ? `${hostPicker.trigger}${hostPicker.query}` : "选择主机"}
+            {hostPicker.query ? `${hostPicker.trigger}${hostPicker.query}` : t("common.selectAHost")}
           </div>
             <div
               className="max-h-64"
@@ -2160,7 +2160,7 @@ export const InlineMarkdownEditor = React.memo(
               }}
             >
               {filteredHosts.length === 0 ? (
-                <div className="px-3 py-2 text-sm text-muted-foreground">没有匹配的主机</div>
+                <div className="px-3 py-2 text-sm text-muted-foreground">{t("sftp.picker.noMatch")}</div>
               ) : (
                 <FixedSizeVirtualList<Host>
                   ref={hostPickerListRef}

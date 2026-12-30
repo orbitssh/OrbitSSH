@@ -28,7 +28,7 @@ test('pending team invite offers verify-email and opens only the existing accoun
     await click('Accept');
     assert.match(dom.document.querySelector('[role=alert]')?.textContent??'',/verify your sign-in email/i);
     assert.equal(opened.length,0);
-    await click('Verify email');
+    await click('Verify email address');
     assert.deepEqual(opened,['https://orbitssh.com/account.html?panel=security']);
   } finally {await render.unmount();dom.cleanup();}
 });

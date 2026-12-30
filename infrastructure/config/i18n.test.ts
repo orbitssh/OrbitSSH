@@ -162,3 +162,22 @@ test("applyDocumentLocale keeps lang and dir in step when switching locales", ()
   assert.equal(root.lang, "en");
   assert.equal(root.dir, "ltr");
 });
+
+test("desktop first launch uses the OS preference list, not Chromium's display locale or the region", () => {
+  const override = Object.getOwnPropertyDescriptor(globalThis, "window");
+  let languages = ["ja-JP", "ar-EG", "ru-RU"];
+  Object.defineProperty(globalThis, "window", {
+    configurable: true, value: { netcatty: { getPreferredSystemLanguages: () => languages } },
+  });
+  try {
+    assert.equal(resolveDefaultUiLocale(null), "ar");
+    assert.equal(resolveDefaultUiLocale("es", undefined), "es");
+    languages = ["en-CN", "zh-Hans"];
+    assert.equal(resolveDefaultUiLocale(undefined), "en");
+    languages = ["fr-FR", "ja-JP"];
+    assert.equal(resolveDefaultUiLocale(undefined), "en");
+  } finally {
+    if (override) Object.defineProperty(globalThis, "window", override);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});

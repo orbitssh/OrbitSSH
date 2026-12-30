@@ -86,6 +86,13 @@ const renderConnectionSections = (
     ),
   );
 
+test("the SSH port field has a translated visible label and accessible name", () => {
+  const markup = renderConnectionSections();
+  assert.match(markup, />hostDetails\.sshPort<\/span>/);
+  assert.match(markup, /aria-label="hostDetails\.sshPort"/);
+  assert.doesNotMatch(markup, />SSH on</);
+});
+
 test("selected host credential keeps the remove button visible with a long name", () => {
   const markup = renderConnectionSections();
 

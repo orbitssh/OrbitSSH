@@ -1,3 +1,4 @@
+import { uiLabels } from './ar/uiLabels';
 import { cloudLoginMessages } from './ar/cloudLogin';
 import { serverOperationsMessages } from './ar/serverOperations';
 import { arOrbitMessages } from './ar/orbit';
@@ -23,6 +24,7 @@ const ar: Messages = {
   ...arSystemManagerMessages,
   ...arScriptsMessages,
   ...cloudLoginMessages,
+  ...uiLabels,
 };
 
 export default ar;

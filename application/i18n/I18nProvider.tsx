@@ -1,3 +1,4 @@
+import { selectEnglishCountForm } from './englishCountForms';
 import React, { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { DEFAULT_UI_LOCALE, resolveSupportedLocale } from '../../infrastructure/config/i18n';
 import {
@@ -85,7 +86,7 @@ export const I18nProvider: React.FC<{ locale: string; children: React.ReactNode 
       resolvedLocale,
       t: (key, values) => {
         const msg = resolveMessage(dictionaries, key) ?? key;
-        return interpolate(msg, values);
+        return interpolate(resolvedLocale === 'en' ? selectEnglishCountForm(key, msg, values) : msg, values);
       },
     };
   }, [dictionaries, locale, resolvedLocale]);

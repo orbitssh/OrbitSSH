@@ -753,18 +753,16 @@ export const HostDetailsConnectionSections: React.FC<HostDetailsConnectionSectio
           <div className="flex items-center gap-2">
             <div className="flex-1 min-w-0 h-10 flex items-center gap-2 bg-transparent px-1">
               <Plug size={14} className="text-muted-foreground shrink-0" />
-              <span className="text-sm font-medium text-foreground">SSH on</span>
+              <span className="text-sm font-medium text-foreground">{t("hostDetails.sshPort")}</span>
               <div className="ml-auto w-1/2 min-w-0 flex items-center gap-2 justify-end">
                 <Input
                   type="number"
+                  aria-label={t("hostDetails.sshPort")}
                   value={form.port ?? ""}
                   onChange={(e) => update("port", e.target.value ? Number(e.target.value) : undefined)}
                   placeholder={groupDefaults?.port ? String(groupDefaults.port) : "22"}
                   className="h-8 flex-1 min-w-0 text-center"
                 />
-                <span className="text-xs text-muted-foreground">
-                  {t("hostDetails.port")}
-                </span>
               </div>
             </div>
           </div>

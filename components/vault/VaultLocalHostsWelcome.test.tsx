@@ -5,7 +5,7 @@ import React, { act } from 'react';
 import { I18nProvider } from '../../application/i18n/I18nProvider';
 import { VaultLocalHostsWelcome } from './VaultLocalHostsWelcome';
 
-test('first-run host card offers direct New Host and Import actions without an account requirement', async () => {
+test('first-run host card offers direct New host and Import actions without an account requirement', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost' });
   const previous = new Map<string, PropertyDescriptor | undefined>();
   const install = (key: string, value: unknown) => {
@@ -33,7 +33,7 @@ test('first-run host card offers direct New Host and Import actions without an a
     await render(false);
     assert.match(document.body.textContent ?? '', /don’t need an OrbitSSH account/);
     const [create, importButton] = Array.from(document.querySelectorAll('button'));
-    assert.equal(create.textContent, 'New Host');
+    assert.equal(create.textContent, 'New host');
     assert.equal(importButton.textContent, 'Import');
     await act(async () => { create.click(); importButton.click(); });
     assert.deepEqual([created, imported], [1, 1]);

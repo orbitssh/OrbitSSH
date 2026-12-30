@@ -12,7 +12,7 @@ test('host list toggle defaults to Ctrl/Cmd+Shift+B and leaves Ctrl/Cmd+B on bro
   const binding = DEFAULT_KEY_BINDINGS.find((entry) => entry.id === 'toggle-host-tree');
 
   assert.equal(binding?.action, 'toggleHostTree');
-  assert.equal(binding?.label, 'Toggle Host List');
+  assert.equal(binding?.label, 'Toggle host list');
   assert.equal(binding?.category, 'app');
   assert.equal(binding?.pc, 'Ctrl + Shift + B');
   assert.equal(binding?.mac, '⌘ + Shift + B');
@@ -63,7 +63,7 @@ test('host list toggle defaults to Ctrl/Cmd+Shift+B and leaves Ctrl/Cmd+B on bro
 });
 
 test('host list shortcut label is localized in English and Chinese', () => {
-  assert.equal(en['settings.shortcuts.binding.toggle-host-tree'], 'Toggle Host List');
+  assert.equal(en['settings.shortcuts.binding.toggle-host-tree'], 'Toggle host list');
   assert.equal(zhCN['settings.shortcuts.binding.toggle-host-tree'], '切换主机列表');
   assert.equal(zhTW['settings.shortcuts.binding.toggle-host-tree'], '切換主機列表');
 });

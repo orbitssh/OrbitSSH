@@ -85,7 +85,7 @@ test('RemoteDesktopToolbar renders live clipboard transfer progress pills for al
   });
   assert.match(staged, /data-testid="rdp-clipboard-transfer-pill"/);
   assert.match(staged, /data-transfer-phase="staged"/);
-  assert.match(staged, /2 file\(s\) · Ctrl\+V/);
+  assert.match(staged, /Files: 2 · Ctrl\+V/);
 
   const transferring = renderToolbar({
     clipboardTransfer: {
@@ -136,7 +136,7 @@ test('RemoteDesktopToolbar renders Ask AI split button, privacy lock badge, and 
   });
 
   const askButton = html.match(/data-testid="remote-desktop-ask-ai-btn"[^>]*>(.*?)<\/button>/)?.[1] ?? '';
-  assert.match(askButton, /^<span>Ai<\/span>/);
+  assert.match(askButton, /^<span>AI<\/span>/);
   assert.doesNotMatch(askButton, /orbitssh|catty|150 25 680 950/i);
   assert.match(html, /data-testid="remote-desktop-ask-ai-menu"/);
   assert.match(html, /AI screen reading blocked/);
@@ -211,7 +211,7 @@ test('RemoteDesktopToolbar disables Keyboard Grab while connecting', () => {
     viewOnly: false,
     keyboardGrabActive: false,
   });
-  assert.match(connectingHtml, /<button[^>]*disabled=""[^>]*aria-label="Keys: Local"/);
+  assert.match(connectingHtml, /<button[^>]*disabled=""[^>]*aria-label="Keys: local"/);
 });
 
 test('RemoteDesktopToolbar renders Standard RDP security badge only when not using TLS', () => {

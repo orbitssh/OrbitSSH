@@ -325,7 +325,7 @@ test("NotesManager renders empty state", () => {
   const markup = renderNotes([]);
 
   assert.match(markup, /No notes yet/);
-  assert.match(markup, /New Note/);
+  assert.match(markup, /New note/);
   assert.match(markup, /Import Markdown/);
   assert.doesNotMatch(markup, /data-notes-drop-zone="root"/);
 });

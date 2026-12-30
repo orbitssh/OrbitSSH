@@ -50,12 +50,12 @@ test('Cloud sign-in form requests user verification without automatically openin
       onClose={()=>{calls.push('close');}} onConnect={async (config,guard)=>{ assert.equal(config.token,token);guard.assertActive();guard.commit();calls.push('connect'); }} /></I18nProvider>);
     await type('#orbit-cloud-password',password);await submit();
     assert.deepEqual(calls,['login']);
-    assert.match(dom.document.querySelector('[role=status]')?.textContent ?? '',/Human verification required/);
+    assert.match(dom.document.querySelector('[role=status]')?.textContent ?? '',/Complete the security check/);
     const open=Array.from(dom.document.querySelectorAll('button')).find(x=>x.textContent==='Open verification page');assert.ok(open);
     await dispatchDomEvent(open,new dom.window.MouseEvent('click',{bubbles:true,cancelable:true}));
     await submit();
     assert.deepEqual(calls,['login','open','poll']); // no second password request
-    assert.match(dom.document.querySelector('[role=alert]')?.textContent ?? '',/isn’t complete/);
+    assert.match(dom.document.querySelector('[role=alert]')?.textContent ?? '',/Finish the security check in your browser, then try again/);
     ready=true;await submit();
     assert.deepEqual(calls,['login','open','poll','poll','retry']);
     await type('#orbit-cloud-code',code);await submit();

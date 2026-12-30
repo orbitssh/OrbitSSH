@@ -45,7 +45,7 @@ for (const kind of ["standalone", "companion", "new"] as const) {
       if (kind === "new") {
         await act(async () => {
           const hostname = renderer!.root.findAllByType(Input).find((input) =>
-            input.props.placeholder === "IP or Hostname");
+            input.props.placeholder === "IP address or hostname");
           assert.ok(hostname);
           hostname.props.onChange({ target: { value: host.hostname } });
           const mode = renderer!.root.findAllByType(Select).find((select) => select.props.value === "dynamic");

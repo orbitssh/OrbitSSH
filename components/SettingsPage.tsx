@@ -43,7 +43,7 @@ const LazySettingsPluginsTab = lazy(() => import("./settings/tabs/SettingsPlugin
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
-type AITabErrorBoundaryProps = { children: React.ReactNode };
+type AITabErrorBoundaryProps = { children: React.ReactNode; title: string };
 type AITabErrorBoundaryState = { error: Error | null };
 
 class AITabErrorBoundary extends React.Component<
@@ -59,7 +59,7 @@ class AITabErrorBoundary extends React.Component<
     if (this.state.error) {
       return (
         <div style={{ padding: 32, color: "#f87171", fontFamily: "monospace", whiteSpace: "pre-wrap" }}>
-          <h3 style={{ marginBottom: 8 }}>AI Settings Error</h3>
+          <h3 style={{ marginBottom: 8 }}>{this.props.title}</h3>
           <div>{this.state.error.message}</div>
           <div style={{ marginTop: 8, fontSize: 12, color: "#888" }}>{this.state.error.stack}</div>
         </div>
@@ -83,10 +83,12 @@ const SettingsTabLoading = ({ value }: { value: string }) => (
     </SettingsTabContent>
 );
 
-const SettingsTabLoadError = ({ value, error }: { value: string; error?: Error }) => (
+const SettingsTabLoadError = ({ value, error }: { value: string; error?: Error }) => {
+  const { t } = useI18n();
+  return (
     <SettingsTabContent value={value}>
         <div className="flex min-h-[320px] flex-col items-start justify-center gap-3 text-sm text-muted-foreground">
-            <div className="font-medium text-foreground">This settings tab could not load.</div>
+            <div className="font-medium text-foreground">{t("settings.loadError")}</div>
             {error?.message && (
                 <div className="max-w-md text-xs font-mono text-destructive/90 break-words">
                     {error.message}
@@ -97,11 +99,12 @@ const SettingsTabLoadError = ({ value, error }: { value: string; error?: Error }
                 className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
                 onClick={() => window.location.reload()}
             >
-                Reload
+                {t("terminal.browser.reload")}
             </button>
         </div>
     </SettingsTabContent>
-);
+  );
+};
 
 const SettingsLazyTab = ({ children, value }: { children: React.ReactNode; value: string }) => (
     <LazyLoadBoundary
@@ -219,9 +222,10 @@ const SettingsTerminalTabContainer = React.memo<TerminalTabSettingsProps>(functi
 
 const SettingsAITabContainer: React.FC = () => {
     const aiState = useAISettingsState();
+    const { t } = useI18n();
 
     return (
-        <AITabErrorBoundary>
+        <AITabErrorBoundary title={t("settings.ai.loadError")}>
             <LazySettingsAITab
                 providers={aiState.providers}
                 addProvider={aiState.addProvider}

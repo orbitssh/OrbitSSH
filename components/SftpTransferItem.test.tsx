@@ -101,7 +101,7 @@ test("directory parents show transfer-center done/found progress instead of Wait
   });
 
   assert.match(markup, /65 done · 108202 found/);
-  assert.doesNotMatch(markup, />Waiting\.\.\.</);
+  assert.doesNotMatch(markup, />Waiting…</);
 });
 
 test("scanning directory parents keep scanning label with live discovery counts", () => {

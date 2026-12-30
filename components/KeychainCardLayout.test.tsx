@@ -231,13 +231,13 @@ test("KeychainManager exposes new-key, import-certificate, and new-identity head
     }),
   );
 
-  // Header split "New Key" uses the same secondary chrome as sibling actions
+  // Header split "New key" uses the same secondary chrome as sibling actions
   assert.match(
     markup,
-    /rounded-md shrink-0 bg-foreground\/5 text-foreground[\s\S]*?>New Key<\/button>/,
+    /rounded-md shrink-0 bg-foreground\/5 text-foreground[\s\S]*?>New key<\/button>/,
   );
   assert.match(markup, />Import Certificate<\/button>/);
-  assert.match(markup, />New Identity<\/button>/);
+  assert.match(markup, />New identity<\/button>/);
   assert.doesNotMatch(markup, />KEY<\/button>/);
   assert.doesNotMatch(markup, />CERTIFICATE<\/button>/);
   assert.doesNotMatch(markup, />Identities<\/button>/);

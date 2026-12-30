@@ -86,7 +86,7 @@ test("renders host key confirmation inside the connection dialog", () => {
 
   assert.match(markup, /Confirm this host key/);
   assert.match(markup, /abc123/);
-  assert.match(markup, /Add and continue/);
+  assert.match(markup, /Trust and connect/);
   assert.match(markup, /Host key verification required for 10\.2\.0\.32\./);
   assert.equal(markup.includes("Timeout in"), false);
 });
@@ -152,7 +152,7 @@ test("renders changed host key warning in the same connection dialog", () => {
   assert.match(markup, /new-fingerprint/);
   assert.match(markup, /Saved fingerprint/);
   assert.match(markup, /old-fingerprint/);
-  assert.match(markup, /Update and continue/);
+  assert.match(markup, /Replace saved key and connect/);
 });
 
 test("keeps the second progress segment parked until the first segment finishes", () => {

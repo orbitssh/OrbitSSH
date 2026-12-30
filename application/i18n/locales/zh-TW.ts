@@ -1,3 +1,4 @@
+import { uiLabels } from './zh-TW/uiLabels';
 import { cloudLoginMessages } from './zh-TW/cloudLogin';
 import { serverOperationsMessages } from './zh-TW/serverOperations';
 import { zhTWOrbitMessages } from './zh-TW/orbit';
@@ -23,6 +24,7 @@ const zhTW: Messages = {
   ...zhTwSystemManagerMessages,
   ...zhTWScriptsMessages,
   ...cloudLoginMessages,
+  ...uiLabels,
 };
 
 export default zhTW;

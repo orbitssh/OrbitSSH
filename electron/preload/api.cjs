@@ -1264,6 +1264,13 @@ function createPreloadApi(ctx) {
   setAppIconVariant: async (variant) => {
     return ipcRenderer.invoke("netcatty:setAppIconVariant", variant);
   },
+  // Synchronous, like navigator.languages. The first render can load the right
+  // dictionary without a round trip to main or flashing a different language.
+  getPreferredSystemLanguages: () => {
+    const prefix = "--orbitssh-ui-languages=";
+    const arg = process.argv.find((value) => typeof value === "string" && value.startsWith(prefix));
+    return arg ? arg.slice(prefix.length).split(",").filter(Boolean) : [];
+  },
   setLanguage: async (language) => {
     return ipcRenderer.invoke("netcatty:setLanguage", language);
   },

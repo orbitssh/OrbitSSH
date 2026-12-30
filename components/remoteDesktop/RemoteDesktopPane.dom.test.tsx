@@ -295,7 +295,7 @@ async function mountConnectedVncPane(
 
   const getGrabButton = () => {
     const btn = doc.querySelector<HTMLButtonElement>(
-      'button[aria-label="Keys: Local"], button[aria-label="Keys: Remote"]',
+      'button[aria-label="Keys: local"], button[aria-label="Keys: remote"]',
     );
     assert.ok(btn, 'keyboard grab toolbar button must exist');
     return btn;
@@ -333,10 +333,10 @@ test('RemoteDesktopPane DOM: transient blur suspends grab + releases held inputs
   try {
     const { env, grabCalls, sentFrames, getPaneRoot, getGrabButton } = harness;
 
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
     await dispatchDomEvent(getGrabButton(), new env.window.MouseEvent('click', { bubbles: true }));
     assert.deepEqual(grabCalls, [true]);
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Remote');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: remote');
     assert.equal(getPaneRoot().getAttribute('data-remote-desktop-capture'), 'true');
 
     const canvas = env.document.querySelector('canvas');
@@ -357,13 +357,13 @@ test('RemoteDesktopPane DOM: transient blur suspends grab + releases held inputs
       'releaseAllInputs() must send key-up for held keys on blur',
     );
     assert.equal(getPaneRoot().getAttribute('data-remote-desktop-capture'), null);
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Remote');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: remote');
     assert.deepEqual(grabCalls, [true]);
 
     await dispatchDomEvent(env.window, new env.window.Event('focus'));
     assert.deepEqual(grabCalls, [true, true]);
     assert.equal(getPaneRoot().getAttribute('data-remote-desktop-capture'), 'true');
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Remote');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: remote');
   } finally {
     await harness.cleanup();
   }
@@ -395,7 +395,7 @@ test('Ignore stale failures but return to local mode when the current grab fails
     const setGrab = bridge.setKeyboardGrab;
     bridge.setKeyboardGrab = async () => ({ success: false, active: false });
     await toggle();
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
     assert.equal(getPaneRoot().hasAttribute('data-remote-desktop-capture'), false);
 
     let reject!: () => void;
@@ -405,7 +405,7 @@ test('Ignore stale failures but return to local mode when the current grab fails
     await toggle();
     await toggle();
     await runWithAct(() => reject());
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Remote');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: remote');
     assert.equal(getPaneRoot().getAttribute('data-remote-desktop-capture'), 'true');
   } finally {
     await harness.cleanup();
@@ -442,12 +442,12 @@ test('RemoteDesktopPane DOM: hard resets (hide, minimize, navigation, legacy pay
       await harness.emitGrabChanged({ active: false, reason: 'blur' });
       await harness.emitGrabChanged(payload);
 
-      assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+      assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
       assert.equal(getPaneRoot().getAttribute('data-remote-desktop-capture'), null);
 
       await dispatchDomEvent(env.window, new env.window.Event('focus'));
       assert.deepEqual(grabCalls, [true]);
-      assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+      assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
     } finally {
       await harness.cleanup();
     }
@@ -462,7 +462,7 @@ test('Releasing while blurred preserves local mode regardless of click and focus
     await toggle();
     await harness.emitGrabChanged({ active: false, reason: 'blur' });
     await toggle();
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
     await dispatchDomEvent(env.window, new env.window.Event('focus'));
     assert.deepEqual(grabCalls, [true, false]);
 
@@ -470,7 +470,7 @@ test('Releasing while blurred preserves local mode regardless of click and focus
     await harness.emitGrabChanged({ active: false, reason: 'blur' });
     await dispatchDomEvent(env.window, new env.window.Event('focus'));
     await toggle();
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
     assert.deepEqual(grabCalls, [true, false, true, true, false]);
   } finally {
     await harness.cleanup();
@@ -530,7 +530,7 @@ for (const [reason, release] of Object.entries(releaseScenarios)) {
       const { env, grabCalls, getGrabButton } = harness;
       await dispatchDomEvent(getGrabButton(), new env.window.MouseEvent('click', { bubbles: true }));
       await release(harness);
-      assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+      assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
       assert.deepEqual(grabCalls, [true, false]);
       await dispatchDomEvent(env.window, new env.window.Event('focus'));
       assert.deepEqual(grabCalls, [true, false]);
@@ -540,7 +540,7 @@ for (const [reason, release] of Object.entries(releaseScenarios)) {
   });
 }
 
-test('RemoteDesktopPane DOM: fullscreen locks Escape in Local mode and locks all keys when Keys: Remote is active', async () => {
+test('RemoteDesktopPane DOM: fullscreen locks Escape in Local mode and locks all keys when Keys: remote is active', async () => {
   const harness = await mountConnectedVncPane();
   try {
     const { env, keyboardLockEvents, getGrabButton } = harness;
@@ -565,7 +565,7 @@ test('RemoteDesktopPane DOM: fullscreen locks Escape in Local mode and locks all
   }
 });
 
-test('RemoteDesktopPane DOM: Keys: Local CJK IME mode stays unaffected across canvas clicks and window blur/focus', async () => {
+test('RemoteDesktopPane DOM: Keys: local CJK IME mode stays unaffected across canvas clicks and window blur/focus', async () => {
   const harness = await mountConnectedVncPane();
   try {
     const { env, grabCalls, getGrabButton } = harness;
@@ -573,19 +573,19 @@ test('RemoteDesktopPane DOM: Keys: Local CJK IME mode stays unaffected across ca
     const imeInput = env.document.querySelector<HTMLTextAreaElement>('textarea[aria-label="VNC keyboard input"]');
     assert.ok(canvas && imeInput, 'VNC canvas and hidden IME textarea must exist');
 
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
     assert.equal(imeInput.readOnly, false);
 
     await dispatchDomEvent(canvas, new env.window.MouseEvent('mousedown', { bubbles: true }));
     await dispatchDomEvent(canvas, new env.window.MouseEvent('click', { bubbles: true }));
     assert.ok(env.document.activeElement === imeInput, 'Clicking the canvas in local mode focuses the IME input');
     assert.deepEqual(grabCalls, []);
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
 
     await harness.emitGrabChanged({ active: false, reason: 'blur' });
     await dispatchDomEvent(env.window, new env.window.Event('focus'));
     assert.deepEqual(grabCalls, []);
-    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: Local');
+    assert.equal(getGrabButton().getAttribute('aria-label'), 'Keys: local');
   } finally {
     await harness.cleanup();
   }

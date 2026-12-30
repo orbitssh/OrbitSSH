@@ -383,7 +383,7 @@ const TrayPanelContent: React.FC = () => {
 
         {activeSession && (
           <div>
-            <div className="px-2 py-1 text-xs text-muted-foreground">Current</div>
+            <div className="px-2 py-1 text-xs text-muted-foreground">{t("tray.currentSession")}</div>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button

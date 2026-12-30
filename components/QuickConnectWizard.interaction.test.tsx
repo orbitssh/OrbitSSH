@@ -152,7 +152,7 @@ test("the portaled credential picker retains the wizard and selected identity", 
     assert.equal(f.input('[role="combobox"]').value, "Production identity");
     assert.equal(f.input('input[type="number"]').value, "2222");
     await f.outsideClick();
-    await f.click(f.button("Connect with preset"));
+    await f.click(f.button("Connect with this identity"));
     assert.equal(f.connected.length, 1);
     assert.equal(f.connected[0].identityId, "identity-alice");
     assert.equal(f.connected[0].username, "alice");

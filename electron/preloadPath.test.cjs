@@ -36,3 +36,13 @@ test("resolvePreloadWebPreferences enables sandbox for bundled preload and passe
   assert.equal(sourcePrefs.sandbox, false);
   assert.deepEqual(sourcePrefs.additionalArguments, [`--netcatty-os-release=${os.release()}`]);
 });
+
+test("trusted windows receive language preferences in OS order without exposing invalid arguments", () => {
+  const { additionalArguments } = resolvePreloadWebPreferences("preload.bundle.cjs", [
+    "zh_HK.UTF-8", "ru-RU", "ru-RU", "--unrelated", "es,ar", "en-US", "C", null,
+  ]);
+  assert.deepEqual(additionalArguments, [
+    `--netcatty-os-release=${os.release()}`,
+    "--orbitssh-ui-languages=zh-HK,ru-RU,en-US",
+  ]);
+});

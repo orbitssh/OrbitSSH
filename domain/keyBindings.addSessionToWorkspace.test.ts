@@ -18,7 +18,7 @@ test('add-session-to-workspace defaults to Cmd+N on macOS and Ctrl+N on PC witho
   const binding = DEFAULT_KEY_BINDINGS.find((entry) => entry.id === 'add-session-to-workspace');
   assert.ok(binding, 'add-session-to-workspace must exist in DEFAULT_KEY_BINDINGS');
   assert.equal(binding.action, 'addSessionToWorkspace');
-  assert.equal(binding.label, 'Add Session to Workspace');
+  assert.equal(binding.label, 'Add session to workspace');
   assert.equal(binding.category, 'app');
   assert.equal(binding.mac, '⌘ + N');
   assert.equal(binding.pc, 'Ctrl + N');

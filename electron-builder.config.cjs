@@ -40,7 +40,7 @@ module.exports = {
             schemes: ['jms']
         }
     ],
-    electronLanguages: ['en', 'en-US', 'zh_CN', 'zh-CN', 'zh_TW', 'zh-TW', 'ru'],
+    electronLanguages: ['en', 'en-US', 'zh_CN', 'zh-CN', 'zh_TW', 'zh-TW', 'ru', 'es', 'es-419', 'ar'],
     // Give the macOS build a unique Mach-O LC_UUID before signing, so macOS
     // Local Network privacy treats Netcatty distinctly from every other
     // Electron app (which all share Electron's prebuilt LC_UUID) — see #1040
@@ -414,6 +414,10 @@ module.exports = {
         artifactName: '${productName}-${version}-portable-${os}-${arch}.${ext}',
     },
     nsis: {
+        // NSIS matches the Windows UI language from its bundled translations;
+        // English is first (and the fallback). Do not prompt on every install.
+        multiLanguageInstaller: true,
+        displayLanguageSelector: false,
         include: 'build/installer.nsh',
         oneClick: false,
         perMachine: false,

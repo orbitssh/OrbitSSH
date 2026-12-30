@@ -5,7 +5,7 @@
 !macro customHeader
   !ifndef BUILD_UNINSTALLER
     !ifdef LANG_ENGLISH
-      LangString CREATE_DESKTOP_SHORTCUT_TEXT ${LANG_ENGLISH} "Create &desktop shortcut"
+      LangString CREATE_DESKTOP_SHORTCUT_TEXT ${LANG_ENGLISH} "Create a &desktop shortcut"
     !endif
     !ifdef LANG_SIMPCHINESE
       LangString CREATE_DESKTOP_SHORTCUT_TEXT ${LANG_SIMPCHINESE} "创建桌面快捷方式(&D)"

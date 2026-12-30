@@ -134,8 +134,8 @@ test('WorkspaceTopTab context menu invokes onRequestAddToWorkspace for the works
     publishTerminalSettingsSnapshot({ ...previousSettings, hotkeyScheme: 'mac', keyBindings: DEFAULT_KEY_BINDINGS });
     await openTabMenu();
     const addMenuItem = Array.from(window.document.querySelectorAll('[role="menuitem"]'))
-      .find((item): item is HTMLElement => (item as Element).textContent?.includes('Add Session to Workspace') ?? false);
-    assert.ok(addMenuItem, 'Add Session to Workspace menu item should render');
+      .find((item): item is HTMLElement => (item as Element).textContent?.includes('Add session to workspace') ?? false);
+    assert.ok(addMenuItem, 'Add session to workspace menu item should render');
     assert.equal(addMenuItem.querySelector('span'), null, 'inactive workspace');
     await act(async () => {
       activeTabStore.setActiveTabId(workspace.id);
@@ -164,7 +164,7 @@ test('WorkspaceTopTab context menu invokes onRequestAddToWorkspace for the works
 
     await openTabMenu();
     const absentItem = Array.from(window.document.querySelectorAll('[role="menuitem"]'))
-      .find((item) => (item as Element).textContent?.includes('Add Session to Workspace'));
+      .find((item) => (item as Element).textContent?.includes('Add session to workspace'));
     assert.equal(absentItem, undefined, 'menu item should be omitted when callback is absent');
 
     const topTabsSource = readFileSync(new URL('../TopTabs.tsx', import.meta.url), 'utf8');

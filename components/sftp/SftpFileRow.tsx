@@ -2,6 +2,7 @@
  * SFTP File row component for file list
  */
 
+import { useI18n } from '../../application/i18n/I18nProvider';
 import { Folder, Link } from 'lucide-react';
 import React, { memo, useCallback } from 'react';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip';
@@ -49,6 +50,7 @@ const SftpFileRowInner: React.FC<SftpFileRowProps> = ({
     onDrop,
     density = "comfortable",
 }) => {
+    const { t } = useI18n();
     const isParentDir = entry.name === '..';
     // A symlink pointing to a directory behaves like a directory (navigable, accepts drops)
     const isNavDir = isNavigableDirectory(entry);
@@ -132,7 +134,7 @@ const SftpFileRowInner: React.FC<SftpFileRowProps> = ({
                             )}
                         >
                             {entry.name}
-                            {entry.type === 'symlink' && <span className="sr-only"> (symbolic link)</span>}
+                            {entry.type === 'symlink' && <span className="sr-only"> ({t('sftp.kind.link')})</span>}
                         </span>
                     </TooltipTrigger>
                     <TooltipContent>{entry.name}</TooltipContent>
@@ -148,7 +150,7 @@ const SftpFileRowInner: React.FC<SftpFileRowProps> = ({
             )}
             {visibleColumns.type && (
                 <span className={cn("text-xs truncate capitalize text-right", isSelectionVisible ? "text-accent-foreground/85" : "text-muted-foreground")}>
-                    {isSymlinkToDirectory ? 'link → folder' : entry.type === 'directory' ? 'folder' : entry.type === 'symlink' ? 'link' : entry.name.split('.').pop()?.toLowerCase() || 'file'}
+                    {isSymlinkToDirectory ? t('sftp.kind.folderLink') : entry.type === 'directory' ? t('sftp.kind.folder') : entry.type === 'symlink' ? t('sftp.kind.link') : entry.name.split('.').pop()?.toLowerCase() || t('sftp.kind.file')}
                 </span>
             )}
             {visibleColumns.owner && (

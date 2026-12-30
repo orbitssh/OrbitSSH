@@ -50,7 +50,7 @@ async function setup(t: TestContext, label: string) {
 }
 
 test("the tab modifier editor saves left Alt on release without requiring a digit", async (t) => {
-  const { updates, key } = await setup(t, "Switch to Tab [1...9]");
+  const { updates, key } = await setup(t, "Switch to tab 1–9");
   await key("keydown", { key: "Alt", code: "AltLeft", altKey: true });
   assert.deepEqual(updates, []);
   await key("keyup", { key: "Alt", code: "AltLeft" });
@@ -58,7 +58,7 @@ test("the tab modifier editor saves left Alt on release without requiring a digi
 });
 
 test("the modifier editor waits for the full modifier chord to be released", async (t) => {
-  const { updates, key } = await setup(t, "Switch to Tab [1...9]");
+  const { updates, key } = await setup(t, "Switch to tab 1–9");
   await key("keydown", { key: "Control", ctrlKey: true });
   await key("keydown", { key: "Alt", ctrlKey: true, altKey: true });
   await key("keyup", { key: "Alt", ctrlKey: true });
@@ -68,7 +68,7 @@ test("the modifier editor waits for the full modifier chord to be released", asy
 });
 
 test("ordinary shortcuts still require a non-modifier key", async (t) => {
-  const { updates, key } = await setup(t, "Next Tab");
+  const { updates, key } = await setup(t, "Next tab");
   await key("keydown", { key: "Alt", altKey: true });
   await key("keyup", { key: "Alt" });
   assert.deepEqual(updates, []);
@@ -77,7 +77,7 @@ test("ordinary shortcuts still require a non-modifier key", async (t) => {
 });
 
 test("Escape cancels an unfinished modifier recording", async (t) => {
-  const { updates, key, button } = await setup(t, "Switch to Tab [1...9]");
+  const { updates, key, button } = await setup(t, "Switch to tab 1–9");
   await key("keydown", { key: "Alt", altKey: true });
   await key("keydown", { key: "Escape", altKey: true });
   await key("keyup", { key: "Alt" });

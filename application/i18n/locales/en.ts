@@ -1,3 +1,4 @@
+import { uiLabels } from './en/uiLabels';
 import { cloudLoginMessages } from './en/cloudLogin';
 import { serverOperationsMessages } from './en/serverOperations';
 import { enMonitorMessages } from './en/monitor';
@@ -21,6 +22,7 @@ const en: Messages = {
   ...enSystemManagerMessages,
   ...enScriptsMessages,
   ...cloudLoginMessages,
+  ...uiLabels,
 };
 
 export default en;

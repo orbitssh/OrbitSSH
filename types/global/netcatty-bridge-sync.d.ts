@@ -51,6 +51,7 @@ declare global {
     setWindowOpacity?(opacity: number): Promise<boolean>;
     setWindowBackgroundBlur?(enabled: boolean): Promise<boolean>;
     setAppIconVariant?(variant: import('../../domain/appIconVariant').AppIconVariant): Promise<boolean>;
+    getPreferredSystemLanguages?(): string[];
     setLanguage?(language: string): Promise<boolean>;
     // Window controls for custom title bar (Windows/Linux)
     windowMinimize?(): Promise<void>;

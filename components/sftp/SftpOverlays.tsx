@@ -1,4 +1,5 @@
 import React, { lazy, Suspense } from "react";
+import { useI18n } from "../../application/i18n/I18nProvider";
 import type { Host, SftpFileEntry } from "../../types";
 import type { FileOpenerType, SystemAppInfo } from "../../lib/sftpFileUtils";
 import type { useSftpState } from "../../application/state/useSftpState";
@@ -22,45 +23,51 @@ const TextEditorModalLoading: React.FC<{
   open: boolean;
   fileName: string;
   onClose: () => void;
-}> = ({ open, fileName, onClose }) => (
-  <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-    <DialogContent className="max-w-5xl h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
-      <DialogTitle className="sr-only">{fileName || "Text editor"}</DialogTitle>
-      <div className="netcatty-lazy-fade-in h-full min-h-0" aria-hidden="true" />
-    </DialogContent>
-  </Dialog>
-);
+}> = ({ open, fileName, onClose }) => {
+  const { t } = useI18n();
+  return (
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+      <DialogContent className="max-w-5xl h-[85vh] flex flex-col p-0 gap-0 overflow-hidden">
+        <DialogTitle className="sr-only">{fileName || t("sftp.editor.name")}</DialogTitle>
+        <div className="netcatty-lazy-fade-in h-full min-h-0" aria-hidden="true" />
+      </DialogContent>
+    </Dialog>
+  );
+};
 
 const TextEditorModalUnavailable: React.FC<{
   open: boolean;
   fileName: string;
   onClose: () => void;
-}> = ({ open, fileName, onClose }) => (
-  <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
-    <DialogContent className="max-w-md">
-      <DialogTitle>Text editor could not load.</DialogTitle>
-      <div className="text-sm text-muted-foreground">
-        {fileName ? `${fileName} cannot be opened until the editor reloads.` : "The editor needs to reload before it can open this file."}
-      </div>
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
-          onClick={onClose}
-        >
-          Close
-        </button>
-        <button
-          type="button"
-          className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          onClick={() => window.location.reload()}
-        >
-          Reload
-        </button>
-      </div>
-    </DialogContent>
-  </Dialog>
-);
+}> = ({ open, fileName, onClose }) => {
+  const { t } = useI18n();
+  return (
+    <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogTitle>{t("sftp.editor.unavailable")}</DialogTitle>
+        <div className="text-sm text-muted-foreground">
+          {fileName ? t("sftp.editor.reloadFile", { name: fileName }) : t("sftp.editor.reloadHint")}
+        </div>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-md border border-border px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-muted"
+            onClick={onClose}
+          >
+            {t("common.close")}
+          </button>
+          <button
+            type="button"
+            className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+            onClick={() => window.location.reload()}
+          >
+            {t("terminal.browser.reload")}
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};
 
 interface SftpOverlaysProps {
   hosts: Host[];
@@ -149,6 +156,7 @@ export const SftpOverlays: React.FC<SftpOverlaysProps> = React.memo(({
   onPopOut,
   onRequestTerminalFocus,
 }) => {
+  const { t } = useI18n();
   const textEditorFileName = textEditorTarget?.file.name || "";
   const closeTextEditor = () => {
     setShowTextEditor(false);
@@ -208,7 +216,7 @@ export const SftpOverlays: React.FC<SftpOverlaysProps> = React.memo(({
         }}
       >
         <DialogContent className="max-w-lg" hideCloseButton>
-          <DialogTitle className="sr-only">Confirm host key</DialogTitle>
+          <DialogTitle className="sr-only">{t("terminal.hostKey.unknownTitle")}</DialogTitle>
           {sftp.hostKeyVerification && (
             <TerminalHostKeyVerification
               hostKeyInfo={sftp.hostKeyVerification.hostKeyInfo}

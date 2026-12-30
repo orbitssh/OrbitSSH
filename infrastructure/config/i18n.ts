@@ -65,6 +65,13 @@ export const resolveSupportedLocale = (locale: string): string => {
 export function getSystemLocales(
   nav?: Partial<Pick<Navigator, 'languages' | 'language'>> | null,
 ): readonly string[] {
+  // Electron/Chromium's display language and the OS preference list can
+  // differ. Use the native list when available; never infer language from
+  // the device's region. A browser or older preload still uses navigator.
+  if (arguments.length === 0 && typeof window !== 'undefined') {
+    const preferred = window.netcatty?.getPreferredSystemLanguages?.();
+    if (Array.isArray(preferred) && preferred.length) return preferred;
+  }
   const source = arguments.length === 0
     ? (typeof navigator !== 'undefined' ? navigator : undefined)
     : nav;

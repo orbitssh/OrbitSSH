@@ -570,7 +570,7 @@ test("HostDetailsPanel shows color and icon controls in the connection settings"
   assert.match(markup, /Generic Linux/);
   assert.match(markup, /Icon color/);
   assert.match(markup, /Blue/);
-  assert.match(markup, /IP or Hostname/);
+  assert.match(markup, /IP address or hostname/);
 });
 
 test("HostDetailsPanel keeps empty notes collapsed below connection settings", () => {
@@ -581,9 +581,9 @@ test("HostDetailsPanel keeps empty notes collapsed below connection settings", (
   });
 
   assert.match(markup, /aria-label="Show notes editor"/);
-  assert.doesNotMatch(markup, /placeholder="Hardware, project, customer, region, role\.\.\."/);
+  assert.doesNotMatch(markup, /placeholder="Hardware, project, customer, region, role…"/);
   assert.ok(
-    markup.indexOf("IP or Hostname") < markup.indexOf("Notes"),
+    markup.indexOf("IP address or hostname") < markup.indexOf("Notes"),
     "expected notes to render after connection settings",
   );
 });
@@ -597,9 +597,9 @@ test("HostDetailsPanel expands notes when the host already has notes", () => {
 
   assert.match(markup, /aria-label="Hide notes editor"/);
   assert.match(markup, /Runs nightly backups/);
-  assert.match(markup, /placeholder="Hardware, project, customer, region, role\.\.\."/);
+  assert.match(markup, /placeholder="Hardware, project, customer, region, role…"/);
   assert.ok(
-    markup.indexOf("IP or Hostname") < markup.indexOf("Notes"),
+    markup.indexOf("IP address or hostname") < markup.indexOf("Notes"),
     "expected notes to render after connection settings",
   );
 });

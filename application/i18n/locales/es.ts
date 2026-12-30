@@ -1,3 +1,4 @@
+import { uiLabels } from './es/uiLabels';
 import { cloudLoginMessages } from './es/cloudLogin';
 import { serverOperationsMessages } from './es/serverOperations';
 import { esOrbitMessages } from './es/orbit';
@@ -23,6 +24,7 @@ const es: Messages = {
   ...esSystemManagerMessages,
   ...esScriptsMessages,
   ...cloudLoginMessages,
+  ...uiLabels,
 };
 
 export default es;

@@ -56,7 +56,7 @@ test("quick connect shows saved identities as credential presets", () => {
     </I18nProvider>,
   );
 
-  assert.match(markup, /Credential preset/);
+  assert.match(markup, /Saved identity/);
   assert.match(markup, /Choose a saved identity/);
 });
 
@@ -110,7 +110,7 @@ test("quick connect credential section title matches protocol section title styl
   );
 
   assert.match(markup, /text-sm font-medium[^>]*>Choose protocol</);
-  assert.match(markup, /text-sm font-medium[^>]*>Credential preset</);
+  assert.match(markup, /text-sm font-medium[^>]*>Saved identity</);
 });
 
 test("quick connect gives the selected protocol option high-contrast active styling distinct from idle options", () => {

@@ -820,3 +820,15 @@ test("merged electron-builder config never falls back to **/* and excludes repo 
   assert.equal(filters.linux("dist/icons/variants/macos/icon.png"), false);
 });
 
+
+test("desktop installers retain English fallback and all application languages", () => {
+  const { LangConfigurator } = require("app-builder-lib/out/targets/nsis/nsisLang");
+  const installer = new LangConfigurator(config.nsis);
+  assert.equal(installer.isMultiLang, true);
+  assert.equal(config.nsis.displayLanguageSelector, false);
+  assert.equal(installer.langs[0], "en_US");
+  for (const locale of ["en_US", "es_ES", "ru_RU", "zh_CN", "zh_TW", "ar_SA"])
+    assert.ok(installer.langs.includes(locale), locale);
+  for (const locale of ["en-US", "zh-CN", "zh-TW", "es", "ru", "ar"])
+    assert.ok(config.electronLanguages.includes(locale), locale);
+});

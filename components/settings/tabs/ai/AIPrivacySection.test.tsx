@@ -116,7 +116,7 @@ test('busy Apply blocks duplicate submits, edits and Escape', async () => {
     await click('Apply');
     assert.ok([...document.querySelectorAll('[role="dialog"] textarea, [role="dialog"] [role="switch"]')].every((el) => (el as HTMLInputElement).disabled));
     assert.equal(button('Cancel').disabled, true);
-    await act(async () => { button('Applying...').click(); document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+    await act(async () => { button('Applying…').click(); document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     assert.ok(document.querySelector('[role="dialog"]'));
     assert.equal(calls, 1);
     await act(async () => { resolve({ ok: true }); });

@@ -1052,15 +1052,15 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
               onClick={onToggleKeyboardGrab}
               disabled={status !== 'connected' || viewOnly}
               aria-label={keyboardGrabActive
-                ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: Remote')
-                : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: Local')}
+                ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: remote')
+                : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: local')}
             >
               <Keyboard size={13} />
               {!compactLabels && (
                 <span>
                   {keyboardGrabActive
-                    ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: Remote')
-                    : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: Local')}
+                    ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: remote')
+                    : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: local')}
                 </span>
               )}
               {!compactLabels && keyboardGrabActive && <Lock size={10} className="opacity-85" />}
@@ -1069,8 +1069,8 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
           <TooltipContent side="bottom" className="max-w-[260px] text-xs">
             <div className="font-medium mb-0.5">
               {keyboardGrabActive
-                ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: Remote')
-                : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: Local')}
+                ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: remote')
+                : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: local')}
             </div>
             {keyboardGrabActive
               ? tr(
@@ -1482,7 +1482,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                     {tr(
                       t,
                       'remoteDesktop.clipboard.stagedPill',
-                      '{count} file(s) · Ctrl+V',
+                      'Files: {count} · Ctrl+V',
                       { count: clipboardTransfer.fileCount },
                     )}
                   </span>
@@ -2043,7 +2043,7 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                   onClick={onAskAiFull ?? onOpenAiChat}
                   aria-label={tr(t, 'ai.vision.askAi', 'Ask AI')}
                 >
-                  <span>Ai</span>
+                  <span>AI</span>
                   {aiReadBlocked && (
                     <ShieldOff size={11} className="text-amber-500" aria-label={tr(t, 'ai.vision.privacyLockOn', 'AI screen reading blocked')} />
                   )}
@@ -2232,11 +2232,11 @@ export const RemoteDesktopToolbar: React.FC<RemoteDesktopToolbarProps> = React.m
                 <span className="inline-flex items-center gap-2 font-medium">
                   <Keyboard size={13} className="text-muted-foreground" />
                   {keyboardGrabActive
-                    ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: Remote')
-                    : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: Local')}
+                    ? tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: remote')
+                    : tr(t, 'remoteDesktop.toolbar.keysLocal', 'Keys: local')}
                 </span>
                 <Switch
-                  aria-label={tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: Remote')}
+                  aria-label={tr(t, 'remoteDesktop.toolbar.keysRemote', 'Keys: remote')}
                   checked={keyboardGrabActive}
                   disabled={status !== 'connected' || viewOnly}
                   onCheckedChange={onToggleKeyboardGrab}
