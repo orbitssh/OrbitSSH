@@ -5,6 +5,7 @@ import {
   clearProviderModelCatalogCache,
   fetchProviderModelCatalog,
   providerModelCacheKey,
+  readCachedProviderModelCatalog,
   resolveProviderDiscoveryBaseURL,
   seedProviderModelCatalog,
 } from './cattyProviderModels';
@@ -171,4 +172,46 @@ test('fetchProviderModelCatalog appends /v1 when listing Ollama Cloud from a bar
   assert.deepEqual(requested, ['https://ollama.com/v1/models']);
   assert.equal(catalog.fetched, true);
   assert.ok(catalog.models.some((model) => model.id === 'deepseek-v4-flash:0731'));
+});
+
+const catalogBridge = {
+  aiFetch: async () => ({ ok: true, data: JSON.stringify({ data: [{ id: 'fixture-model' }] }) }),
+};
+
+test('catalog expiry drops an idle entry without waiting for another lookup', async (t) => {
+  clearProviderModelCatalogCache();
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  try {
+    await fetchProviderModelCatalog(provider, catalogBridge);
+    assert.ok(readCachedProviderModelCatalog(provider));
+    t.mock.timers.tick(300000);
+    // Moving time back must not resurrect a physically expired array.
+    t.mock.timers.setTime(1000);
+    assert.equal(readCachedProviderModelCatalog(provider), null);
+  } finally {
+    clearProviderModelCatalogCache();
+  }
+});
+
+test('catalog bounds provider history, refreshes recent entries and handles removal', async () => {
+  clearProviderModelCatalogCache();
+  const config = (n: number) => ({ ...provider, id: 'fixture-' + n });
+  try {
+    for (let n = 0; n < 32; n++) await fetchProviderModelCatalog(config(n), catalogBridge);
+    assert.ok(readCachedProviderModelCatalog(config(0)));
+    await fetchProviderModelCatalog(config(32), catalogBridge);
+    assert.equal(readCachedProviderModelCatalog(config(1)), null);
+    assert.ok(readCachedProviderModelCatalog(config(0)));
+    const pending = fetchProviderModelCatalog(config(33), catalogBridge);
+    const other = fetchProviderModelCatalog(config(34), catalogBridge);
+    clearProviderModelCatalogCache(config(33).id);
+    await Promise.all([pending, other]);
+    assert.ok(readCachedProviderModelCatalog(config(34)));
+    assert.equal(readCachedProviderModelCatalog(config(33)), null);
+    clearProviderModelCatalogCache(config(0).id);
+    assert.equal(readCachedProviderModelCatalog(config(0)), null);
+    assert.ok(readCachedProviderModelCatalog(config(32)));
+  } finally {
+    clearProviderModelCatalogCache();
+  }
 });

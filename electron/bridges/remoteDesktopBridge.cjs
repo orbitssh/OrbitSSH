@@ -1,5 +1,7 @@
 "use strict";
 
+const { createRdpDocumentTracker } = require("./rdpDocumentLifetime.cjs");
+
 const childProcess = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -2177,7 +2179,7 @@ function registerMainOsHandlers(ipcMain, options = {}) {
   } = options;
 
   const activeClipboardWriteStreams = new Map();
-  const trackedClipboardSenders = new WeakSet();
+  let shuttingDown = false;
   const ephemeralSystemTunnels = new Map();
   const stopEphemeralSystemTunnel = async (tunnelId) => {
     const entry = ephemeralSystemTunnels.get(tunnelId);
@@ -2397,18 +2399,13 @@ function registerMainOsHandlers(ipcMain, options = {}) {
     try { await fsImpl.promises.unlink(entry.tempPath); } catch { /* ignore */ }
   };
 
-  const trackClipboardSender = (sender) => {
-    if (!sender || typeof sender.once !== "function" || trackedClipboardSenders.has(sender)) return;
-    trackedClipboardSenders.add(sender);
-    const webContentsId = sender.id;
-    sender.once("destroyed", () => {
-      for (const [streamId, entry] of [...activeClipboardWriteStreams]) {
-        if (entry.webContentsId === webContentsId) {
-          void abortClipboardStreamEntry(streamId, entry);
-        }
+  const trackClipboardSender = createRdpDocumentTracker((webContentsId) => {
+    for (const [streamId, entry] of activeClipboardWriteStreams) {
+      if (entry.webContentsId === webContentsId) {
+        void abortClipboardStreamEntry(streamId, entry);
       }
-    });
-  };
+    }
+  });
 
   ipcMain.handle("netcatty:remote-desktop:save-clipboard-file", async (event, payload = {}) => {
     const dialog = electronModule?.dialog;
@@ -2463,6 +2460,7 @@ function registerMainOsHandlers(ipcMain, options = {}) {
       return { ok: false, error: "Save dialog is unavailable" };
     }
 
+    const isCurrent = trackClipboardSender(event?.sender);
     const safeFileName = pathImpl.basename(String(payload?.fileName || "clipboard-file"));
     const defaultPath = payload?.defaultDir
       ? pathImpl.join(String(payload.defaultDir), safeFileName)
@@ -2472,18 +2470,17 @@ function registerMainOsHandlers(ipcMain, options = {}) {
       title: "Save Remote Clipboard File",
       defaultPath,
     });
-    if (result.canceled || !result.filePath) {
+    if (result.canceled || !result.filePath || shuttingDown || !isCurrent()) {
       return { ok: false, canceled: true };
     }
 
     if (action === "begin") {
-      trackClipboardSender(event?.sender);
       const streamId = crypto.randomUUID();
       const tempPath = pathImpl.join(pathImpl.dirname(result.filePath), `.orbitssh-clipboard-${streamId}.part`);
       try {
         const handle = await fsImpl.promises.open(tempPath, "wx", 0o600);
         const entry = { handle, tempPath, filePath: result.filePath, bytesWritten: 0, webContentsId: event?.sender?.id ?? null };
-        if (event?.sender?.isDestroyed?.()) {
+        if (shuttingDown || !isCurrent()) {
           await abortClipboardStreamEntry(streamId, entry);
           return { ok: false, error: "Clipboard save window closed" };
         }
@@ -2827,6 +2824,7 @@ function registerMainOsHandlers(ipcMain, options = {}) {
   });
 
   const cleanupMainOsResources = async () => {
+    shuttingDown = true;
     for (const [streamId, entry] of [...activeClipboardWriteStreams]) {
       await abortClipboardStreamEntry(streamId, entry);
     }

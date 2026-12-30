@@ -1499,3 +1499,19 @@ test("createConnectionRef keeps singleChannelSsh and does not idle-park the term
   assert.equal(conn.ended, 1);
   assert.equal(transport.state, "dead");
 });
+
+test("idle-park exceptions retain recent hosts but bound unique endpoint history", () => {
+  resetSshTransportRegistryForTests();
+  try {
+    for (let i = 0; i < 512; i++) markEndpointNoIdlePark("host-" + i);
+    assert.equal(endpointAllowsIdlePark("host-0", "OpenSSH_9.0"), false);
+    markEndpointNoIdlePark("new");
+    assert.equal(endpointAllowsIdlePark("host-1", "OpenSSH_9.0"), true);
+    assert.equal(endpointAllowsIdlePark("host-0", "OpenSSH_9.0"), false);
+    assert.equal(endpointAllowsIdlePark("new", "OpenSSH_9.0"), false);
+    // A known incompatible banner must still skip reuse even if evicted.
+    assert.equal(endpointAllowsIdlePark("host-1", "TERM-SSHD"), false);
+  } finally {
+    resetSshTransportRegistryForTests();
+  }
+});

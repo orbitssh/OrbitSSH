@@ -39,6 +39,7 @@ import {
   normalizeMaxIterations,
   normalizeResponseIdleTimeoutSeconds,
 } from '../../infrastructure/ai/types';
+import { clearProviderModelCatalogCache } from '../../infrastructure/ai/cattyProviderModels';
 import { removeProviderReferences } from './aiProviderCleanup';
 import {
   DEFAULT_AI_SESSION_MESSAGE_CAP,
@@ -218,6 +219,7 @@ export function useSharedAISettingsState(options?: SharedAISettingsStateOptions)
   }, [setProviders]);
 
   const removeProvider = useCallback((id: string) => {
+    clearProviderModelCatalogCache(id);
     setProviders((prev) => prev.filter((provider) => provider.id !== id));
     setActiveProviderIdRaw((prevId) => {
       if (prevId !== id) return prevId;

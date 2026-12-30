@@ -76,6 +76,7 @@ let timerApi = {
 let nowFn = () => Date.now();
 let nextLeaseSeq = 0;
 /** Endpoint keys whose parked transports cannot host a later interactive shell. */
+const MAX_IDLE_PARK_EXCEPTIONS = 512;
 const noIdleParkEndpointKeys = new Set();
 
 function markEndpointNoIdlePark(endpointOrKey) {
@@ -83,7 +84,12 @@ function markEndpointNoIdlePark(endpointOrKey) {
     ? endpointOrKey
     : buildEndpointKey(endpointOrKey);
   if (!key) return false;
+  // Refresh hot exceptions without retaining every host ever visited.
+  noIdleParkEndpointKeys.delete(key);
   noIdleParkEndpointKeys.add(key);
+  if (noIdleParkEndpointKeys.size > MAX_IDLE_PARK_EXCEPTIONS) {
+    noIdleParkEndpointKeys.delete(noIdleParkEndpointKeys.values().next().value);
+  }
   return true;
 }
 
@@ -92,7 +98,10 @@ function endpointAllowsIdlePark(endpointOrKey, remoteSshVersion) {
   const key = typeof endpointOrKey === "string"
     ? endpointOrKey
     : buildEndpointKey(endpointOrKey);
-  if (key && noIdleParkEndpointKeys.has(key)) return false;
+  if (key && noIdleParkEndpointKeys.has(key)) {
+    markEndpointNoIdlePark(key);
+    return false;
+  }
   return true;
 }
 
@@ -100,7 +109,7 @@ function applyIdleParkPolicy(transport, remoteSshVersion) {
   if (!transport) return false;
   if (transport.endpoint?.singleChannelSsh) {
     transport.allowIdlePark = false;
-    if (transport.endpointKey) noIdleParkEndpointKeys.add(transport.endpointKey);
+    if (transport.endpointKey) markEndpointNoIdlePark(transport.endpointKey);
     return false;
   }
   const remoteVer = remoteSshVersion
@@ -108,7 +117,7 @@ function applyIdleParkPolicy(transport, remoteSshVersion) {
   const allowed = endpointAllowsIdlePark(transport.endpointKey || transport.endpoint, remoteVer);
   transport.allowIdlePark = allowed;
   if (!allowed && transport.endpointKey) {
-    noIdleParkEndpointKeys.add(transport.endpointKey);
+    markEndpointNoIdlePark(transport.endpointKey);
   }
   return allowed;
 }
@@ -993,7 +1002,7 @@ function createTransport({
     _poolOnConnectionError: null,
   };
   if (transport.allowIdlePark === false && transport.endpointKey) {
-    noIdleParkEndpointKeys.add(transport.endpointKey);
+    markEndpointNoIdlePark(transport.endpointKey);
   }
 
   transportsById.set(transport.id, transport);

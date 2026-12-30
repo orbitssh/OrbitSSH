@@ -17,7 +17,36 @@ export interface ProviderModelCatalog {
   error?: string;
 }
 
-const catalogCache = new Map<string, { models: ComposerPickerModel[]; expiresAt: number }>();
+const MAX_CATALOGS = 32;
+const catalogCache = new Map<string, { key: string; models: ComposerPickerModel[]; expiresAt: number }>();
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+const pendingCatalogs = new Map<string, symbol>();
+
+function remember<T>(cache: Map<string, T>, id: string, value: T) {
+  cache.delete(id);
+  cache.set(id, value);
+  if (cache.size > MAX_CATALOGS) {
+    const oldest = cache.keys().next();
+    if (!oldest.done) cache.delete(oldest.value);
+  }
+}
+
+// One timer for the whole cache. No closure captures a model array.
+function scheduleExpiry() {
+  clearTimeout(expiryTimer);
+  expiryTimer = undefined;
+  const now = Date.now();
+  let next = Infinity;
+  for (const [id, entry] of catalogCache) {
+    if (entry.expiresAt <= now) catalogCache.delete(id);
+    else next = Math.min(next, entry.expiresAt);
+  }
+  if (next !== Infinity) {
+    expiryTimer = setTimeout(scheduleExpiry, next - now);
+    if (typeof expiryTimer === 'object') expiryTimer.unref?.();
+  }
+}
+
 const catalogListeners = new Set<() => void>();
 export function subscribeProviderCatalog(listener: () => void) {
   catalogListeners.add(listener);
@@ -40,8 +69,14 @@ function credentialFingerprint(value: string | undefined): string {
 export function readCachedProviderModelCatalog(
   provider: ProviderConfig,
 ): ComposerPickerModel[] | null {
-  const cached = catalogCache.get(providerModelCacheKey(provider));
-  if (!cached || cached.expiresAt <= Date.now()) return null;
+  const cached = catalogCache.get(provider.id);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    scheduleExpiry();
+    return null;
+  }
+  if (cached.key !== providerModelCacheKey(provider)) return null;
+  remember(catalogCache, provider.id, cached);
   return cached.models;
 }
 
@@ -70,8 +105,13 @@ export function seedProviderModelCatalog(provider: ProviderConfig): ProviderMode
   };
 }
 
-export function clearProviderModelCatalogCache(): void {
-  catalogCache.clear();
+export function clearProviderModelCatalogCache(id?: string): void {
+  // Do not let an in-flight fetch repopulate a removed provider.
+  for (const cache of [catalogCache, pendingCatalogs]) {
+    if (id === undefined) cache.clear();
+    else cache.delete(id);
+  }
+  scheduleExpiry();
   catalogListeners.forEach(notify => notify());
 }
 
@@ -136,10 +176,10 @@ export async function fetchProviderModelCatalog(
 ): Promise<ProviderModelCatalog> {
   const seed = seedProviderModelCatalog(provider);
   const cacheKey = providerModelCacheKey(provider);
-  const cached = catalogCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
+  const cached = readCachedProviderModelCatalog(provider);
+  if (cached) {
     return {
-      models: mergeComposerModels(seed.models, cached.models),
+      models: mergeComposerModels(seed.models, cached),
       fetched: true,
     };
   }
@@ -151,6 +191,9 @@ export async function fetchProviderModelCatalog(
     return seed;
   }
 
+  const id = provider.id;
+  const request = Symbol();
+  remember(pendingCatalogs, id, request);
   try {
     const apiKey = await decryptField(provider.apiKey);
     if (provider.providerId !== 'ollama' && !apiKey) {
@@ -169,8 +212,11 @@ export async function fetchProviderModelCatalog(
     const list = await fetchDiscoveredModels(bridge.aiFetch, url, headers, style, provider.skipTLSVerify);
     const fetched = list.map(model => ({ ...model, name: model.name || model.id }))
       .sort((a, b) => a.name.localeCompare(b.name));
-    catalogCache.set(cacheKey, { models: fetched, expiresAt: Date.now() + CATALOG_TTL_MS });
-    catalogListeners.forEach(notify => notify());
+    if (pendingCatalogs.get(id) === request) {
+      remember(catalogCache, id, { key: cacheKey, models: fetched, expiresAt: Date.now() + CATALOG_TTL_MS });
+      scheduleExpiry();
+      catalogListeners.forEach(notify => notify());
+    }
     return {
       models: mergeComposerModels(seed.models, fetched),
       fetched: true,
@@ -180,5 +226,7 @@ export async function fetchProviderModelCatalog(
       ...seed,
       error: error instanceof Error ? error.message : 'Failed to fetch models',
     };
+  } finally {
+    if (pendingCatalogs.get(id) === request) pendingCatalogs.delete(id);
   }
 }

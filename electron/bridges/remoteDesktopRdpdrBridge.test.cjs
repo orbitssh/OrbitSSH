@@ -840,3 +840,37 @@ describe("remoteDesktopRdpdrBridge full IRP operations, handle limits, and IPC",
     }
   });
 });
+
+it("drops old drive sessions on document changes but preserves other owners and reconnects", async () => {
+  const sb = createTempSandbox();
+  const handlers = new Map();
+  const { bridge, cleanupAll } = registerRdpdrHandlers({ handle: (key, fn) => handlers.set(key, fn) });
+  const sender = Object.assign(new EventEmitter(), { id: 7 });
+  const other = Object.assign(new EventEmitter(), { id: 8 });
+  const register = (sessionId, owner = sender) =>
+    handlers.get("netcatty:remote-desktop:rdpdr:register-drives")({ sender: owner }, {
+      sessionId, drives: [{ deviceId: 1, path: sb.driveRoot }],
+    });
+  try {
+    await register("a");
+    await register("b");
+    await register("other", other);
+    sender.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+    sender.emit("did-start-navigation", {}, "url", true, true);
+    assert.equal(bridge.getSessionDriveCount("a"), 1);
+    sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    assert.equal(bridge.getSessionDriveCount("a"), 0);
+    assert.equal(bridge.getSessionDriveCount("b"), 0);
+    await register("b");
+    assert.equal(bridge.getSessionDriveCount("b"), 1);
+    assert.equal(sender.listenerCount("did-start-navigation"), 1);
+    sender.emit("render-process-gone");
+    assert.equal(bridge.getSessionDriveCount("b"), 0);
+    assert.equal(bridge.getSessionDriveCount("other"), 1);
+    sender.emit("destroyed");
+    assert.equal(sender.listenerCount("did-start-navigation"), 0);
+  } finally {
+    await cleanupAll();
+    sb.cleanup();
+  }
+});

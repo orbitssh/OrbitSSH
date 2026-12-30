@@ -1,5 +1,7 @@
 "use strict";
 
+const { createRdpDocumentTracker } = require("./rdpDocumentLifetime.cjs");
+
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -571,6 +573,7 @@ function createRemoteDesktopRdpdrBridge(options = {}) {
       }
     }
 
+    if (state.closed) return { ok: false, error: "Session closed", registered: [], rejected };
     return { ok: true, registered, rejected };
   }
 
@@ -601,9 +604,8 @@ function createRemoteDesktopRdpdrBridge(options = {}) {
     const set = ownerSessions.get(webContentsId);
     if (!set || set.size === 0) return { cleaned: 0 };
     const sessionIds = [...set];
-    for (const sid of sessionIds) {
-      await cleanupSession(sid);
-    }
+    // Detach every old session before a replacement document can reuse an id.
+    await Promise.all(sessionIds.map(cleanupSession));
     return { cleaned: sessionIds.length };
   }
 
@@ -1575,16 +1577,9 @@ function registerRdpdrHandlers(ipcMain, options = {}) {
   } = options;
 
   const bridge = createRemoteDesktopRdpdrBridge({ fsImpl, pathImpl, maxOpenHandles });
-  const trackedSenders = new WeakSet();
-
-  const trackSenderLifecycle = (sender) => {
-    if (!sender || !Number.isSafeInteger(sender.id) || trackedSenders.has(sender)) return;
-    trackedSenders.add(sender);
-    const webContentsId = sender.id;
-    sender.once?.("destroyed", () => {
-      void bridge.cleanupOwnerSessions(webContentsId).catch(() => {});
-    });
-  };
+  const trackSenderLifecycle = createRdpDocumentTracker((webContentsId) => {
+    void bridge.cleanupOwnerSessions(webContentsId).catch(() => {});
+  });
 
   ipcMain.handle("netcatty:remote-desktop:rdpdr:pick-folder", async (event) => {
     const dialog = electronModule?.dialog;

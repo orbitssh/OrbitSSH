@@ -2232,3 +2232,46 @@ it("a late VNC dial from an old session generation cannot stop its replacement",
     await service.stopAll();
   }
 });
+
+describe("remote clipboard document lifetime", () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  for (const when of ["dialog", "open", "transfer"]) {
+    it("releases clipboard files on renderer loss during " + when, async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-rdp-reload-"));
+      const sender = Object.assign(new EventEmitter(), { id: 1 });
+      const handlers = new Map();
+      let closed;
+      const removed = new Promise(resolve => { closed = resolve; });
+      const bridge = registerMainOsHandlers({ handle: (k, fn) => handlers.set(k, fn) }, {
+        electronModule: { dialog: { showSaveDialog: async () => {
+          if (when === "dialog") sender.emit("render-process-gone");
+          return { canceled: false, filePath: path.join(dir, "target") };
+        } } },
+        fsImpl: { ...fs, promises: { ...fs.promises,
+          open: async (...args) => {
+            const handle = await fs.promises.open(...args);
+            if (when === "open") sender.emit("render-process-gone");
+            return handle;
+          },
+          unlink: async file => { await fs.promises.unlink(file); closed(); },
+        } },
+      });
+      const save = handlers.get("netcatty:remote-desktop:save-clipboard-file");
+      try {
+        const result = await save({ sender }, { action: "begin" });
+        assert.equal(result.ok, when === "transfer");
+        if (when === "transfer") {
+          sender.emit("did-start-navigation", {}, "url", false, true);
+          assert.equal((await save({ sender }, { action: "finish", streamId: result.streamId, expectedBytes: 0 })).ok, false);
+          await removed;
+        }
+        assert.deepEqual(fs.readdirSync(dir), []);
+      } finally {
+        await bridge.cleanupMainOsResources();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
