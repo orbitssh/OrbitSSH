@@ -204,7 +204,7 @@ test("chain progress shows the current jump hop's address, not the target's", ()
     },
   });
 
-  assert.match(markup, /Chain 2 of 3: <\/span><span>Bastion B<\/span>/);
+  assert.match(markup, /Hop 2 of 3: <\/span><span>Bastion B<\/span>/);
   assert.match(markup, /SSH b\.example\.com:2201/);
   assert.equal(markup.includes("10.0.0.5"), false);
 });
@@ -220,7 +220,7 @@ test("chain progress shows the target's label and address on the final hop", () 
     },
   });
 
-  assert.match(markup, /Chain 3 of 3: <\/span><span>Prod DB<\/span>/);
+  assert.match(markup, /Hop 3 of 3: <\/span><span>Prod DB<\/span>/);
   assert.match(markup, /SSH 10\.0\.0\.5:22/);
 });
 
