@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
+const { PassThrough } = require("node:stream");
 
 const {
   EBML_ID_CLUSTER,
@@ -308,6 +309,47 @@ test("remoteDesktopRecordingsBridge end-to-end: streaming write, duration patch,
   } finally {
     await fs.promises.rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("recording confirmation counts eligible files only and clear preserves active and bookmarked media", async (t) => {
+  const dir = path.resolve(os.tmpdir(), "orbitssh-mocked-recordings");
+  const stream = new PassThrough();
+  t.mock.method(fs.promises, "mkdir", async () => {});
+  t.mock.method(fs, "createWriteStream", () => stream);
+  const bridge = createRemoteDesktopRecordingsBridge({ recordingsDir: dir });
+  const { recordingId: active } = await bridge.begin({ protocol: "rdp" });
+  const saved = "11111111-1111-4111-8111-111111111111";
+  const unprotected = "22222222-2222-4222-8222-222222222222";
+  const unfinished = "33333333-3333-4333-8333-333333333333";
+  const failing = "44444444-4444-4444-8444-444444444444";
+  const eligibleNames = [`${unprotected}.webm`, `${unprotected}.jpg`, `${unfinished}.webm.part`, `${unfinished}.jpg.part`];
+  const preservedNames = [`${active}.webm.part`, `${active}.jpg`, `${saved}.webm`, `${saved}.jpg`, `${failing}.webm`, "external.webm"];
+  const entries = new Set([...eligibleNames, ...preservedNames]);
+  t.mock.method(fs.promises, "readdir", async (actualDir) => {
+    assert.equal(actualDir, dir);
+    return [...entries].map((name) => ({ name, isFile: () => true }));
+  });
+  t.mock.method(fs.promises, "stat", async () => ({ isFile: () => true, size: 10 }));
+  const attempts = [];
+  t.mock.method(fs.promises, "unlink", async (pathname) => {
+    assert.equal(path.dirname(pathname), dir);
+    const name = path.basename(pathname);
+    attempts.push(name);
+    if (name === `${failing}.webm`) throw Object.assign(new Error("mock lock"), { code: "EPERM" });
+    entries.delete(name);
+  });
+  const before = await bridge.getStats({ protectedIds: [saved] });
+  assert.equal(before.count, 3); // total complete WebM, not the eligible count
+  assert.equal(before.clearableFiles, 5); // eligible videos, parts, and thumbnails; not the active or saved files
+  assert.deepEqual(attempts, []);
+  const result = await bridge.clearAll({ protectedIds: [saved] });
+  assert.equal(result.deleted, 2);
+  assert.equal(result.removedFiles, 4);
+  assert.deepEqual(new Set(result.retainedIds), new Set([active, saved, failing]));
+  assert.deepEqual(new Set(attempts), new Set([...eligibleNames, `${failing}.webm`]));
+  assert.deepEqual(entries, new Set(preservedNames));
+  assert.equal((await bridge.getStats({ protectedIds: [saved] })).clearableFiles, 1);
+  stream.end();
 });
 
 test("remoteDesktopRecordingsBridge saves, serves, caps, and garbage-collects JPEG thumbnails", async () => {

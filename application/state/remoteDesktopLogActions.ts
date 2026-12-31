@@ -160,13 +160,15 @@ export async function saveRemoteDesktopThumbnail(options: {
  * their references from connection logs. Safe to invoke from detached windows
  * (such as Settings -> System) where `useVaultState` is not mounted.
  */
-export async function clearAllRemoteDesktopRecordingsAndSyncLogs(): Promise<{ deleted: number }> {
+export async function clearAllRemoteDesktopRecordingsAndSyncLogs(): Promise<{ deleted: number; removedFiles: number }> {
   const bridge = getRemoteDesktopRecordingsBridge();
-  if (!bridge?.clearAll) return { deleted: 0 };
+  if (!bridge?.clearAll) return { deleted: 0, removedFiles: 0 };
 
   const protectedIds = collectProtectedRemoteDesktopMediaIds();
   const protectedSet = new Set(protectedIds);
   const res = await bridge.clearAll({ protectedIds });
+  for (const id of res?.retainedIds ?? []) protectedSet.add(id);
+  for (const id of collectProtectedRemoteDesktopMediaIds()) protectedSet.add(id);
 
   const actions = getConnectionLogsActions();
   if (actions?.updateConnectionLog) {
@@ -203,5 +205,5 @@ export async function clearAllRemoteDesktopRecordingsAndSyncLogs(): Promise<{ de
     });
   }
 
-  return { deleted: res?.deleted ?? 0 };
+  return { deleted: res?.deleted ?? 0, removedFiles: res?.removedFiles ?? res?.deleted ?? 0 };
 }

@@ -710,7 +710,7 @@ export const zhTWAiMessages: Messages = {
   'ai.chat.chatsRebindHint': '斷開關聯的聊天可用 /rebind <序號> 恢復。',
   'ai.chat.rebindUsage': '用法：/rebind <序號>',
   'ai.chat.rebindDone': '聊天「{title}」已重新綁定到此面板。',
-  'ai.chat.rebindUnavailable': '目前面板範圍內沒有可用的重新綁定目標。',
+  'ai.chat.rebindUnavailable': '請先選擇終端機或工作區面板，再將已中斷連線的對話移至此處。',
   'ai.chat.managerScopeTab': '目前會話',
   'ai.chat.managerAllChatsTab': '全部會話',
   'ai.chat.managerSearchPlaceholder': '搜尋會話標題…',

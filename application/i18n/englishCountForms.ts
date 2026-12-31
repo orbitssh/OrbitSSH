@@ -16,6 +16,8 @@ const singular: Readonly<Record<string, readonly [string, string]>> = {
   'vault.groups.hostsCount': ['count', '{count} host'],
   'vault.hosts.header.entries': ['count', '{count} entry'],
   'vault.hosts.dragSelectionCount': ['count', '{count} host'],
+  'vault.hosts.export.toast.success': ['count', 'Exported {count} host to CSV'],
+  'ai.chat.artifact.hostsAdded': ['count', 'Added {count} host'],
   'vault.groups.selectedCount': ['count', '{count} group selected'],
   'keychain.count.items': ['count', '{count} item'],
   'proxyProfiles.count.items': ['count', '{count} item'],

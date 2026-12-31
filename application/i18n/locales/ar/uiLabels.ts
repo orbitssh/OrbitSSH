@@ -13,7 +13,7 @@ export const uiLabels: Messages = {
   "plugins.hostActions.destination": "الوجهة",
   "plugins.hostActions.localNetwork": "شبكة محلية أو خاصة",
   "plugins.hostActions.networkReason": "يريد هذا المكوّن الإضافي الاتصال بهذه الوجهة مباشرةً باستخدام {transport}. سيظل OrbitSSH يمنع الوصول إلى منافذ التحكم الداخلية الخاصة به.",
-  "plugins.hostActions.rememberEndpoint": "تذكّر هذا القرار لهذه الوجهة",
+  "plugins.hostActions.rememberEndpoint": "السماح دائمًا لهذه الإضافة بالاتصال بهذه الوجهة",
   "plugins.hostActions.tlsFailure": "تعذّر على OrbitSSH التحقق من شهادة الخادم: {reason}",
   "plugins.hostActions.endpointLabel": "نقطة النهاية:",
   "plugins.hostActions.subjectLabel": "صاحب الشهادة:",

@@ -2638,7 +2638,7 @@ function createPreloadApi(ctx) {
       ipcRenderer.invoke("netcatty:remote-desktop-recording:delete-many", options),
     clearAll: (options) =>
       ipcRenderer.invoke("netcatty:remote-desktop-recording:clear-all", options ?? {}),
-    getStats: () => ipcRenderer.invoke("netcatty:remote-desktop-recording:stats"),
+    getStats: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:stats", options ?? {}),
     openFolder: () => ipcRenderer.invoke("netcatty:remote-desktop-recording:open-folder"),
     runGc: (options) => ipcRenderer.invoke("netcatty:remote-desktop-recording:gc", options),
   },

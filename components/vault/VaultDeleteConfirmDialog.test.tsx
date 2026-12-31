@@ -100,3 +100,13 @@ test("VaultDeleteConfirmDialogContent disables both actions while busy", () => {
     (element) => (element.props as { id?: string }).id === "delete-confirm-description",
   ));
 });
+
+test("VaultDeleteConfirmDialogContent keeps Cancel usable when the deletion preview is unavailable or empty", () => {
+  const root = VaultDeleteConfirmDialogContent({
+    title: "Clear recordings?", description: "No eligible files.",
+    cancelLabel: "Cancel", confirmLabel: "Clear", confirmDisabled: true,
+    onCancel: () => undefined, onConfirm: () => undefined,
+  }) as React.ReactElement;
+  assert.equal(findButtonByLabel(root, "Cancel").props.disabled, false);
+  assert.equal(findButtonByLabel(root, "Clear").props.disabled, true);
+});

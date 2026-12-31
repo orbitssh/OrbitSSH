@@ -13,7 +13,7 @@ export const uiLabels: Messages = {
   "plugins.hostActions.destination": "Destination",
   "plugins.hostActions.localNetwork": "Local or private network",
   "plugins.hostActions.networkReason": "This plugin wants to connect directly to this destination using {transport}. OrbitSSH still blocks access to its internal control ports.",
-  "plugins.hostActions.rememberEndpoint": "Remember this decision for this destination",
+  "plugins.hostActions.rememberEndpoint": "Always allow this plugin to connect to this destination",
   "plugins.hostActions.tlsFailure": "OrbitSSH couldn’t verify the server’s certificate: {reason}",
   "plugins.hostActions.endpointLabel": "Endpoint:",
   "plugins.hostActions.subjectLabel": "Subject:",

@@ -13,7 +13,7 @@ export const uiLabels: Messages = {
   "plugins.hostActions.destination": "Destino",
   "plugins.hostActions.localNetwork": "Red local o privada",
   "plugins.hostActions.networkReason": "El complemento quiere conectarse directamente a este destino mediante {transport}. OrbitSSH seguirá bloqueando el acceso a sus puertos de control internos.",
-  "plugins.hostActions.rememberEndpoint": "Recordar esta decisión para este destino",
+  "plugins.hostActions.rememberEndpoint": "Permitir siempre que este complemento se conecte a este destino",
   "plugins.hostActions.tlsFailure": "OrbitSSH no pudo verificar el certificado del servidor: {reason}",
   "plugins.hostActions.endpointLabel": "Punto de conexión:",
   "plugins.hostActions.subjectLabel": "Titular:",

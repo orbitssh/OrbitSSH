@@ -17,6 +17,7 @@ interface VaultDeleteConfirmDialogProps {
   description: string;
   confirmLabel?: string;
   disabled?: boolean;
+  confirmDisabled?: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }
@@ -28,6 +29,7 @@ interface VaultDeleteConfirmDialogContentProps {
   cancelLabel: string;
   confirmLabel: string;
   disabled?: boolean;
+  confirmDisabled?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -39,6 +41,7 @@ export const VaultDeleteConfirmDialogContent: React.FC<VaultDeleteConfirmDialogC
   cancelLabel,
   confirmLabel,
   disabled = false,
+  confirmDisabled = false,
   onCancel,
   onConfirm,
 }) => {
@@ -67,7 +70,7 @@ export const VaultDeleteConfirmDialogContent: React.FC<VaultDeleteConfirmDialogC
         <Button
           variant="destructive"
           onClick={onConfirm}
-          disabled={disabled}
+          disabled={disabled || confirmDisabled}
         >
           {confirmLabel}
         </Button>
@@ -82,6 +85,7 @@ export const VaultDeleteConfirmDialog: React.FC<VaultDeleteConfirmDialogProps> =
   description,
   confirmLabel,
   disabled = false,
+  confirmDisabled = false,
   onOpenChange,
   onConfirm,
 }) => {
@@ -103,6 +107,7 @@ export const VaultDeleteConfirmDialog: React.FC<VaultDeleteConfirmDialogProps> =
           cancelLabel={t("common.cancel")}
           confirmLabel={confirmLabel ?? t("action.delete")}
           disabled={disabled}
+          confirmDisabled={confirmDisabled}
           onCancel={() => onOpenChange(false)}
           onConfirm={onConfirm}
         />

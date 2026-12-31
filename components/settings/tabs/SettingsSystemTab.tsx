@@ -9,7 +9,7 @@ import {
   SystemRdpClientIcon,
 } from "../../icons/RemoteDesktopIcons";
 import { useI18n } from "../../../application/i18n/I18nProvider";
-import { clearAllRemoteDesktopRecordingsAndSyncLogs } from "../../../application/state/remoteDesktopLogActions";
+import { clearAllRemoteDesktopRecordingsAndSyncLogs, collectProtectedRemoteDesktopMediaIds } from "../../../application/state/remoteDesktopLogActions";
 import type { AppLockSystemUnlockStatus } from "../../../application/state/useAppLockState";
 import type { AppLockSettings, AppLockSettingsChangeError, AppLockTimeoutMinutes } from "../../../domain/appLock";
 import { getCredentialProtectionAvailability } from "../../../infrastructure/services/credentialProtection";
@@ -362,7 +362,7 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
     netcattyBridge.get()?.notifySettingsChanged?.({ key: STORAGE_KEY_REMOTE_DESKTOP_RECORDING_RETENTION_DAYS, value: normalized });
   }, [setRemoteDesktopRecordingRetentionDaysProp]);
 
-  const [recordingStats, setRecordingStats] = useState<{ count: number; totalBytes: number; dirPath: string } | null>(null);
+  const [recordingStats, setRecordingStats] = useState<{ count: number; totalBytes: number; dirPath: string; clearableFiles: number } | null>(null);
   const [isLoadingRecordingStats, setIsLoadingRecordingStats] = useState(false);
   const [isClearingRecordings, setIsClearingRecordings] = useState(false);
   const [clearRecordingsConfirmOpen, setClearRecordingsConfirmOpen] = useState(false);
@@ -370,12 +370,16 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
 
   const loadRecordingStats = useCallback(async () => {
     const bridge = netcattyBridge.get();
-    if (!bridge?.remoteDesktopRecordings?.getStats) return;
+    if (!bridge?.remoteDesktopRecordings?.getStats) {
+      setRecordingStats(null);
+      return;
+    }
     setIsLoadingRecordingStats(true);
     try {
-      const stats = await bridge.remoteDesktopRecordings.getStats();
+      const stats = await bridge.remoteDesktopRecordings.getStats({ protectedIds: collectProtectedRemoteDesktopMediaIds() });
       setRecordingStats(stats);
     } catch (err) {
+      setRecordingStats(null);
       console.error("[SettingsSystemTab] Failed to get recording stats:", err);
     } finally {
       setIsLoadingRecordingStats(false);
@@ -399,7 +403,7 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
     setRecordingsClearDeletedCount(null);
     try {
       const res = await clearAllRemoteDesktopRecordingsAndSyncLogs();
-      setRecordingsClearDeletedCount(res.deleted);
+      setRecordingsClearDeletedCount(res.removedFiles);
       setClearRecordingsConfirmOpen(false);
       await loadRecordingStats();
     } catch (err) {
@@ -1512,8 +1516,11 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => setClearRecordingsConfirmOpen(true)}
-                      disabled={isClearingRecordings || (recordingStats?.count ?? 0) === 0}
+                      onClick={() => {
+                        setClearRecordingsConfirmOpen(true);
+                        void loadRecordingStats();
+                      }}
+                      disabled={isClearingRecordings || isLoadingRecordingStats}
                       className="gap-1.5 text-destructive hover:text-destructive hover:bg-destructive/10"
                     >
                       <Trash2 size={14} />
@@ -1538,11 +1545,14 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
             <VaultDeleteConfirmDialog
               open={clearRecordingsConfirmOpen}
               title={t("settings.remoteDesktopRecordings.clearAllConfirmTitle")}
-              description={t("settings.remoteDesktopRecordings.clearAllConfirmDesc", {
-                count: recordingStats?.count ?? 0,
-              })}
+              description={isLoadingRecordingStats
+                ? t("settings.remoteDesktopRecordings.storageUsageLoading")
+                : recordingStats
+                  ? t("settings.remoteDesktopRecordings.clearAllConfirmDesc", { count: recordingStats.clearableFiles })
+                  : t("settings.remoteDesktopRecordings.clearPreviewUnavailable")}
               confirmLabel={t("settings.remoteDesktopRecordings.clearAll")}
               disabled={isClearingRecordings}
+              confirmDisabled={isLoadingRecordingStats || !(recordingStats && recordingStats.clearableFiles > 0)}
               onOpenChange={setClearRecordingsConfirmOpen}
               onConfirm={() => void handleConfirmClearAllRecordings()}
             />

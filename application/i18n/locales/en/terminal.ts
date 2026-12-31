@@ -807,14 +807,14 @@ export const enTerminalMessages: Messages = {
   'cloudSync.resolve.uploaded': 'Uploaded local data',
   'cloudSync.resolve.failedTitle': 'Conflict resolution failed',
   'cloudSync.clearLocal.title': 'Clear Local Data',
-  'cloudSync.clearLocal.desc': 'Reset the local version and sync history. The next sync replaces local data with the cloud copy.',
+  'cloudSync.clearLocal.desc': 'Clear local vault data and port forwarding rules immediately, and reset sync history. A later sync can restore the cloud copy.',
   'cloudSync.clearLocal.button': 'Clear',
   'cloudSync.clearLocal.dialog.title': 'Clear Local Vault Data?',
-  'cloudSync.clearLocal.dialog.desc': 'This will reset local version to 0 and clear sync history. Your next sync will download data from the cloud, replacing local data.',
+  'cloudSync.clearLocal.dialog.desc': 'This immediately clears local vault data, including hosts, keys, identities, snippets, notes, groups, trusted SSH hosts, proxy and monitoring configurations, and port forwarding rules. It also resets the sync version and history. Data not synced or backed up may be permanently lost. The cloud copy is not deleted; sync later to download it.',
   'cloudSync.clearLocal.dialog.cancel': 'Cancel',
   'cloudSync.clearLocal.dialog.confirm': 'Clear Local Data',
   'cloudSync.clearLocal.toast.title': 'Local data cleared',
-  'cloudSync.clearLocal.toast.desc': 'Local version reset to 0. Sync to download the cloud copy.',
+  'cloudSync.clearLocal.toast.desc': 'Local vault data and port forwarding rules cleared. Sync later to download the cloud copy.',
 
   // Keychain
   'keychain.action.generateKey': 'Generate key',

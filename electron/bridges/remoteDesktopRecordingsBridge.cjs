@@ -26,6 +26,17 @@ function isValidRecordingId(value) {
   return typeof value === "string" && UUID_RE.test(value);
 }
 
+// Both the confirmation count and the deletion must recognize the same files.
+function parseRecordingMediaFile(entry) {
+  if (!entry.isFile()) return null;
+  for (const suffix of [".webm.part", ".webm", ".jpg.part", ".jpg"]) {
+    if (!entry.name.endsWith(suffix)) continue;
+    const id = entry.name.slice(0, -suffix.length);
+    return isValidRecordingId(id) ? { id, suffix } : null;
+  }
+  return null;
+}
+
 function sanitizeExportFileName(rawName, fallbackId) {
   const base = typeof rawName === "string" && rawName.trim()
     ? path.basename(rawName.trim())
@@ -509,74 +520,67 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     try {
       entries = await fs.promises.readdir(dir, { withFileTypes: true });
     } catch (err) {
-      if (err?.code === "ENOENT") return { deleted: 0 };
+      if (err?.code === "ENOENT") return { deleted: 0, removedFiles: 0, retainedIds: [] };
       throw err;
     }
 
     let deleted = 0;
+    let removedFiles = 0;
+    const retainedIds = new Set(activeWriters.keys());
     for (const entry of entries) {
-      if (!entry.isFile()) continue;
-      const name = entry.name;
-      let id = null;
-      let isRecordingFile = false;
-      if (name.endsWith(".webm")) {
-        id = name.slice(0, -".webm".length);
-        isRecordingFile = true;
-      } else if (name.endsWith(".webm.part")) {
-        id = name.slice(0, -".webm.part".length);
-        isRecordingFile = true;
-      } else if (name.endsWith(".jpg")) {
-        id = name.slice(0, -".jpg".length);
-      } else if (name.endsWith(".jpg.part")) {
-        id = name.slice(0, -".jpg.part".length);
-      } else {
+      const file = parseRecordingMediaFile(entry);
+      if (!file) continue;
+      const { id, suffix } = file;
+      if (activeWriters.has(id) || protectedSet.has(id) || retainedIds.has(id)) {
+        retainedIds.add(id);
         continue;
       }
-      if (!isValidRecordingId(id)) continue;
-      if (activeWriters.has(id) || protectedSet.has(id)) continue;
       try {
-        await fs.promises.unlink(path.join(dir, name));
-        if (isRecordingFile) deleted += 1;
+        await fs.promises.unlink(path.join(dir, entry.name));
+        removedFiles += 1;
+        if (suffix.startsWith(".webm")) deleted += 1;
       } catch {
-        // ignore individual file delete failure
+        // Keep log references if an individual file could not be removed.
+        retainedIds.add(id);
       }
     }
-    return { deleted };
+    return { deleted, removedFiles, retainedIds: [...retainedIds] };
   }
 
-  async function getStats() {
+  async function getStats(payload = {}) {
+    const protectedSet = new Set(
+      (Array.isArray(payload?.protectedIds) ? payload.protectedIds : [])
+        .filter(isValidRecordingId),
+    );
     const dirPath = getRecordingsDir();
     let entries;
     try {
       entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
     } catch (err) {
       if (err?.code === "ENOENT") {
-        return { count: 0, totalBytes: 0, dirPath };
+        return { count: 0, totalBytes: 0, dirPath, clearableFiles: 0 };
       }
       throw err;
     }
     let count = 0;
     let totalBytes = 0;
+    let clearableFiles = 0;
     for (const entry of entries) {
-      if (!entry.isFile()) continue;
-      const isWebm = entry.name.endsWith(".webm");
-      const isThumb = entry.name.endsWith(".jpg");
-      if (!isWebm && !isThumb) continue;
-      const id = isWebm
-        ? entry.name.slice(0, -".webm".length)
-        : entry.name.slice(0, -".jpg".length);
-      if (!isValidRecordingId(id)) continue;
+      const file = parseRecordingMediaFile(entry);
+      if (!file) continue;
+      const { id, suffix } = file;
+      if (!protectedSet.has(id) && !activeWriters.has(id)) clearableFiles += 1;
       try {
         const stat = await fs.promises.stat(path.join(dirPath, entry.name));
         if (stat.isFile()) {
-          if (isWebm) count += 1;
-          totalBytes += stat.size;
+          if (suffix === ".webm") count += 1;
+          if (suffix === ".webm" || suffix === ".jpg") totalBytes += stat.size;
         }
       } catch {
         // ignore race with concurrent deletion
       }
     }
-    return { count, totalBytes, dirPath };
+    return { count, totalBytes, dirPath, clearableFiles };
   }
 
   async function openFolder() {
@@ -909,7 +913,7 @@ function createRemoteDesktopRecordingsBridge(options = {}) {
     ipcMain.handle("netcatty:remote-desktop-recording:delete", (_event, payload) => deleteRecording(payload));
     ipcMain.handle("netcatty:remote-desktop-recording:delete-many", (_event, payload) => deleteMany(payload));
     ipcMain.handle("netcatty:remote-desktop-recording:clear-all", (_event, payload) => clearAll(payload));
-    ipcMain.handle("netcatty:remote-desktop-recording:stats", () => getStats());
+    ipcMain.handle("netcatty:remote-desktop-recording:stats", (_event, payload) => getStats(payload));
     ipcMain.handle("netcatty:remote-desktop-recording:open-folder", () => openFolder());
     ipcMain.handle("netcatty:remote-desktop-recording:gc", (_event, payload) => runGc(payload));
   }

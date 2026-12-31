@@ -124,7 +124,7 @@ test('clearAllRemoteDesktopRecordingsAndSyncLogs protects saved logs and clears 
     remoteDesktopRecordings: {
       clearAll: async (opts: { protectedIds?: string[] }) => {
         clearAllCalls.push(opts);
-        return { deleted: 1 };
+        return { deleted: 1, removedFiles: 1, retainedIds: [unsavedThumbId] };
       },
     },
   };
@@ -134,6 +134,7 @@ test('clearAllRemoteDesktopRecordingsAndSyncLogs protects saved logs and clears 
 
     const res = await clearAllRemoteDesktopRecordingsAndSyncLogs();
     assert.equal(res.deleted, 1);
+    assert.equal(res.removedFiles, 1);
     assert.equal(clearAllCalls.length, 1);
     assert.deepEqual(clearAllCalls[0].protectedIds, [savedClipId]);
 
@@ -145,7 +146,7 @@ test('clearAllRemoteDesktopRecordingsAndSyncLogs protects saved logs and clears 
     assert.equal(after[0].recordings?.length, 1);
     assert.equal(after[1].recordingId, undefined);
     assert.equal(after[1].recordings, undefined);
-    assert.equal(after[1].remoteDesktopMeta?.thumbnailId, undefined);
+    assert.equal(after[1].remoteDesktopMeta?.thumbnailId, unsavedThumbId);
     assert.deepEqual(after[1].remoteDesktopMeta?.resolution, { width: 1920, height: 1080 });
   } finally {
     registerConnectionLogsActions(null);

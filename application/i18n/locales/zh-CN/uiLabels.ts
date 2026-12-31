@@ -13,7 +13,7 @@ export const uiLabels: Messages = {
   "plugins.hostActions.destination": "目标地址",
   "plugins.hostActions.localNetwork": "本地或专用网络",
   "plugins.hostActions.networkReason": "此插件请求使用 {transport} 直连该地址。OrbitSSH 仍会阻止访问其内部控制端口。",
-  "plugins.hostActions.rememberEndpoint": "为该目标地址记住此选择",
+  "plugins.hostActions.rememberEndpoint": "始终允许此插件连接到此目标地址",
   "plugins.hostActions.tlsFailure": "OrbitSSH 无法验证服务器证书：{reason}",
   "plugins.hostActions.endpointLabel": "端点：",
   "plugins.hostActions.subjectLabel": "证书主体：",

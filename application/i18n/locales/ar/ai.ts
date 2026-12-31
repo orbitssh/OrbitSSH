@@ -658,7 +658,7 @@ export const arAiMessages: Messages = {
   "ai.chat.chatsRebindHint": "يمكن استعادة المحادثات غير المتصلة باستخدام /rebind <n>.",
   "ai.chat.rebindUsage": "الاستخدام: /rebind <number from /chats>",
   "ai.chat.rebindDone": "تمت إعادة ربط المحادثة \"{title}\" بهذه اللوحة.",
-  "ai.chat.rebindUnavailable": "لا يوجد هدف لإعادة الربط في نطاق هذه اللوحة.",
+  "ai.chat.rebindUnavailable": "اختر لوحة طرفية أو مساحة عمل أولًا قبل نقل محادثة غير مرتبطة إلى هنا.",
   "ai.chat.managerScopeTab": "المحادثات الحالية",
   "ai.chat.managerAllChatsTab": "كل المحادثات",
   "ai.chat.managerSearchPlaceholder": "البحث في عناوين المحادثات…",

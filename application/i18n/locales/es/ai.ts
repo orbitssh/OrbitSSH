@@ -711,7 +711,7 @@ export const esAiMessages: Messages = {
   'ai.chat.chatsRebindHint': 'Los chats desconectados se pueden restaurar con /rebind <n>.',
   'ai.chat.rebindUsage': 'Uso: /rebind <número de /chats>',
   'ai.chat.rebindDone': 'Chat «{title}» reasociado a este panel.',
-  'ai.chat.rebindUnavailable': 'No hay destino de reasociación en el ámbito de este panel.',
+  'ai.chat.rebindUnavailable': 'Elige un panel de terminal o de espacio de trabajo antes de mover aquí un chat desconectado.',
   'ai.chat.managerScopeTab': 'Chats actuales',
   'ai.chat.managerAllChatsTab': 'Todos los chats',
   'ai.chat.managerSearchPlaceholder': 'Buscar títulos de chats…',

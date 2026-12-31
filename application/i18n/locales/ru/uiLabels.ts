@@ -13,7 +13,7 @@ export const uiLabels: Messages = {
   "plugins.hostActions.destination": "Адрес назначения",
   "plugins.hostActions.localNetwork": "Локальная или частная сеть",
   "plugins.hostActions.networkReason": "Плагин запрашивает прямое подключение к этому адресу по протоколу {transport}. Доступ к внутренним портам управления OrbitSSH останется заблокированным.",
-  "plugins.hostActions.rememberEndpoint": "Запомнить решение для этого адреса",
+  "plugins.hostActions.rememberEndpoint": "Всегда разрешать этому плагину подключаться к этому адресу",
   "plugins.hostActions.tlsFailure": "OrbitSSH не удалось проверить сертификат сервера: {reason}",
   "plugins.hostActions.endpointLabel": "Конечная точка:",
   "plugins.hostActions.subjectLabel": "Субъект:",

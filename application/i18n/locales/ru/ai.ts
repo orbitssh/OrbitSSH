@@ -710,7 +710,7 @@ export const ruAiMessages: Messages = {
   'ai.chat.chatsRebindHint': 'Потерянные чаты можно восстановить командой /rebind <n>.',
   'ai.chat.rebindUsage': 'Использование: /rebind <номер из /chats>',
   'ai.chat.rebindDone': 'Чат «{title}» привязан к этой панели.',
-  'ai.chat.rebindUnavailable': 'В области этой панели нет цели для привязки.',
+  'ai.chat.rebindUnavailable': 'Перед переносом отключённого чата выберите панель терминала или рабочей области.',
   'ai.chat.managerScopeTab': 'Текущие чаты',
   'ai.chat.managerAllChatsTab': 'Все чаты',
   'ai.chat.managerSearchPlaceholder': 'Поиск по названиям чатов…',

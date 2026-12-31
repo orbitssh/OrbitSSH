@@ -48,6 +48,18 @@ test("backup write and export forward the serialized JSON payload unchanged", as
   for (const [, argument] of invoked) assert.equal(typeof argument.json, "string");
 });
 
+test("recording stats and clear forward the same bookmarked media IDs", async () => {
+  const { ipcRenderer, invoked } = createMockIpc();
+  const api = createPreloadApi({ ipcRenderer, webUtils: {} });
+  const options = { protectedIds: ["11111111-1111-4111-8111-111111111111"] };
+  await api.remoteDesktopRecordings.getStats(options);
+  await api.remoteDesktopRecordings.clearAll(options);
+  assert.deepEqual(invoked, [
+    ["netcatty:remote-desktop-recording:stats", options],
+    ["netcatty:remote-desktop-recording:clear-all", options],
+  ]);
+});
+
 test("password-availability subscription exposes no IPC payload and unsubscribes", () => {
   const { ipcRenderer } = createMockIpc();
   const api = createPreloadApi({ ipcRenderer, webUtils: {} });

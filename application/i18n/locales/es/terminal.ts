@@ -603,14 +603,14 @@ export const esTerminalMessages: Messages = {
   'cloudSync.resolve.uploaded': 'Datos locales subidos',
   'cloudSync.resolve.failedTitle': 'Falló la resolución del conflicto',
   'cloudSync.clearLocal.title': 'Borrar datos locales',
-  'cloudSync.clearLocal.desc': 'Restablece la versión local y el historial de sincronización. La próxima sincronización descargará desde la nube.',
+  'cloudSync.clearLocal.desc': 'Borra de inmediato los datos de la bóveda local y las reglas de reenvío de puertos, y restablece el historial de sincronización. Más tarde podrás descargar la copia de la nube.',
   'cloudSync.clearLocal.button': 'Borrar',
   'cloudSync.clearLocal.dialog.title': '¿Borrar los datos locales de la bóveda?',
-  'cloudSync.clearLocal.dialog.desc': 'Esto restablecerá la versión local a 0 y borrará el historial de sincronización. Tu próxima sincronización descargará los datos de la nube, reemplazando los datos locales.',
+  'cloudSync.clearLocal.dialog.desc': 'Esto borra de inmediato los datos de la bóveda local: hosts, claves, identidades, fragmentos de código, notas, grupos, hosts SSH de confianza, configuraciones de proxy y monitorización, y reglas de reenvío de puertos. También restablece la versión y el historial de sincronización. Los datos no sincronizados ni respaldados pueden perderse permanentemente. La copia de la nube no se elimina; podrás descargarla más tarde al sincronizar.',
   'cloudSync.clearLocal.dialog.cancel': 'Cancelar',
   'cloudSync.clearLocal.dialog.confirm': 'Borrar datos locales',
   'cloudSync.clearLocal.toast.title': 'Datos locales borrados',
-  'cloudSync.clearLocal.toast.desc': 'Versión local restablecida a 0. Sincroniza para descargar desde la nube.',
+  'cloudSync.clearLocal.toast.desc': 'Se han borrado la bóveda local y las reglas de reenvío de puertos. Sincroniza más tarde para descargar la copia de la nube.',
 
   // Keychain
   'keychain.action.generateKey': 'Generar clave',

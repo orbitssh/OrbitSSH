@@ -711,7 +711,7 @@ export const zhCNAiMessages: Messages = {
   'ai.chat.chatsRebindHint': '断联的聊天可用 /rebind <序号> 恢复。',
   'ai.chat.rebindUsage': '用法：/rebind <序号>',
   'ai.chat.rebindDone': '聊天“{title}”已重绑到此面板。',
-  'ai.chat.rebindUnavailable': '当前面板范围内没有可用的重绑目标。',
+  'ai.chat.rebindUnavailable': '请先选择终端或工作区面板，再将已断开连接的对话移到此处。',
   'ai.chat.managerScopeTab': '当前会话',
   'ai.chat.managerAllChatsTab': '全部会话',
   'ai.chat.managerSearchPlaceholder': '搜索会话标题…',

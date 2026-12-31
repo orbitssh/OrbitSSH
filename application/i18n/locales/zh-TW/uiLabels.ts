@@ -13,7 +13,7 @@ export const uiLabels: Messages = {
   "plugins.hostActions.destination": "目的地",
   "plugins.hostActions.localNetwork": "本機或私人網路",
   "plugins.hostActions.networkReason": "此外掛程式要求透過 {transport} 直接連線至此目的地。OrbitSSH 仍會封鎖對內部控制連接埠的存取。",
-  "plugins.hostActions.rememberEndpoint": "記住對此目的地的選擇",
+  "plugins.hostActions.rememberEndpoint": "一律允許此外掛程式連線至此目的地",
   "plugins.hostActions.tlsFailure": "OrbitSSH 無法驗證伺服器憑證：{reason}",
   "plugins.hostActions.endpointLabel": "端點：",
   "plugins.hostActions.subjectLabel": "憑證主體：",

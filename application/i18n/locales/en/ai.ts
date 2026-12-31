@@ -711,7 +711,7 @@ export const enAiMessages: Messages = {
   'ai.chat.chatsRebindHint': 'Disconnected chats can be restored with /rebind <n>.',
   'ai.chat.rebindUsage': 'Usage: /rebind <number from /chats>',
   'ai.chat.rebindDone': 'Chat "{title}" rebound to this panel.',
-  'ai.chat.rebindUnavailable': 'No disconnected chat is available to move to this panel.',
+  'ai.chat.rebindUnavailable': 'Choose a terminal or workspace panel before moving a disconnected chat here.',
   'ai.chat.managerScopeTab': 'Current chats',
   'ai.chat.managerAllChatsTab': 'All chats',
   'ai.chat.managerSearchPlaceholder': 'Search chat titles…',

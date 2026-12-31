@@ -398,8 +398,8 @@ export interface RemoteDesktopRecordingsBridgeApi {
   }): Promise<{ saved: boolean; filePath?: string }>;
   delete(options: { recordingId: string }): Promise<{ ok: boolean }>;
   deleteMany(options: { recordingIds: string[] }): Promise<{ deleted: number }>;
-  clearAll(options?: { protectedIds?: string[] }): Promise<{ deleted: number }>;
-  getStats(): Promise<{ count: number; totalBytes: number; dirPath: string }>;
+  clearAll(options?: { protectedIds?: string[] }): Promise<{ deleted: number; removedFiles: number; retainedIds: string[] }>;
+  getStats(options?: { protectedIds?: string[] }): Promise<{ count: number; totalBytes: number; dirPath: string; clearableFiles: number }>;
   openFolder(): Promise<{ ok: boolean }>;
   runGc(options: {
     maxBytes?: number;

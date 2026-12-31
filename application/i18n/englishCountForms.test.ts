@@ -21,3 +21,13 @@ test('English singular forms keep the same interpolation inputs as their plural 
   assert.equal(selectEnglishCountForm('sftp.itemsCount', en['sftp.itemsCount'], { count: 1 }), '{count} item');
   assert.equal(selectEnglishCountForm('unknown.message', '{name}', { count: 1 }), '{name}');
 });
+
+test('single imported or exported host has a grammatical English count', () => {
+  for (const [key, one, many] of [
+    ['vault.hosts.export.toast.success', 'Exported {count} host to CSV', 'Exported {count} hosts to CSV'],
+    ['ai.chat.artifact.hostsAdded', 'Added {count} host', 'Added {count} hosts'],
+  ]) {
+    assert.equal(selectEnglishCountForm(key, en[key], { count: 1 }), one);
+    assert.equal(selectEnglishCountForm(key, en[key], { count: 2 }), many);
+  }
+});
