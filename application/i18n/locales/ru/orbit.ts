@@ -28,6 +28,8 @@ export const ruOrbitMessages: Messages = {
   'cloudSync.orbit.backupIntro': "Зашифруйте и сохраните хранилище в аккаунте OrbitSSH.",
   'cloudSync.orbit.backupNow': "Создать копию",
   'cloudSync.orbit.legacyConnections': "Ранее подключённые сервисы",
+  'cloudSync.orbit.invite': 'Пригласить друзей',
+  'cloudSync.orbit.inviteNotice': 'Копия сохранена. Получите год Pro за 10 друзей после первой синхронизации и проверки.',
   'cloudSync.orbit.manageAccount': "Управление аккаунтом на сайте",
   'cloudSync.orbit.openAccountFailed': "Не удалось открыть страницу аккаунта.",
   'cloudSync.orbit.signInAgain': "Войти снова",

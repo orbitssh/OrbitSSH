@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, CircleUserRound, ExternalLink, LogOut } from 'lucide-react';
+import { ChevronDown, CircleUserRound, ExternalLink, Gift, LogOut } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
-import { connectOrbitAccount, disconnectOrbitAccount, openOrbitCloudAccount, takeFreshOrbitLogin } from '../../application/state/useOrbitCloudAccount';
+import { connectOrbitAccount, disconnectOrbitAccount, openOrbitCloudAccount, openOrbitRewards, takeFreshOrbitLogin } from '../../application/state/useOrbitCloudAccount';
 import type { ProviderConnection } from '../../domain/sync';
 import { Button } from '../ui/button';
 import { ConfirmDialog } from '../ui/confirm-dialog';
@@ -84,6 +84,12 @@ export function OrbitAccountButton({ connection, expired = false, sidebarCollaps
             void openOrbitCloudAccount()?.catch(() => toast.error(t('cloudSync.orbit.openAccountFailed')));
           }}>
             <ExternalLink size={14} />{t('cloudSync.orbit.manageAccount')}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" className="w-full justify-start gap-2" onClick={() => {
+            setPanel(undefined);
+            void openOrbitRewards().catch(() => toast.error(t('cloudSync.orbit.openAccountFailed')));
+          }}>
+            <Gift size={14} />{t('cloudSync.orbit.invite')}
           </Button>
           <Button type="button" size="sm" variant="ghost" className="w-full justify-start gap-2" onClick={() => setPanel('logout')}>
             <LogOut size={14} />{t('cloudSync.orbit.signOut')}

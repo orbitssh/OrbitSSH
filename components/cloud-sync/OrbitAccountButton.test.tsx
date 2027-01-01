@@ -85,6 +85,7 @@ test('Orbit account supports both sidebar widths, login, account menu, expiry an
       await assertTooltip(account, true);
       await act(async () => account.click());
       assert.ok(document.querySelector('[role="dialog"]')?.textContent?.includes('Sign out'));
+      assert.ok(document.querySelector('[role="dialog"]')?.textContent?.includes('Invite friends'));
     }
     await assertTooltip(await render(false, true, true), false);
     const expired = await render(true, true, true);

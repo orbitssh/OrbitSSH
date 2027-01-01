@@ -879,6 +879,8 @@ export const zhCNVaultMessages: Messages = {
   'cloudSync.orbit.backupIntro': '用 OrbitSSH 账号加密备份保险库。',
   'cloudSync.orbit.backupNow': '立即备份',
   'cloudSync.orbit.legacyConnections': '已连接的旧服务',
+  'cloudSync.orbit.invite': '邀请有礼',
+  'cloudSync.orbit.inviteNotice': '云备份成功。邀请 10 位好友完成首次同步并通过确认，可领一年 Pro。',
   'cloudSync.orbit.manageAccount': '网页管理账号',
   'cloudSync.orbit.openAccountFailed': '未能打开账号网页。',
   'cloudSync.orbit.signInAgain': '重新登录',

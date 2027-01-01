@@ -410,3 +410,5 @@ export const STORAGE_KEY_EXTERNAL_EDITOR = 'netcatty_external_editor_v1';
 export const STORAGE_KEY_SERVER_BILLING = 'orbitssh_server_billing_v1';
 
 export const STORAGE_KEY_AI_VISION_REJECTIONS = 'orbitssh:ai:vision-rejections:v1';
+
+export const STORAGE_KEY_ORBIT_INVITE_HINT = 'orbitssh:friends-pro-v1:shown';

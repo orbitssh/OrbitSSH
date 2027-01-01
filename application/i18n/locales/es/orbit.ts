@@ -28,6 +28,8 @@ export const esOrbitMessages: Messages = {
   'cloudSync.orbit.backupIntro': "Cifra y guarda la bóveda con tu cuenta de OrbitSSH.",
   'cloudSync.orbit.backupNow': "Crear copia ahora",
   'cloudSync.orbit.legacyConnections': "Servicios anteriores conectados",
+  'cloudSync.orbit.invite': 'Invitar amigos',
+  'cloudSync.orbit.inviteNotice': 'Copia guardada. Gana un año de Pro cuando 10 amigos completen su primera sincronización y se confirmen.',
   'cloudSync.orbit.manageAccount': "Gestionar cuenta en la web",
   'cloudSync.orbit.openAccountFailed': "No se pudo abrir la página de la cuenta.",
   'cloudSync.orbit.signInAgain': "Volver a iniciar sesión",

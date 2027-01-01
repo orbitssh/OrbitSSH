@@ -52,6 +52,8 @@ export const arOrbitMessages: Messages = {
   "cloudSync.orbit.backupIntro": "استخدم حساب OrbitSSH لنسخ خزنتك المشفرة احتياطيًا.",
   "cloudSync.orbit.backupNow": "نسخ احتياطي الآن",
   "cloudSync.orbit.legacyConnections": "اتصالات التخزين الحالية",
+  'cloudSync.orbit.invite': 'دعوة الأصدقاء',
+  'cloudSync.orbit.inviteNotice': 'اكتمل النسخ الاحتياطي. احصل على سنة من Pro عند إتمام 10 أصدقاء أول مزامنة واجتياز التحقق.',
   "cloudSync.orbit.manageAccount": "إدارة الحساب عبر الويب",
   "cloudSync.orbit.openAccountFailed": "تعذّر فتح صفحة الحساب.",
   "cloudSync.orbit.signInAgain": "تسجيل الدخول مجددًا",

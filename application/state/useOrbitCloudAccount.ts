@@ -1,5 +1,5 @@
 import type { OrbitLoginGuard } from '../../domain/orbitCloudBackup';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import {
   canUploadOrbitBackup,
   isOrbitCloudConnection,
@@ -8,6 +8,15 @@ import {
 } from '../../domain/orbitCloudBackup';
 import { isProviderReadyForSync, type ProviderConnection, type WebDAVConfig } from '../../domain/sync';
 import { netcattyBridge } from '../../infrastructure/services/netcattyBridge';
+
+import { localStorageAdapter } from '../../infrastructure/persistence/localStorageAdapter';
+import { STORAGE_KEY_ORBIT_INVITE_HINT } from '../../infrastructure/config/storageKeys';
+
+export async function openOrbitRewards() {
+  const bridge = netcattyBridge.get();
+  if (!bridge?.openExternal) throw new Error('ORBIT_ACCOUNT_OPEN_FAILED');
+  await bridge.openExternal(ORBIT_CLOUD_ACCOUNT_URL + '?panel=rewards');
+}
 
 const ACCOUNT_REFRESH_MS = 30_000;
 
@@ -116,7 +125,9 @@ export function useOrbitCloudAccount(config?: WebDAVConfig) {
 
 // Subscribe only after the host page mounts. A static import of useCloudSync
 // creates the singleton before localStorage is available in other renderers.
-export function useVaultCloudConnection() {
+export function useVaultCloudConnection(onBackup?: () => void) {
+  const listener = useRef(onBackup);
+  listener.current = onBackup;
   const [connection, setConnection] = useState<ProviderConnection>();
   useEffect(() => {
     let active = true;
@@ -125,7 +136,18 @@ export function useVaultCloudConnection() {
     void import('../../infrastructure/services/CloudSyncManager').then(({ getCloudSyncManager }) => {
       if (!active) return;
       const manager = getCloudSyncManager();
-      const update = () => setConnection(manager.getState().providers.webdav);
+      const started = Date.now();
+      let shown = localStorageAdapter.readString(STORAGE_KEY_ORBIT_INVITE_HINT) === '1';
+      const update = () => {
+        const { providers, syncHistory } = manager.getState();
+        setConnection(providers.webdav);
+        if (shown || !listener.current || !isOrbitCloudConnection(providers.webdav?.config as WebDAVConfig | undefined)) return;
+        const last = syncHistory?.[0];
+        if (!last?.success || last.provider !== 'webdav' || last.action !== 'upload' || last.timestamp < started) return;
+        shown = true;
+        localStorageAdapter.writeString(STORAGE_KEY_ORBIT_INVITE_HINT, '1');
+        listener.current();
+      };
       unsubscribe = manager.subscribeToStateChanges(update);
       update();
     }).catch(() => { if (active) setConnection(undefined); });

@@ -373,6 +373,8 @@ export const enTerminalMessages: Messages = {
   'cloudSync.orbit.backupIntro': 'Use your OrbitSSH account to back up your encrypted vault.',
   'cloudSync.orbit.backupNow': 'Back Up Now',
   'cloudSync.orbit.legacyConnections': 'Existing Storage Connections',
+  'cloudSync.orbit.invite': 'Invite friends',
+  'cloudSync.orbit.inviteNotice': 'Backup complete. Earn a year of Pro when 10 friends complete their first sync and qualify.',
   'cloudSync.orbit.manageAccount': 'Manage Account Online',
   'cloudSync.orbit.openAccountFailed': 'Could not open the account page.',
   'cloudSync.orbit.signInAgain': 'Sign In Again',

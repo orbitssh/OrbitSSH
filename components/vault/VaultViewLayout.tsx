@@ -17,7 +17,7 @@ import {
   retainVisibleVaultGroupSelection,
 } from "../../domain/vaultGroupSelection";
 import { STORAGE_KEY_VAULT_HOST_PANEL_WIDTH } from "@/infrastructure/config/storageKeys.ts";
-import { useVaultCloudConnection, useOrbitCloudAccount } from "../../application/state/useOrbitCloudAccount";
+import { useVaultCloudConnection, useOrbitCloudAccount, openOrbitRewards } from "../../application/state/useOrbitCloudAccount";
 import { isOrbitCloudConnection } from "../../domain/orbitCloudBackup";
 import { isProviderReadyForSync, type WebDAVConfig } from "../../domain/sync";
 import { OrbitAccountButton } from "../cloud-sync/OrbitAccountButton";
@@ -800,7 +800,13 @@ export function VaultViewLayout({ ctx }: { ctx: VaultViewLayoutContext }) {
   if (currentSection === "knownhosts" && !hasMountedKnownHosts) {
     setHasMountedKnownHosts(true);
   }
-  const cloud = useVaultCloudConnection();
+  const cloud = useVaultCloudConnection(() => {
+    toast.info(t("cloudSync.orbit.inviteNotice"), {
+      duration: 7000,
+      actionLabel: t("cloudSync.orbit.invite"),
+      onClick: () => void openOrbitRewards().catch(() => toast.error(t("cloudSync.orbit.openAccountFailed"))),
+    });
+  });
   const config = cloud?.config as WebDAVConfig | undefined;
   const orbit = cloud && isOrbitCloudConnection(config) && isProviderReadyForSync(cloud) ? config : undefined;
   const account = useOrbitCloudAccount(orbit);

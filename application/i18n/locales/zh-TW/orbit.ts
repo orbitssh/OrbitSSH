@@ -28,6 +28,8 @@ export const zhTWOrbitMessages: Messages = {
   'cloudSync.orbit.backupIntro': "用 OrbitSSH 帳號加密備份保險庫。",
   'cloudSync.orbit.backupNow': "立即備份",
   'cloudSync.orbit.legacyConnections': "已連線的舊服務",
+  'cloudSync.orbit.invite': '邀請有禮',
+  'cloudSync.orbit.inviteNotice': '雲端備份成功。邀請 10 位好友完成首次同步並通過確認，即可領取一年 Pro。',
   'cloudSync.orbit.manageAccount': "網頁管理帳號",
   'cloudSync.orbit.openAccountFailed': "未能打開帳號網頁。",
   'cloudSync.orbit.signInAgain': "重新登入",
