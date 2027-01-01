@@ -186,6 +186,7 @@ test("new identity verifies the password and only revokes the additional login s
     fetch: async (url, options) => {
       const { pathname } = new URL(url);
       calls.push([pathname, options.method, options.headers.Authorization]);
+      if (pathname === "/api/teams") return json({ code: "TEAM_OWNER_LIMIT" }, 409);
       if (pathname === "/api/auth/me") return json(owner);
       if (pathname === "/api/identity" && options.method === "GET") return json(fresh);
       if (pathname === "/api/auth/login") {
@@ -208,6 +209,7 @@ test("new identity verifies the password and only revokes the additional login s
     ["/api/auth/logout", "POST", "Bearer temporary.token"],
     ["/api/identity", "PUT", "Bearer fixture.token"],
   ]);
+  await assert.rejects(teams.run(1, token, { kind: "create", name: "Second" }), { message: "TEAM_OWNER_LIMIT" });
   teams.lockAll();
   await assert.rejects(teams.run(1, token, { kind: "create", name: "Cloud team" }), { message: "TEAM_LOCKED" });
 });

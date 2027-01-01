@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, type FormEvent } from 'react';
 import { History, KeyRound, Plus, RefreshCw, Server, Users } from 'lucide-react';
 import { useI18n } from '../../application/i18n/I18nProvider';
-import { openOrbitCloudAccountSecurity } from '../../application/state/useOrbitCloudAccount';
+import { openOrbitCloudAccountSecurity, openOrbitTeamSettings } from '../../application/state/useOrbitCloudAccount';
 import { watchOrbit } from '../../application/state/orbitLiveSync';
 import { onOrbitTeamLock, runOrbitTeam } from '../../application/state/orbitTeamsBridge';
 import type {
@@ -16,6 +16,8 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 
 const EMPTY_TEAMS: OrbitTeam[] = [];
+const sharingActive = (team?: OrbitTeam) => !!team && team.subscriptionActive !== false
+  && (team.subscriptionExpiresAt == null || team.subscriptionExpiresAt > Date.now());
 const INVITE_ROLES: OrbitInviteRole[] = ['member', 'viewer', 'admin'];
 
 type Editor =
@@ -77,8 +79,8 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
   const visibleHosts = details?.hosts.filter(host => [host.label, host.address, host.username]
     .some(value => value.toLowerCase().includes(query.trim().toLowerCase()))) ?? [];
   const canManage = details?.role === 'owner' || details?.role === 'admin';
-  const activeSubscription = team?.subscriptionActive !== false
-    && (!team?.subscriptionExpiresAt || team.subscriptionExpiresAt > Date.now());
+  const activeSubscription = sharingActive(team);
+  const mayCreate = canCreate && !teams.some(item => item.myRole === 'owner');
   const canEdit = unlocked && details && details.role !== 'viewer' && activeSubscription && !details.rotationRequired;
   const roleName = (role: string) => t('orbitTeams.role.' + role);
   const command = useCallback(<T extends OrbitTeamCommand,>(input: T) => runOrbitTeam(token, input), [token]);
@@ -107,7 +109,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
     setSelected(id);
     setHistory(undefined);
     setDetails(undefined);
-    if (id && current.unlocked) {
+    if (id && current.unlocked && sharingActive(current.teams.find(item => item.id === id))) {
       const snapshot = await runOrbitTeam(token, { kind: 'details', teamId: id });
       if (active.current && generation === epoch.current) setDetails(snapshot);
     }
@@ -199,7 +201,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
         setSelected(next?.id ?? '');
         setDetails(undefined);
         setHistory(undefined);
-        if (!next) return;
+        if (!sharingActive(next)) return;
         const snapshot = await command({ kind: 'inspect', teamId: next.id });
         if (!stopped && !operation.current && active.current && generation === epoch.current) setDetails(snapshot);
       } catch (failure) {
@@ -296,7 +298,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
             <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditor({ kind: 'join' })}>
               {t('orbitTeams.join')}
             </Button>
-            {canCreate && <Button size="sm" className="gap-1.5" disabled={busy} onClick={() => setEditor({ kind: 'create' })}>
+            {mayCreate && <Button size="sm" className="gap-1.5" disabled={busy} onClick={() => setEditor({ kind: 'create' })}>
               <Plus size={14} /> {t('orbitTeams.create')}
             </Button>}
           </>}
@@ -367,7 +369,16 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
             {teams.map(item => <TeamRow key={item.id} team={item} current={item.id === selected} disabled={busy}
               onSelect={() => void perform(async () => { setQuery(''); await refresh(item.id); })} />)}
           </div>
-          {team && details && (
+          {team && !activeSubscription && (
+            <div className="space-y-2 rounded-lg border bg-card p-4">
+              <h4 className="break-words font-semibold">{team.name}</h4>
+              <p className="text-sm text-muted-foreground">{t('orbitTeams.teamExpired')}</p>
+              <Button size="sm" variant="outline" onClick={() => void perform(openOrbitTeamSettings)}>
+                {t('orbitTeams.manage')}
+              </Button>
+            </div>
+          )}
+          {team && activeSubscription && details && (
             <div className="min-w-0 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3 rounded-lg border bg-card p-3">
                 <div className="min-w-0">
@@ -389,7 +400,6 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
                 </div>
               </div>
 
-              {!activeSubscription && <p className="rounded-md border px-3 py-2 text-sm text-muted-foreground">{t('orbitTeams.teamExpired')}</p>}
               {details.rotationRequired && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
                 <span>{t('orbitTeams.error.TEAM_ROTATION_REQUIRED')}</span>
                 {canManage && <Button size="sm" disabled={busy || !activeSubscription}

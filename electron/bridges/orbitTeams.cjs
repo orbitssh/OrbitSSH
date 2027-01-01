@@ -56,7 +56,7 @@ function rejectCode(response, body, authCheck) {
   if (response.status === 403 && body?.code === "EMAIL_VERIFICATION_REQUIRED") return "TEAM_EMAIL_VERIFICATION_REQUIRED";
   if (response.status === 403) return "TEAM_PERMISSION_DENIED";
   if (response.status === 404) return "TEAM_NOT_FOUND";
-  if (["TEAM_ROTATION_REQUIRED", "TEAM_SEAT_LIMIT", "TEAM_INVITE_LIMIT"].includes(body?.code)) return body.code;
+  if (["TEAM_ROTATION_REQUIRED", "TEAM_SEAT_LIMIT", "TEAM_INVITE_LIMIT", "TEAM_OWNER_LIMIT", "TEAM_TRANSFER_UNAVAILABLE"].includes(body?.code)) return body.code;
   if (response.status === 409 || response.status === 412) return "TEAM_CONFLICT";
   if (response.status === 429) return "TEAM_RATE_LIMITED";
   if (body?.code === "ACCOUNT_SUSPENDED") return "TEAM_PERMISSION_DENIED";
