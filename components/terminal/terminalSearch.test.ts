@@ -543,7 +543,7 @@ test("search decoration tracker disposes leaked incremental matches", () => {
       return decoration;
     },
   };
-  const tracker = installSearchDecorationTracker(term);
+  const tracker = installSearchDecorationTracker(term as unknown as Parameters<typeof installSearchDecorationTracker>[0]);
   const match = term.registerDecoration({ backgroundColor: "#FFFF0044" });
   term.registerDecoration({ backgroundColor: "#FF880088" });
   term.registerDecoration({ backgroundColor: "#1e293b" });

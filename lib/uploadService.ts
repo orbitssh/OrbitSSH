@@ -82,7 +82,7 @@ export interface UploadScanningTask {
 
 export function startUploadScanningTask(
   callbacks?: UploadCallbacks,
-  taskId = crypto.randomUUID(),
+  taskId: string = crypto.randomUUID(),
   info?: { label?: string },
 ): UploadScanningTask {
   let open = true;

@@ -92,6 +92,7 @@ declare global {
   }
 
   interface NetcattySSHOptions {
+    sftpFileProtocol?: 'auto' | 'sftp' | 'scp';
     keyLabel?: string;
     sessionId?: string;
     hostId?: string;

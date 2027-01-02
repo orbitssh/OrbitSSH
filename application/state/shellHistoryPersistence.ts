@@ -4,15 +4,15 @@ import { STORAGE_KEY_SHELL_HISTORY } from '../../infrastructure/config/storageKe
 import { localStorageAdapter } from '../../infrastructure/persistence/localStorageAdapter';
 
 type ShellHistoryStorage = {
-  read<T>(key: string): T | null;
-  write<T>(key: string, value: T): boolean;
+  read(key: string): ShellHistoryEntry[] | null;
+  write(key: string, value: ShellHistoryEntry[]): boolean;
 };
 
 export function loadSanitizedShellHistory(
   storage: ShellHistoryStorage = localStorageAdapter,
   storageKey = STORAGE_KEY_SHELL_HISTORY,
 ): ShellHistoryEntry[] | null {
-  const savedShellHistory = storage.read<ShellHistoryEntry[]>(storageKey);
+  const savedShellHistory = storage.read(storageKey);
   if (!savedShellHistory) return null;
 
   const cleanedShellHistory = sanitizeGlobalHistoryEntries(savedShellHistory);

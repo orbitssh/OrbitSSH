@@ -249,7 +249,7 @@ export const SettingRow: React.FC<SettingRowProps> = ({
 export const SettingsAnchor: React.FC<{
   anchorId: string;
   className?: string;
-  children: React.ReactNode;
+  children?: React.ReactNode;
 }> = ({ anchorId, className, children }) => (
   <div
     id={settingsAnchorDomId(anchorId)}

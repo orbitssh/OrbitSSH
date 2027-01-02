@@ -13,7 +13,7 @@ const bookmark = (id: string, title = id) => ({
 
 test('a protected title survives newer chat activity and follows its own revision', () => {
   const local = { id: 'chat', title: 'Chosen title', userTitleUpdatedAt: 10, updatedAt: 10, messages: [{ id: 'old' }] };
-  const remote = { id: 'chat', title: 'Stale title', updatedAt: 20, messages: [{ id: 'old' }, { id: 'new' }] };
+  const remote: Omit<typeof local, 'userTitleUpdatedAt'> & { userTitleUpdatedAt?: number } = { id: 'chat', title: 'Stale title', updatedAt: 20, messages: [{ id: 'old' }, { id: 'new' }] };
   for (const [a, b] of [[local, remote], [remote, local]]) {
     const [merged] = mergeAiSessionLists([a], [b]);
     assert.equal(merged.title, 'Chosen title');
@@ -574,14 +574,14 @@ test("mergeSyncPayloads treats missing optional arrays as legacy payloads, not d
   };
   const rule = {
     id: "rule-1",
-    name: "Web",
+    label: "Web",
     hostId: "host-1",
     type: "local" as const,
-    localHost: "127.0.0.1",
+    bindAddress: "127.0.0.1",
     localPort: 8080,
     remoteHost: "127.0.0.1",
     remotePort: 80,
-    enabled: true,
+    status: "inactive" as const,
     createdAt: 1,
   };
 

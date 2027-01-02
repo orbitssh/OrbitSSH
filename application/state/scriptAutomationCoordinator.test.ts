@@ -303,7 +303,7 @@ test('runAutomationScript blocks automatic write scripts in observer mode', asyn
       called = true;
       return { runId: 'automatic-run', runIds: ['automatic-run'] };
     },
-  }) as ReturnType<typeof netcattyBridge.get>;
+  }) satisfies Partial<NetcattyBridge> as unknown as ReturnType<typeof netcattyBridge.get>;
 
   try {
     await assert.rejects(
@@ -326,7 +326,7 @@ test('runAutomationScript blocks an AI write script in observer mode', async () 
       called = true;
       return { runId: 'ai-run', runIds: ['ai-run'] };
     },
-  }) as ReturnType<typeof netcattyBridge.get>;
+  }) satisfies Partial<NetcattyBridge> as unknown as ReturnType<typeof netcattyBridge.get>;
 
   try {
     await assert.rejects(

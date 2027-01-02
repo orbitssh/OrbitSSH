@@ -135,7 +135,7 @@ test('plugin palette items honor declared menu ordering', () => {
 });
 
 test('plugin palette items keep repeated placements independently addressable', () => {
-  const plugins = pluginSnapshot(true);
+  const plugins = pluginSnapshot(true).map(plugin => ({ ...plugin, menus: [...plugin.menus] }));
   plugins[0].menus.push({
     ...plugins[0].menus[0],
     id: 'com.example.palette:menu:1',

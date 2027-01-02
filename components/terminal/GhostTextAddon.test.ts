@@ -84,6 +84,8 @@ function createFakeTerm() {
     },
     buffer: {
       active: {
+        baseY: 0,
+        getLine: undefined as ((y: number) => { isWrapped?: boolean; translateToString: (trim?: boolean, start?: number, end?: number) => string } | undefined) | undefined,
         cursorX: 2,
         cursorY: 0,
       },

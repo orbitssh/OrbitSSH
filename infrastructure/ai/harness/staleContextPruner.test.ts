@@ -321,7 +321,7 @@ test('pruneStaleToolContext keeps last successful read when a later read fails',
         toolName: 'sftp_read_file',
         output: { type: 'text', value: 'Permission denied error' },
         isError: true,
-      }],
+      } as unknown as import('ai').ToolResultPart],
     },
   ];
 
@@ -367,7 +367,7 @@ test('pruneStaleToolContext keeps last successful read when a later JSON read fa
         type: 'tool-result',
         toolCallId: 'c2',
         toolName: 'sftp_read_file',
-        output: { error: 'Permission denied' },
+        output: { error: 'Permission denied' } as unknown as import('ai').ToolResultPart['output'],
       }],
     },
   ];

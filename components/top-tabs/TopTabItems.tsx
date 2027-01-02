@@ -164,7 +164,7 @@ const SessionTabIcon: React.FC<{
   }
 
   // Fallback: generic server icon for remote, terminal for unknown
-  if (host && host.protocol !== 'local') {
+  if (host) {
     return (
       <div className={boxBase} style={{ backgroundColor: 'color-mix(in srgb, var(--top-tabs-accent, hsl(var(--accent))) 15%, transparent)', color: 'var(--top-tabs-accent, hsl(var(--accent)))' }}>
         <Server className={iconSize} />
@@ -176,16 +176,7 @@ const SessionTabIcon: React.FC<{
 SessionTabIcon.displayName = 'SessionTabIcon';
 
 export function resolveSessionTabCodingCliIconState(
-  session: Pick<
-    TerminalSession,
-    | 'dynamicTitle'
-    | 'startupCommand'
-    | 'customName'
-    | 'hostLabel'
-    | 'localShell'
-    | 'localShellName'
-    | 'codingCliProviderId'
-  >,
+  session: import('../../domain/codingCliProviderMatch').SessionCodingCliSource,
   host: Host | undefined,
   dynamicTabTitleMode: DynamicTabTitleMode = 'agent',
 ): { provider: CodingCliProvider; activityPhase: CodingCliActivityPhase } | null {
@@ -524,7 +515,7 @@ export const RootTopTab: React.FC<RootTopTabProps> = memo(({ tabId, label, icon,
         compact ? "px-2 gap-0" : "px-3 gap-2",
         className,
       )}
-      style={resolveTopTabChromeStyle(isActive, { suppressActiveBg })}
+      style={{ ...resolveTopTabChromeStyle(isActive, { suppressActiveBg }) }}
       onMouseEnter={(e) => {
         if (!isActive) paintInactiveTopTabHover(e.currentTarget);
       }}

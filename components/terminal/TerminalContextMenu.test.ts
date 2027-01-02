@@ -25,6 +25,7 @@ const shouldSuppressMouseTrackingContextMenu = (
       terminalMouseTrackingMode?: string;
       showReconnectAction?: boolean;
       forceMenuInAlternateScreen?: boolean;
+      isHistoryPreviewTarget?: boolean;
     }) => boolean;
   }
 ).shouldSuppressMouseTrackingContextMenu;
@@ -47,6 +48,7 @@ const shouldOpenTerminalContextMenu = (
       terminalMouseTrackingMode?: string;
       showReconnectAction?: boolean;
       forceMenuInAlternateScreen?: boolean;
+      isHistoryPreviewTarget?: boolean;
       isComposeBarTarget?: boolean;
     }) => boolean;
   }

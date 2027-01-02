@@ -142,7 +142,7 @@ test("channel death fails the upload without a second session open (#3310)", asy
       acquireTransferSession: async () => {
         acquires += 1;
         return {
-          sftpId: "sftp-borrowed",
+          poolKey: "pool-1", sftpId: "sftp-borrowed",
           release: () => undefined,
           discard: () => undefined,
         };

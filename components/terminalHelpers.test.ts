@@ -16,6 +16,8 @@ import {
 } from "./terminal/terminalHelpers";
 
 const host = (overrides: Partial<Host> = {}): Host => ({
+  tags: [],
+  os: 'linux',
   id: "host-1",
   label: "Host",
   hostname: "example.com",
@@ -105,6 +107,9 @@ test("disconnected dialog focus claim never steals from other panes", () => {
       for (const child of opts.children ?? []) {
         child.opts.parent = this;
       }
+    }
+    detach() {
+      this.opts.parent = null;
     }
     get parentElement() {
       return this.opts.parent ?? null;
@@ -308,7 +313,7 @@ test("disconnected dialog focus claim never steals from other panes", () => {
       true,
     );
     // Detached popup dialog (parent cleared) + body focus: use captured terminal root.
-    popupDialog.opts.parent = null;
+    popupDialog.detach();
     assert.equal(
       restoreTerminalFocusFromDisconnectedDialog({
         activeElement: body as unknown as Element,

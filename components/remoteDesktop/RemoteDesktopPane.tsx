@@ -705,8 +705,8 @@ export const RemoteDesktopPane: React.FC<RemoteDesktopPaneProps> = React.memo(({
   useEffect(() => {
     setAiControlActive(isRemoteDesktopAiControlling(sessionId));
     return subscribeRemoteDesktopAiControlState(sessionId, (state) => {
-      setAiControlActive(state.controlling);
-      if (state.controlling) {
+      setAiControlActive(state.aiControlling);
+      if (state.aiControlling) {
         refreshAiOverlayRect();
       }
     });

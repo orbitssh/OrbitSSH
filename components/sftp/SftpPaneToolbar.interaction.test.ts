@@ -90,7 +90,7 @@ test("inline bookmark actions navigate and confirm current-path removal", async 
           connection: {
             id: "conn-1",
             hostId: "host-1",
-            name: "Example",
+            hostLabel: "Example", status: "connected" as const,
             currentPath,
             homeDir: "/home/app",
             isLocal: false,
@@ -100,7 +100,7 @@ test("inline bookmark actions navigate and confirm current-path removal", async 
           reconnecting: false,
           error: null,
           connectionLogs: [],
-          selectedFiles: new Set(),
+          selectedFiles: new Set<string>(),
           filter: "",
           filenameEncoding: "auto",
           showHiddenFiles: false,

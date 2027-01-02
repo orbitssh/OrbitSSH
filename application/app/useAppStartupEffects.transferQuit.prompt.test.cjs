@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter, once } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
 const { Worker } = require("node:worker_threads");
 const { queryDirtyEditors } = require("../../electron/bridges/dirtyEditorGuard.cjs");
 
@@ -15,10 +16,11 @@ for (const accept of [false, true]) {
     const replies = [];
     let promptShown = false;
     let closed = false;
+    let deadline;
     const wc = {
       isDestroyed: () => closed,
       isCrashed: () => false,
-      send(channel, payload) { worker.postMessage({ channel, payload }); },
+      send(channel, payload) { deadline = payload.deadline; worker.postMessage({ channel, payload }); },
     };
     t.after(async () => { Atomics.store(new Int32Array(signal), 0, 1); Atomics.notify(new Int32Array(signal), 0); await worker.terminate(); });
     worker.on("message", (message) => {
@@ -40,6 +42,12 @@ for (const accept of [false, true]) {
     assert.equal(closed, false, "main refuses close while the renderer is blocked in its native prompt");
     assert.ok(Date.now() - started >= 4900, "use the unchanged five-second production deadline");
     assert.equal(ipcMain.listenerCount("app:dirty-editors-result"), 0, "main settled without hanging");
+    // A timer can fire just before the wall-clock deadline. This test exercises
+    // a genuinely late response, not a race between timer and clock precision.
+    assert.ok(Number.isFinite(deadline));
+    while (Date.now() < deadline) {
+      await delay(deadline - Date.now());
+    }
     const done = once(events, "done");
     Atomics.store(new Int32Array(signal), 0, 1);
     Atomics.notify(new Int32Array(signal), 0);

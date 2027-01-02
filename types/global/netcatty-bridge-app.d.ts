@@ -6,6 +6,8 @@ declare global {
       available: boolean;
       supported?: boolean;
       checking?: boolean;
+      downloading?: boolean;
+      ready?: boolean;
       version?: string;
       releaseNotes?: string;
       releaseDate?: string | null;

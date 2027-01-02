@@ -1,3 +1,4 @@
+import type { ConnectionLogTerminalDataMap } from "../../domain/connectionLogTerminalData";
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
 
@@ -7,7 +8,7 @@ import {
   putMany,
   replaceAll,
   writeTerminalDataMapDiff,
-  type ConnectionLogTerminalDataMap,
+
 } from "./connectionLogTerminalDataStore.ts";
 
 type Row = { id: string; data: string };

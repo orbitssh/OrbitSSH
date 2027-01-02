@@ -933,7 +933,7 @@ function createCatalogTool(
     spec.capabilityId === 'harness.remote_desktop.read_screen'
     || spec.capabilityId === 'harness.remote_desktop.act';
 
-  const catalogTool = tool({
+  const catalogTool = tool<Record<string, unknown>, unknown, CattyToolContext>({
     description: spec.description,
     inputSchema,
     contextSchema: cattyToolContextSchema,

@@ -196,7 +196,7 @@ interface SftpSidePanelProps {
   sftpFollowTerminalCwd?: boolean;
   onSftpFollowTerminalCwdChange?: (enabled: boolean, host?: Host | null) => void;
   onRequestTerminalFocus?: () => void;
-  terminalSettings?: { keepaliveInterval: number; keepaliveCountMax: number };
+  terminalSettings?: { verifyHostKeys: boolean; keepaliveInterval: number; keepaliveCountMax: number };
 }
 
 const SftpSidePanelInner: React.FC<SftpSidePanelProps> = ({
@@ -2182,7 +2182,6 @@ const SftpSidePanelInteractiveBody: React.FC<SftpSidePanelInteractiveBodyProps> 
           onPromoteToTab={onPromoteToTab}
           onPopOut={onPopOut}
           onRequestTerminalFocus={onRequestTerminalFocus}
-          t={t}
         />
       )}
     </SftpContextProvider>

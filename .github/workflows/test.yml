@@ -36,6 +36,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Typecheck desktop and tests
+        run: npm run typecheck
+
       - name: Verify generated Catty tool specs
         run: |
           npm run generate:capability-tools

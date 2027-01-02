@@ -10,7 +10,7 @@ test('SYNC_PREFERENCES storage event stops auto-sync when another window disable
   let stopCount = 0;
   let startCount = 0;
 
-  (globalThis as typeof globalThis & { window?: unknown }).window = {
+  (globalThis as { window?: unknown }).window = {
     localStorage: fakeStorage,
   };
 
@@ -47,7 +47,7 @@ test('SYNC_PREFERENCES storage event stops auto-sync when another window disable
       }),
     } as StorageEvent);
   } finally {
-    (globalThis as typeof globalThis & { window?: unknown }).window = originalWindow;
+    (globalThis as { window?: unknown }).window = originalWindow;
   }
 
   assert.equal(manager.state.autoSyncEnabled, false);
@@ -60,7 +60,7 @@ test('version-only SYNC_CONFIG storage event does not rewrite preferences', () =
   const originalWindow = globalThis.window;
   let stopCount = 0;
 
-  (globalThis as typeof globalThis & { window?: unknown }).window = {
+  (globalThis as { window?: unknown }).window = {
     localStorage: fakeStorage,
   };
 
@@ -101,7 +101,7 @@ test('version-only SYNC_CONFIG storage event does not rewrite preferences', () =
       }),
     } as StorageEvent);
   } finally {
-    (globalThis as typeof globalThis & { window?: unknown }).window = originalWindow;
+    (globalThis as { window?: unknown }).window = originalWindow;
   }
 
   assert.equal(manager.state.autoSyncEnabled, false);
@@ -129,7 +129,7 @@ test('peer sync metadata does not cancel a provider write, but credential change
     loadProviderConnection: () => stored,
     notifyStateChange: () => {},
   };
-  (globalThis as typeof globalThis & { window?: unknown }).window = {
+  (globalThis as { window?: unknown }).window = {
     localStorage: fakeStorage,
   };
 
@@ -154,7 +154,7 @@ test('peer sync metadata does not cancel a provider write, but credential change
     });
     assert.equal(manager.providerWriteSeq.webdav, 4);
   } finally {
-    (globalThis as typeof globalThis & { window?: unknown }).window = originalWindow;
+    (globalThis as { window?: unknown }).window = originalWindow;
   }
 });
 
@@ -163,7 +163,7 @@ test('legacy combined SYNC_CONFIG storage event still applies preferences when p
   const originalWindow = globalThis.window;
   let stopCount = 0;
 
-  (globalThis as typeof globalThis & { window?: unknown }).window = {
+  (globalThis as { window?: unknown }).window = {
     localStorage: fakeStorage,
   };
 
@@ -202,7 +202,7 @@ test('legacy combined SYNC_CONFIG storage event still applies preferences when p
       }),
     } as StorageEvent);
   } finally {
-    (globalThis as typeof globalThis & { window?: unknown }).window = originalWindow;
+    (globalThis as { window?: unknown }).window = originalWindow;
   }
 
   assert.equal(manager.state.autoSyncEnabled, false);

@@ -25,7 +25,7 @@ test("HostTreeView React updates invalidate order when configs or sort mode chan
   install("cancelAnimationFrame", dom.window.cancelAnimationFrame.bind(dom.window));
   install("ResizeObserver", ResizeObserverStub);
   install("IS_REACT_ACT_ENVIRONMENT", true);
-  const scroller = dom.window.document.getElementById("scroll")!;
+  const scroller = dom.window.document.querySelector<HTMLDivElement>("#scroll")!;
   Object.defineProperties(scroller, { offsetHeight: { value: 800 }, offsetWidth: { value: 1280 } });
   const { act, createElement } = await import("react");
   const { createRoot } = await import("react-dom/client");

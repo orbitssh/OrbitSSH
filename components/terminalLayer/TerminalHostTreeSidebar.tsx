@@ -1266,7 +1266,7 @@ const TerminalHostTreeSidebarInner: React.FC<TerminalHostTreeSidebarProps> = ({
           onCollapse={handleCollapse}
         />
 
-        <ContextMenu open={rootContextMenuOpen} onOpenChange={handleRootContextMenuOpenChange}>
+        <ContextMenu onOpenChange={handleRootContextMenuOpenChange}>
           <ContextMenuTrigger asChild>
             <div
               className="flex-1 min-h-0 py-1"
@@ -1296,11 +1296,11 @@ const TerminalHostTreeSidebarInner: React.FC<TerminalHostTreeSidebarProps> = ({
               )}
             </div>
           </ContextMenuTrigger>
-          <ContextMenuContent data-section="terminal-host-tree-root-context">
+          {rootContextMenuOpen && <ContextMenuContent data-section="terminal-host-tree-root-context">
             <ContextMenuItem onClick={() => onNewHost?.()}>
               <Plus className="mr-2 h-4 w-4" /> {t('terminal.layer.hostTree.newHost')}
             </ContextMenuItem>
-          </ContextMenuContent>
+          </ContextMenuContent>}
         </ContextMenu>
       </div>
     </div>

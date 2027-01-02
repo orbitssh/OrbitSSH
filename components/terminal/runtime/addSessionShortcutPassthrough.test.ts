@@ -205,6 +205,7 @@ test('Ctrl+N opens AddToWorkspaceDialog inside a workspace and passes through to
       return JSON.stringify(modeResults);
     })()`);
 
+    assert.ok(typeof results === "string");
     const parsed = JSON.parse(results);
     for (const entry of parsed) {
       assert.deepEqual(entry.standalone.dialogCalls, [], `${entry.mode}: standalone must not open dialog`);

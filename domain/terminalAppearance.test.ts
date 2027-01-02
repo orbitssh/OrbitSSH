@@ -157,6 +157,7 @@ test("partial terminal updates preserve unrelated saved host fields", () => {
 
 test("applySessionFontSizeToHost overlays workspace pane font size", () => {
   const host: Host = {
+    os: 'linux',
     id: "host-1",
     label: "Server",
     hostname: "example.com",

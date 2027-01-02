@@ -143,7 +143,7 @@ export const SystemPanelRefreshButton = memo(function SystemPanelRefreshButton({
   );
 });
 
-export const SystemPanelSegmented = memo(function SystemPanelSegmented<T extends string>({
+function Segmented<T extends string>({
   value,
   options,
   onChange,
@@ -171,7 +171,9 @@ export const SystemPanelSegmented = memo(function SystemPanelSegmented<T extends
       ))}
     </div>
   );
-});
+}
+
+export const SystemPanelSegmented = memo(Segmented) as typeof Segmented;
 
 export const SystemPanelMetaBar = memo(function SystemPanelMetaBar({
   children,

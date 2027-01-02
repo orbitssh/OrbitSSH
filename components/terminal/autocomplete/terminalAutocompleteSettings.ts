@@ -43,7 +43,7 @@ export function resolveTerminalAutocompleteSettings(input: {
   }
 
   if (!terminalSettings) {
-    if (!blockLivePreview && restrictPtyRewrites !== true) return undefined;
+    if (!blockLivePreview) return undefined;
     return {
       ...(blockLivePreview ? { livePreview: false } : {}),
       ...(restrictPtyRewrites ? { allowLineReplacement: false } : {}),

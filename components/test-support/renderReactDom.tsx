@@ -54,14 +54,14 @@ export function installDomEnvironment(): DomEnvironment {
     });
   }
 
-  if (!dom.window.HTMLElement.prototype.attachEvent) {
+  if (!("attachEvent" in dom.window.HTMLElement.prototype)) {
     Object.defineProperty(dom.window.HTMLElement.prototype, "attachEvent", {
       configurable: true,
       writable: true,
       value: () => {},
     });
   }
-  if (!dom.window.HTMLElement.prototype.detachEvent) {
+  if (!("detachEvent" in dom.window.HTMLElement.prototype)) {
     Object.defineProperty(dom.window.HTMLElement.prototype, "detachEvent", {
       configurable: true,
       writable: true,
@@ -76,7 +76,7 @@ export function installDomEnvironment(): DomEnvironment {
   });
 
   return {
-    window: dom.window as Window & typeof globalThis,
+    window: dom.window as unknown as Window & typeof globalThis,
     document: dom.window.document,
     cleanup() {
       dom.window.close();

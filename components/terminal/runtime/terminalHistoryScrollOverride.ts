@@ -160,10 +160,7 @@ export const isHistoryPreviewPointerTarget = (
 ): boolean => {
   if (!target || !overlay) return false;
   if (target === overlay) return true;
-  if (typeof (overlay as HistoryPreviewNodeLike).contains === "function") {
-    return (overlay as HistoryPreviewNodeLike).contains(target as HistoryPreviewNodeLike);
-  }
-  return false;
+  return "contains" in overlay && typeof overlay.contains === "function" && overlay.contains(target);
 };
 
 export const shouldHideHistoryPreviewOnMouseDown = (

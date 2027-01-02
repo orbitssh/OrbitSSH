@@ -40,7 +40,10 @@ test('plugin contribution refresh failures discard the last successful snapshot'
 test('plugin contribution query changes hide the prior snapshot synchronously without flipping runtime availability', () => {
   const staleSnapshot = {
     locale: 'en',
-    plugins: [{ id: 'com.example.stale' }],
+    plugins: [{
+      id: 'com.example.stale', version: '1.0.0', displayName: 'Stale', description: '',
+      commands: [], keybindings: [], menus: [], settings: [], views: [],
+    }],
   } as NetcattyPluginContributionSnapshot;
   const selected = resolvePluginContributionLoadState({
     currentQueryKey: '{"context":{"terminal.sessionId":"session-2"}}',

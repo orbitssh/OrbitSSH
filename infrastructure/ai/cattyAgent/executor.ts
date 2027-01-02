@@ -53,7 +53,7 @@ export interface ExecutorContext {
   // Available sessions in scope
   sessions: Array<{
     sessionId: string;
-    hostId: string;
+    hostId?: string;
     hostname: string;
     label: string;
     os?: string;

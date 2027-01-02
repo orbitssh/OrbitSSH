@@ -101,7 +101,7 @@ export const useStoredString = <T extends string = string>(
     const {
       handleAdapterChange,
       handleBrowserStorage,
-    } = createStoredStringSyncHandlers({
+    } = createStoredStringSyncHandlers<T>({
       storageKey,
       fallback,
       isAllowedValue: validator,

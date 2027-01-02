@@ -196,8 +196,8 @@ test('standalone zoom entry commits parent-resolved pixels before switching to f
   // The CSS transition's starting lengths must already be px at that switch.
   const entry = resolvePaneMagnificationLayoutGeometry(original, origin);
   assert.deepEqual(entry, { left: '0px', top: '0px', width: '760px', height: '864px' });
-  assert.equal(entry.position, undefined);
-  assert.equal(entry.transitionDuration, undefined);
+  assert.equal(Reflect.get(entry, 'position'), undefined);
+  assert.equal(Reflect.get(entry, 'transitionDuration'), undefined);
   const target = resolvePaneMagnificationStyle(original, true, surface, 1, origin);
   assert.deepEqual(target, {
     ...geometryTransition,

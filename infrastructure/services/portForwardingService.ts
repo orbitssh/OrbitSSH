@@ -26,7 +26,7 @@ import { netcattyBridge } from './netcattyBridge';
 export interface PortForwardingConnection {
   ruleId: string;
   tunnelId: string;
-  status: 'inactive' | 'connecting' | 'active' | 'error';
+  status: PortForwardingRule['status'];
   error?: string;
   unsubscribe?: () => void;
   locallyInitiated?: boolean;

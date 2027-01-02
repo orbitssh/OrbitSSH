@@ -1,3 +1,4 @@
+import type { TerminalSessionStartersContext } from "./createTerminalSessionStarters.types";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createMockTerminalBackend } from "./testSupport/starterHarness";
@@ -84,7 +85,7 @@ test("getMissingChainHostIds reports unresolved jump hosts", () => {
 });
 
 test("startPluginConnection preserves the namespaced provider configuration and attaches the host session", async () => {
-  let captured: NetcattyPluginConnectionStartRequest | null = null;
+  let captured: NetcattyPluginConnectionStartRequest & { signal?: AbortSignal } | null = null;
   const attached: string[] = [];
   const statuses: string[] = [];
   let progressLogs: string[] = [];
@@ -3379,7 +3380,7 @@ test("restored SSH attach runs the live host startup command when the boot snaps
     startupCommand: "echo restored-startup",
     startupCommandRunMode: "paste" as const,
   };
-  const hostRef = { current: bootHost };
+  const hostRef: { current: typeof bootHost & { startupCommand?: string } } = { current: bootHost };
   let releaseDial: (() => void) | undefined;
   const dialStarted = new Promise<void>((resolve) => {
     releaseDial = resolve;
@@ -3455,7 +3456,7 @@ test("restored SSH attach ignores a live startup command for a different dial ta
 
   for (const { label, patch } of mismatches) {
     const sessionWrites: Array<{ id: string; data: string; automated?: boolean }> = [];
-    const hostRef = { current: bootHost };
+    const hostRef: { current: Omit<typeof bootHost, "protocol"> & { protocol: "ssh" | "telnet"; startupCommand?: string } } = { current: bootHost };
     let releaseDial: (() => void) | undefined;
     const dialStarted = new Promise<void>((resolve) => {
       releaseDial = resolve;
@@ -3513,7 +3514,7 @@ test("restored SSH attach still runs a hydrated startup command when only the de
     protocol: "ssh" as const,
     password: "secret",
   };
-  const hostRef = { current: bootHost };
+  const hostRef: { current: typeof bootHost & { startupCommand?: string } } = { current: bootHost };
   let releaseDial: (() => void) | undefined;
   const dialStarted = new Promise<void>((resolve) => {
     releaseDial = resolve;
@@ -4183,7 +4184,7 @@ test("startSSH forwards per-host SSH settings to the native bridge", async () =>
     write: (_data: string, cb?: () => void) => cb?.(),
     loadAddon: noop,
   };
-  await createTerminalSessionStarters(ctx as unknown as TerminalSessionStartersContext).startSSH(term);
+  await createTerminalSessionStarters(ctx as unknown as TerminalSessionStartersContext).startSSH(term as unknown as import("@xterm/xterm").Terminal);
 
   assert.equal(capturedOptions?.sshDebugLogEnabled, true);
   assert.equal(capturedOptions?.requiresMfa, true);

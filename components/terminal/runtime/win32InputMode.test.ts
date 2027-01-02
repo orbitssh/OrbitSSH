@@ -49,7 +49,7 @@ test("xterm preserves modified Enter keys as Win32 input records for ConPTY", as
     removeEventListener() {},
     dispatchEvent: () => true,
   });
-  window.HTMLCanvasElement.prototype.getContext = (() => ({
+  Object.assign(window.HTMLCanvasElement.prototype, { getContext: () => ({
     createLinearGradient: () => ({}),
     measureText: () => ({
       width: 10,
@@ -59,7 +59,7 @@ test("xterm preserves modified Enter keys as Win32 input records for ConPTY", as
     fillRect() {},
     clearRect() {},
     getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) }),
-  })) as typeof window.HTMLCanvasElement.prototype.getContext;
+  }) });
 
   const globals = [
     "window",
@@ -286,7 +286,7 @@ test("xterm in Win32 input mode drops synthetic dummy VKs when guarded while pre
     removeEventListener() {},
     dispatchEvent: () => true,
   });
-  window.HTMLCanvasElement.prototype.getContext = (() => ({
+  Object.assign(window.HTMLCanvasElement.prototype, { getContext: () => ({
     createLinearGradient: () => ({}),
     measureText: () => ({
       width: 10,
@@ -296,7 +296,7 @@ test("xterm in Win32 input mode drops synthetic dummy VKs when guarded while pre
     fillRect() {},
     clearRect() {},
     getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) }),
-  })) as typeof window.HTMLCanvasElement.prototype.getContext;
+  }) });
 
   const globals = [
     "window",
@@ -581,6 +581,7 @@ test("createXTermRuntime preserves Win32 punctuation and drops dummy keys (#4919
       }
     })()`);
 
+    assert.ok(typeof results === "string");
     const parsed = JSON.parse(results);
     assert.equal(parsed.win32Enabled, true);
     assert.deepEqual(parsed.punctuation, [

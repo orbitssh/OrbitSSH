@@ -86,7 +86,29 @@ function isProviderSyncMetadataOnlyStorageEvent(event: StorageEvent): boolean {
   }
 }
 
-export function loadInitialStateImpl(this: any): SyncManagerState {
+type StorageContext = {
+  state: SyncManagerState;
+  masterPassword: string | null;
+  adapters: Map<CloudProvider, CloudAdapter>;
+  providerWriteSeq: Record<CloudProvider, number>;
+  providerDecryptSeq: Record<CloudProvider, number>;
+  providerDecrypted: Record<CloudProvider, boolean>;
+  providerAuthAttemptSeq: Record<CloudProvider, number>;
+  providerAuthRestoreState: Record<CloudProvider, unknown>;
+  bumpSyncSecurityGeneration?(): void;
+  stopAutoSync(): void;
+  notifyStateChange(): void;
+  clearSyncAnchor(provider: CloudProvider): void;
+  syncBaseKey(provider: CloudProvider): string;
+  convergentProviderBaselineKey(provider: CloudProvider): string;
+  loadProviderConnection(provider: CloudProvider): ProviderConnection;
+  saveToStorage: typeof saveToStorageImpl;
+  removeFromStorage: typeof removeFromStorageImpl;
+  loadFromStorage: typeof loadFromStorageImpl;
+  safeJsonParse: typeof safeJsonParseImpl;
+};
+
+export function loadInitialStateImpl(this: StorageContext): SyncManagerState {
     // Load persisted configuration
     const masterKeyConfig = this.loadFromStorage<MasterKeyConfig>(
       SYNC_STORAGE_KEYS.MASTER_KEY_CONFIG
@@ -186,7 +208,7 @@ export function loadInitialStateImpl(this: any): SyncManagerState {
     };
   }
 
-export function loadProviderConnectionImpl(this: any,provider: CloudProvider): ProviderConnection {
+export function loadProviderConnectionImpl(this: StorageContext, provider: CloudProvider): ProviderConnection {
     const key = providerConnectionStorageKey(provider);
     const stored = this.loadFromStorage<Partial<ProviderConnection>>(key);
 
@@ -248,7 +270,7 @@ export function enforceLegacySingleProviderConnected(
   }
 }
 
-export function listRegisteredPluginProviderIdsImpl(this: any): string[] {
+export function listRegisteredPluginProviderIdsImpl(this: StorageContext): string[] {
   const raw = this.loadFromStorage<unknown>(SYNC_STORAGE_KEYS.PLUGIN_CLOUD_PROVIDERS);
   if (!Array.isArray(raw)) return [];
   return raw
@@ -552,7 +574,7 @@ function applySyncPreferencesFromStorage(
   }
 }
 
-export function handleStorageEventImpl(this: any, event: StorageEvent): void {
+export function handleStorageEventImpl(this: StorageContext, event: StorageEvent): void {
     if (event.storageArea !== window.localStorage) return;
     const key = event.key;
     if (!key) return;

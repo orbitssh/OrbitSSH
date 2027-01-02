@@ -136,7 +136,7 @@ test('broker -> existing model factory -> existing host HTTP transport -> loopba
       return structuredClone(await commandHandlers[operation](structuredClone(params)));
     },
   };
-  const mount = dom.window.eval('(' + fs.readFileSync(new URL('../../../examples/plugins/assistant/panel.js', import.meta.url), 'utf8').replace('export function mount', 'function mount') + ')');
+  const mount = dom.window.eval('(' + fs.readFileSync(new URL('../../../examples/plugins/assistant/panel.js', import.meta.url), 'utf8').replace('export function mount', 'function mount') + ')') as (root: HTMLElement, api: { commands: typeof commands; views: { onDidReceiveMessage: () => { dispose(): void } } }, id: string) => () => void;
   const dispose = mount(dom.window.document.body, { commands, views: { onDidReceiveMessage: () => ({ dispose() {} }) } }, 'com.netcatty.assistant.panel');
   t.after(dispose);
   const waitFor = async (condition: () => boolean) => {

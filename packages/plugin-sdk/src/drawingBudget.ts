@@ -63,7 +63,7 @@ function fallback(props: Item["props"], solid: boolean, horizontal: boolean) {
     const layout = props.layout as LayoutProps;
     next.layout = { ...layout, drawing: layout.drawing!.map(command => {
       if (!command.dash) return command;
-      const { dash, ...stroke } = command;
+      const { dash: _dash, ...stroke } = command;
       return stroke;
     }) };
   }

@@ -15,6 +15,8 @@ export interface StreamEventContext {
 }
 
 export interface CattyStreamChunk {
+  toolCall?: { toolCallId?: string; toolName?: string; input?: unknown };
+  reason?: string;
   type: string;
   text?: string;
   textDelta?: string;

@@ -5009,7 +5009,13 @@ const TerminalComponent: React.FC<TerminalProps> = ({
         sessionStartersRef.current?.reattachSession(term);
       },
       safeFit: (...args) => safeFitRef.current(...args),
-      resizeSession,
+      resizeSession: () => {
+        const term = termRef.current;
+        const backendId = sessionRef.current;
+        if (term && backendId && getSessionConnectedRef.current()) {
+          resizeSession(backendId, term.cols, term.rows);
+        }
+      },
       forceSyncRenderAfterResize,
       lastFittedSizeRef,
       isBootActiveRef,

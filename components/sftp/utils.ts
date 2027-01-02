@@ -1,3 +1,4 @@
+import { DEFAULT_SFTP_COLUMN_VISIBILITY, type ColumnWidths, type SftpColumnVisibility, type SortField, type SortOrder } from '../../application/state/sftp/columnLayout';
 /**
  * SFTP utility functions for formatting and file type detection
  */

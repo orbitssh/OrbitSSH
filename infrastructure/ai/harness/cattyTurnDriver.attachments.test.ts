@@ -9,7 +9,16 @@ import { SessionStateStore } from './sessionState';
 import { CattyTurnDriver } from './turnDrivers/cattyTurnDriver';
 import type { TurnDriverContext, TurnInput } from './turnDrivers/types';
 
-const mcpServerBridge = await import('../../../electron/bridges/mcpServerBridge.cjs');
+import { createRequire } from 'node:module';
+
+interface AttachmentBridge {
+  init(options: { sessions: Map<string, unknown>; sftpClients: Map<string, unknown>; cliDiscoveryFilePath: string }): void;
+  cleanup(): void;
+  updateAttachmentMetadata(attachments: Array<{ base64Data?: string; mediaType?: string; filename?: string; filePath?: string }>, chatSessionId?: string): void;
+  handleListAttachments(query: { chatSessionId: string }): { ok: boolean; attachments?: unknown[] };
+  handleReadAttachment(query: { chatSessionId: string; filename: string }): { ok: boolean; text?: string };
+}
+const mcpServerBridge: AttachmentBridge = createRequire(import.meta.url)('../../../electron/bridges/mcpServerBridge.cjs');
 
 /**
  * cleanup() deletes the CLI discovery file. Point it at a temp path so a test

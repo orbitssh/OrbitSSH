@@ -1,3 +1,4 @@
+import { TERMINAL_THEMES } from "../../infrastructure/config/terminalThemes";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -12,6 +13,7 @@ const theme = (id: string, type: "dark" | "light" = "dark"): TerminalTheme => ({
   name: id,
   type,
   colors: {
+    ...TERMINAL_THEMES[0].colors,
     background: type === "dark" ? "#111111" : "#eeeeee",
     foreground: type === "dark" ? "#eeeeee" : "#111111",
     cursor: "#22aaff",

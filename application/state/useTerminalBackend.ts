@@ -719,7 +719,7 @@ export const useTerminalBackend = () => {
           return onMoshSessionReady;
         },
       });
-      return api;
+      return api as typeof api & { readonly onMoshSessionReady?: typeof onMoshSessionReady };
     },
     [
       backendAvailable,

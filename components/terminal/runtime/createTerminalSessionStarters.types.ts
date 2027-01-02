@@ -146,6 +146,7 @@ export type TerminalSessionStartersContext = {
    * boot-time ctx, so mid-session host toggles (e.g. line timestamps) must be
    * read from this ref rather than the frozen `host` field.
    */
+  passwordPromptActiveRef?: { current: boolean };
   hostRef?: RefObject<Host & Pick<Partial<TerminalSession>, "localStartDir">>;
   keys: SSHKey[];
   identities?: Identity[];

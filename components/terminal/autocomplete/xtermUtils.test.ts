@@ -20,9 +20,9 @@ test("autocomplete on a disposed renderer does not double-send a key (#4539)", a
     addEventListener() {}, removeEventListener() {},
     addListener() {}, removeListener() {}, dispatchEvent: () => false,
   });
-  win.HTMLCanvasElement.prototype.getContext = () => ({
+  Object.assign(win.HTMLCanvasElement.prototype, { getContext: () => ({
     font: "10px monospace", measureText: () => ({ width: 8 }),
-  }) as unknown as CanvasRenderingContext2D;
+  }) });
   const globals = {
     window: win, document: win.document, HTMLElement: win.HTMLElement,
     HTMLTextAreaElement: win.HTMLTextAreaElement, Node: win.Node,

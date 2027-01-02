@@ -76,7 +76,7 @@ test('createCattyToolsFromCatalog injects plugin tools, host-stamps artifacts, a
   assert.equal(bundle.dynamicToolPolicies?.get('plugin_abc123_db_pin_chart_to_dashboard')?.write, true);
 
   const wrapped = withCattyToolContext(
-    chartTool as never,
+    chartTool,
     bundle.toolsContext['plugin_abc123_db_create_bi_chart'],
   );
   const rawResult = await (wrapped.execute as (args: Record<string, unknown>) => Promise<Record<string, unknown>>)({
@@ -129,7 +129,7 @@ test('createCattyToolsFromCatalog injects plugin tools, host-stamps artifacts, a
     },
   );
   const wrappedGlobal = withCattyToolContext(
-    globalBundle.tools['plugin_abc123_db_run_readonly_sql'] as never,
+    globalBundle.tools['plugin_abc123_db_run_readonly_sql'],
     globalBundle.toolsContext['plugin_abc123_db_run_readonly_sql'],
   );
   const globalRes = await (wrappedGlobal.execute as (args: Record<string, unknown>) => Promise<Record<string, unknown>>)({});

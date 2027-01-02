@@ -140,8 +140,9 @@ interface AIChatPanelContentProps {
   /** Mention Note: attach a Vault → Notes entry as inline context. */
   onMentionNote?: (note: VaultNote) => void;
   onOpenVaultNote?: (noteId: string) => void;
+  onOpenVaultSnippet?: (snippetId: string) => void;
   onOpenVaultHost?: (hostId: string) => void;
-  onOpenVaultSection?: (section: 'notes' | 'hosts') => void;
+  onOpenVaultSection?: (section: 'notes' | 'hosts' | 'snippets') => void;
   /** Hidden retained panels keep the composer warm without the message tree. */
   parked?: boolean;
   /** Disable header transitions while send preflight is in flight. */
@@ -240,6 +241,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
   onMentionNote,
   onOpenVaultNote,
   onOpenVaultHost,
+  onOpenVaultSnippet,
   onOpenVaultSection,
   orbit,
   parked = false,
@@ -472,6 +474,7 @@ export const AIChatPanelContent: React.FC<AIChatPanelContentProps> = ({
                 hosts={hosts}
                 onOpenVaultNote={onOpenVaultNote}
                 onOpenVaultHost={onOpenVaultHost}
+                onOpenVaultSnippet={onOpenVaultSnippet}
                 onOpenVaultSection={onOpenVaultSection}
               />
             </React.Profiler>

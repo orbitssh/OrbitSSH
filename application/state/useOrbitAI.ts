@@ -97,11 +97,13 @@ export function useOrbitComposer(scope: string, eligible: boolean) {
     setState('session' in result ? {revision, quota:result}
       : {revision, error:'error' in result ? result.error : 'failed'});
   }, [loadQuota, revision]);
+  // Invalidate all in-flight loads, including manual refreshes after mount.
+  const invalidateQuota = useCallback(() => { latest.current++; }, []);
   useEffect(() => {
     if (!active) { setState(undefined); return; }
     void refresh();
-    return () => { latest.current++; };
-  }, [active, refresh]);
+    return invalidateQuota;
+  }, [active, refresh, invalidateQuota]);
   const quota = active && state?.revision === revision ? state.quota : undefined;
   const error = active && state?.revision === revision ? state.error : undefined;
   return {

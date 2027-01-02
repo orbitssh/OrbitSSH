@@ -104,7 +104,7 @@ test("findActivePathConflict requires local endpoint on the candidate (downloadT
   ];
   assert.equal(
     findActivePathConflict(tasks, {
-      id: "broken-candidate",
+      id: "broken-candidate", targetConnectionId: undefined,
       targetPath: "/Users/me/Downloads/frpc.tar",
     }),
     undefined,

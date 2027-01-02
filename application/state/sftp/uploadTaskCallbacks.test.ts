@@ -28,6 +28,7 @@ test("upload task callbacks write through the transfer store without page callba
     sourcePath: "/local/file.bin",
     totalBytes: 100,
     isDirectory: false,
+    transferredBytes: 0, speed: 0, fileCount: 1, completedCount: 0,
   });
   callbacks.onTaskProgress?.("upload-1", {
     transferred: 40,

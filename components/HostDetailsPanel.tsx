@@ -728,7 +728,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
     && enabledProtocolCount === 1
     && !form.password
     && !form.identityId
-    && !form.keyId
+    && !form.identityFileId
     && !form.identityFilePaths?.length
     && !form.telnetPassword
     && !form.telnetIdentityId;
@@ -928,7 +928,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
       }
       if (proto === "ssh") {
         const plan = planSshProtocolRemoval(form, effectiveAuthHost, companionCredentialDrafts);
-        if (!plan.ok) {
+        if (plan.ok !== true) {
           toast.error(t(plan.reason === "tunnel"
             ? "hostDetails.protocol.sshRemovalTunnel"
             : "hostDetails.protocol.sshRemovalMultiple"));
@@ -952,7 +952,7 @@ const HostDetailsPanel: React.FC<HostDetailsPanelPropsWithResize> = ({
       return;
     }
     const billingPlan = billingEditor.prepare();
-    if (!billingPlan.ok) { toast.error(t(billingPlan.key)); return; }
+    if (billingPlan.ok !== true) { toast.error(t(billingPlan.key)); return; }
     const flushed = isRemoteDesktopPrimary ? undefined : await totpFlushRef.current?.();
     if (flushed && !flushed.ok) return;
     const hostname = form.hostname.trim()

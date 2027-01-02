@@ -75,6 +75,9 @@ test("connection test discards its temporary auth fields on close or target chan
     assert.equal(input("auth-username").value, "second-user");
   } finally {
     await act(async () => { root.unmount(); });
+    // Radix restores focus on the next timer turn using the DOM's CustomEvent.
+    // Keep this window's constructors installed until it has dispatched the event.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
     dom.window.close();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor);

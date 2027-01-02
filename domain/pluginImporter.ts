@@ -293,7 +293,8 @@ const normalizeKey = (value: JsonValue): SSHKey | null => {
   const passphrase = optionalRawStringValue(object, 'passphrase', 65_536);
   const filePath = stringValue(object.filePath, 8192);
   if (!label || !['RSA', 'ECDSA', 'ED25519'].includes(type ?? '')
-    || [privateKey, publicKey, certificate, passphrase].some((item) => item === INVALID_FIELD)
+    || privateKey === INVALID_FIELD || publicKey === INVALID_FIELD
+    || certificate === INVALID_FIELD || passphrase === INVALID_FIELD
     || (!privateKey && !filePath)) return null;
   return {
     id: crypto.randomUUID(),

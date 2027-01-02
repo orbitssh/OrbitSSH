@@ -27,7 +27,7 @@ test("plugin contribution change subscriptions forward desktop bridge events", (
   let disposed = false;
   setBridge({
     onPluginContributionsChanged: (listener) => {
-      subscribed = listener;
+      subscribed = () => listener({ reason: "test", pluginId: "example", revision: 1 });
       return () => { disposed = true; };
     },
   });

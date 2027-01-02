@@ -11,7 +11,7 @@ const DB_PLUGIN = 'plugin-vault:com.binaricat.netcatty-database.main' as const;
 const MONITOR_PLUGIN = 'plugin-vault:com.binaricat.netcatty-monitor.workbench' as const;
 
 function createDragEvent(
-  win: Window & typeof globalThis,
+  win: Pick<typeof globalThis, "Event">,
   type: string,
   options: { clientY?: number; dataTransfer?: Record<string, unknown> } = {},
 ) {

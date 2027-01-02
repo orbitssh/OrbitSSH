@@ -1,3 +1,4 @@
+import type { MutableRefObject } from "react";
 import { shouldBroadcastDuringSensitivePrompt } from "../../../domain/terminalBroadcast";
 import {
   EXTERNAL_EDITOR_OSC_CODE,

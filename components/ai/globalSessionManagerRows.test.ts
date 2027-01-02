@@ -3,6 +3,7 @@ import test from "node:test";
 
 import type { AISession } from "../../infrastructure/ai/types.ts";
 import {
+  type GlobalManagerTerminalInfo,
   buildGlobalManagerRebindTargets,
   buildGlobalManagerRows,
   collectGlobalManagerAgentIds,
@@ -41,7 +42,7 @@ const baseInput = () => ({
   terminalInfos: [
     { sessionId: "t-1", hostId: "h-1", label: "edge", hostname: "edge.example", connected: true },
     { sessionId: "t-2", hostId: "h-2", label: "core", hostname: "core.example", connected: true },
-  ],
+  ] as GlobalManagerTerminalInfo[],
   externalAgents,
   t,
 });

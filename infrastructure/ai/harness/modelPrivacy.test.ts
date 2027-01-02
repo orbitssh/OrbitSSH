@@ -597,7 +597,7 @@ test('legacy continuation secrets are discovered with each model prompt before p
       },
     },
   };
-  const source = { providerConfigId: 'synthetic', providerType: 'custom', modelId: 'synthetic' };
+  const source = { providerConfigId: 'synthetic', providerType: 'custom' as const, modelId: 'synthetic' };
   let fields: Array<Record<string, unknown> | undefined> = [];
   const getOpenAIChatAssistantFields = () => fields;
   const model = protectModel(createModelFromConfig({

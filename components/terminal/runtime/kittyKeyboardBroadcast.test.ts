@@ -589,6 +589,7 @@ test("native kitty broadcast targets keep Shift+Enter as CSI-u when custom kitty
     kittyMode: createKittyKeyboardModeState(),
     applicationCursorMode: false,
     shiftEnterSettings: {
+      shiftEnterForceText: false,
       shiftEnterNewlineEnabled: true,
       shiftEnterNewlineText: "\\e\\r",
     },

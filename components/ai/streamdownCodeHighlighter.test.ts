@@ -42,7 +42,7 @@ test('falls back to plain tokens for unsupported languages', () => {
 
   const result = highlighter.highlight({
     code: '*.* action(type="omfwd"\n           Target="10.185.3.1")\n',
-    language: 'conf',
+    language: 'conf' as HighlightOptions['language'],
     themes: ['github-light', 'github-dark'],
   });
 
@@ -63,7 +63,7 @@ test('uses supported aliases when highlighting generic config blocks', () => {
 
   const result = highlighter.highlight({
     code: '*.* action(type="omfwd")',
-    language: 'conf',
+    language: 'conf' as HighlightOptions['language'],
     themes: ['github-light', 'github-dark'],
   });
 
@@ -80,7 +80,7 @@ test('treats text fences as plain code without calling the delegate', () => {
 
   const result = highlighter.highlight({
     code: 'hello\nworld',
-    language: 'text',
+    language: 'text' as HighlightOptions['language'],
     themes: ['github-light', 'github-dark'],
   });
 

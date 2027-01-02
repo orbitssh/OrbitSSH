@@ -13,7 +13,7 @@ import { preparePluginHostStream } from '../../infrastructure/services/pluginHos
 import {
   getActiveConnection,
   startPortForward,
-  stopAndCleanupRule,
+  stopAndCleanupRuleAndWait,
 } from '../../infrastructure/services/portForwardingService';
 import { captureScreenSnapshot } from '../../infrastructure/scripts/screenSnapshotRegistry';
 import { activeTabStore } from './activeTabStore';
@@ -31,7 +31,7 @@ import { requestOpenPluginView } from './usePluginViewLifecycle';
 
 export interface PluginPortForwardRuntimeDeps {
   startPortForward?: typeof startPortForward;
-  stopAndCleanupRule?: typeof stopAndCleanupRule;
+  stopAndCleanupRule?: typeof stopAndCleanupRuleAndWait;
   getActiveConnection?: typeof getActiveConnection;
   getRuntimeRules?: typeof getPortForwardingRuntimeRules;
   applyRuntimeStatus?: typeof applyPortForwardingRuntimeStatus;
@@ -121,7 +121,7 @@ function summarizeSnippet(snippet: Snippet) {
     command: snippet.command,
     ...(snippet.package ? { package: snippet.package } : {}),
     ...(Array.isArray(snippet.tags) && snippet.tags.length > 0 ? { tags: [...snippet.tags] } : {}),
-    ...(snippet.shortcut ? { shortcut: snippet.shortcut } : {}),
+    ...(snippet.shortkey ? { shortcut: snippet.shortkey } : {}),
   };
 }
 
@@ -309,9 +309,10 @@ export async function handlePluginVaultDataRequest(
       const rules = readPortForwardRules();
       const rule = rules.find((item) => item.id === ruleId);
       if (!rule) return { ok: false, error: 'Port forwarding rule not found' };
-      const pfStop = ctx.portForwardRuntime?.stopAndCleanupRule ?? stopAndCleanupRule;
+      const pfStop = ctx.portForwardRuntime?.stopAndCleanupRule ?? stopAndCleanupRuleAndWait;
       const pfApplyStatus = ctx.portForwardRuntime?.applyRuntimeStatus ?? applyPortForwardingRuntimeStatus;
-      await pfStop(ruleId);
+      const stopped = await pfStop(ruleId);
+      if (!stopped.success) return { ok: false, error: stopped.error || 'Failed to stop port forwarding' };
       pfApplyStatus(ruleId, 'inactive', undefined);
       const latestRules = readPortForwardRules();
       const updated = overlayPortForwardRuntimeStatus(
@@ -327,8 +328,9 @@ export async function handlePluginVaultDataRequest(
       if (!rules.some((item) => item.id === ruleId)) {
         return { ok: false, error: 'Port forwarding rule not found' };
       }
-      const pfStop = ctx.portForwardRuntime?.stopAndCleanupRule ?? stopAndCleanupRule;
-      await pfStop(ruleId).catch(() => {});
+      const pfStop = ctx.portForwardRuntime?.stopAndCleanupRule ?? stopAndCleanupRuleAndWait;
+      const stopped = await pfStop(ruleId);
+      if (!stopped.success) return { ok: false, error: stopped.error || 'Failed to stop port forwarding' };
       const latestRules = readPortForwardRules();
       writePortForwardRules(latestRules.filter((item) => item.id !== ruleId));
       return { ok: true };
@@ -366,7 +368,7 @@ export async function handlePluginVaultDataRequest(
         command: String(payload.command ?? '').slice(0, 65536),
         ...(typeof payload.package === 'string' ? { package: payload.package } : {}),
         ...(Array.isArray(payload.tags) ? { tags: payload.tags.filter((t): t is string => typeof t === 'string') } : {}),
-        ...(typeof payload.shortcut === 'string' ? { shortcut: payload.shortcut } : {}),
+        ...(typeof payload.shortcut === 'string' ? { shortkey: payload.shortcut } : {}),
       };
       const nextList = existing
         ? vault.snippets.map((item) => (item.id === id ? nextSnippet : item))
@@ -452,7 +454,7 @@ export async function handlePluginVaultDataRequest(
         tabs.push({ id: session.id, kind: 'session', title: session.hostLabel || session.hostname || 'Terminal', active: activeTabId === session.id });
       }
       for (const logView of sessionRuntime?.logViews ?? []) {
-        tabs.push({ id: logView.id, kind: 'log', title: logView.title || 'Log', active: activeTabId === logView.id });
+        tabs.push({ id: logView.id, kind: 'log', title: logView.log?.hostLabel || 'Log', active: activeTabId === logView.id });
       }
       return { activeTabId, tabs: tabs.slice(0, 200) };
     }

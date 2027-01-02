@@ -96,7 +96,7 @@ describe('capabilityTools result fitting', () => {
     const store = new ToolOutputStore();
     const body = `${'note line\n'.repeat(1000)}important ending`;
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {
+      { aiExec: unexpectedExec,
         aiCapability: async () => ({
           ok: true,
           note: {
@@ -143,7 +143,7 @@ describe('capabilityTools result fitting', () => {
       content: body,
     });
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {},
+      { aiExec: unexpectedExec },
       { sessions: [] },
       [],
       'auto',
@@ -176,7 +176,7 @@ describe('capabilityTools result fitting', () => {
       content: 'x'.repeat(50_000),
     });
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {}, { sessions: [] }, [], 'auto', undefined, 'chat-1', store, dedup,
+      { aiExec: unexpectedExec }, { sessions: [] }, [], 'auto', undefined, 'chat-1', store, dedup,
     );
     const reader = withCattyToolContext(tools.tool_output_read, toolsContext.tool_output_read);
 
@@ -315,7 +315,7 @@ describe('capabilityTools result fitting', () => {
     let starts = 0;
     const dedup = new ToolResultDedup();
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      { aiCapability: async () => ({
+      { aiExec: unexpectedExec, aiCapability: async () => ({
         ok: true,
         jobId: `job-${++starts}`,
         status: 'running',
@@ -352,7 +352,7 @@ describe('capabilityTools result fitting', () => {
 describe('capabilityTools terminal context reader', () => {
   it('reads terminal context from the only scoped terminal when sessionId is omitted', async () => {
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {},
+      { aiExec: unexpectedExec },
       {
         sessions: [{
           sessionId: 'session-1',
@@ -399,7 +399,7 @@ describe('capabilityTools terminal context reader', () => {
     const store = new ToolOutputStore();
     const body = `${'terminal line output '.repeat(900)}important ending`;
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {},
+      { aiExec: unexpectedExec },
       {
         sessions: [{
           sessionId: 'session-1',
@@ -452,7 +452,7 @@ describe('capabilityTools terminal context reader', () => {
 
   it('asks for sessionId when multiple scoped terminals are available', async () => {
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {},
+      { aiExec: unexpectedExec },
       {
         sessions: [
           { sessionId: 'session-1', hostId: 'host-1', hostname: 'a', label: 'a', connected: true },
@@ -480,7 +480,7 @@ describe('capabilityTools terminal context reader', () => {
     const dedup = new ToolResultDedup();
     dedup.beginTurn();
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {},
+      { aiExec: unexpectedExec },
       {
         sessions: [{
           sessionId: 'session-1',
@@ -526,7 +526,7 @@ describe('capabilityTools terminal context reader', () => {
     const rpcCalls: Array<{ method: string; params: Record<string, unknown>; chatSessionId?: string }> = [];
     let localCalls = 0;
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {
+      { aiExec: unexpectedExec,
         aiCapability: async (method: string, params: Record<string, unknown>, chatSessionId?: string) => {
           rpcCalls.push({ method, params, chatSessionId });
           return {
@@ -601,7 +601,7 @@ describe('capabilityTools terminal polling', () => {
     const store = new ToolOutputStore();
     const dedup = new ToolResultDedup();
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {
+      { aiExec: unexpectedExec,
         aiCapability: async (method: string) => method.includes('jobStart')
           ? { ok: true, jobId: 'job-owned', status: 'running', nextOffset: 0 }
           : { ok: true, jobId: 'job-owned', status: 'running', output: 'x'.repeat(30_000), nextOffset: 30_000 },
@@ -622,7 +622,7 @@ describe('capabilityTools terminal polling', () => {
     const dedup = new ToolResultDedup();
     dedup.beginTurn();
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {
+      { aiExec: unexpectedExec,
         aiCapability: async () => ({
           ok: true,
           jobId: 'job-1',
@@ -655,7 +655,7 @@ describe('capabilityTools terminal polling', () => {
     const store = new ToolOutputStore();
     const rawOutput = `${'x '.repeat(400)}\n${'log line\n'.repeat(500)}MONITOR_MIDDLE_EVIDENCE_7319\n${'tail line\n'.repeat(500)}`;
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {
+      { aiExec: unexpectedExec,
         aiCapability: async () => ({
           ok: true,
           jobId: 'monitor-job-unique',
@@ -690,7 +690,7 @@ describe('capabilityTools terminal polling', () => {
   it('does not count empty monitor polls as output bursts', async () => {
     let polls = 0;
     const { tools, toolsContext } = createCattyToolsFromCatalog(
-      {
+      { aiExec: unexpectedExec,
         aiCapability: async () => ({
           ok: true,
           jobId: 'quiet-monitor-job',
@@ -782,7 +782,7 @@ describe('capabilityTools configurable toolOutputMaxChars', () => {
       const dedup = withDedup ? new ToolResultDedup() : undefined;
       dedup?.beginTurn();
       const { tools, toolsContext } = createCattyToolsFromCatalog(
-        {
+        { aiExec: unexpectedExec,
           aiCapability: async (_method: string, params: Record<string, unknown>) => ({
             ok: true,
             path: params.path,
@@ -967,3 +967,7 @@ describe('capabilityTools tool_output_read budget and window scaling (#4832)', (
     assert.doesNotMatch(third.error ?? '', /narrow the search/i);
   });
 });
+
+async function unexpectedExec(): Promise<never> {
+  throw new Error('Unexpected command execution in tool fixture');
+}

@@ -60,7 +60,7 @@ async function withFormHarness(
       assert.ok(btn, `Expected button "${label}"`);
       return btn;
     };
-    const getStatus = () => dom.window.document.querySelector('[role="status"]');
+    const getStatus = () => dom.window.document.querySelector<HTMLElement>('[role="status"]');
     const getModelInput = () => {
       const input = dom.window.document.querySelector<HTMLInputElement>(
         'input[placeholder="Search or type model ID..."], input[placeholder*="gpt-4o"]',

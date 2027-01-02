@@ -165,7 +165,7 @@ function installXtermDom(): JSDOM["window"] {
     rect() {},
     clip() {},
   };
-  win.HTMLCanvasElement.prototype.getContext = () => context as unknown as CanvasRenderingContext2D;
+  Object.assign(win.HTMLCanvasElement.prototype, { getContext: () => context });
   Object.assign(globalThis, {
     window: win,
     document: win.document,
@@ -187,7 +187,7 @@ async function loadXterm(): Promise<XTermModule> {
   if (xtermModule) return xtermModule;
   installXtermDom();
   const imported = await import("@xterm/xterm");
-  const terminal = (imported as { default?: XTermModule }).default?.Terminal
+  const terminal = (imported as unknown as { default?: XTermModule }).default?.Terminal
     ?? (imported as unknown as XTermModule).Terminal;
   xtermModule = { Terminal: terminal };
   return xtermModule;

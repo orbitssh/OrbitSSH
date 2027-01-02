@@ -1245,7 +1245,8 @@ test("copies path-backed clipboard files into local panes through stream transfe
       sftpId: null,
       isLocal: true,
       bridge: {
-        mkdirLocal: async () => {},
+        mkdirSftp: async () => assert.fail("unexpected remote directory"),
+      mkdirLocal: async () => {},
         startStreamTransfer: async (payload) => {
           transfers.push({
             sourcePath: payload.sourcePath,

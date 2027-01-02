@@ -46,7 +46,7 @@ test("retry reuses the same transfer id and starts a stream upload", async () =>
     getBrowseSftpId: () => "sftp-live",
     startStreamTransfer: async (options) => {
       streams.push(options as unknown as Record<string, unknown>);
-      return { transferId: options.transferId };
+      return { cancelled: false, transferId: options.transferId };
     },
     onPatch: (taskId, updates) => patches.push({ id: taskId, updates }),
   });

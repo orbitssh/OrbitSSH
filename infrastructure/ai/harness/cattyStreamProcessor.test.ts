@@ -92,7 +92,7 @@ describe('processCattyStream reasoning continuation', () => {
       streamSessionId: 'session-1',
       model,
       systemPrompt: 'test',
-      toolsBundle: { tools: {}, toolsContext: {} },
+      toolsBundle: { pendingScreenImages: [], tools: {}, toolsContext: {} },
       sdkMessages: [{ role: 'user', content: 'hello' }],
       signal: new AbortController().signal,
       currentAssistantMsgId: 'assistant-1',
@@ -156,7 +156,7 @@ describe('processCattyStream iteration limit', () => {
     });
     await processCattyStream({
       streamSessionId: 'session-1', model, systemPrompt: 'test',
-      toolsBundle: {
+      toolsBundle: { pendingScreenImages: [],
         tools: {
           terminal_poll: tool({
             inputSchema: jsonSchema<{ jobId: string }>({
@@ -275,7 +275,7 @@ describe('processCattyStream rAF reasoning batching', () => {
       streamSessionId: 'session-1',
       model,
       systemPrompt: 'test',
-      toolsBundle: { tools: {}, toolsContext: {} },
+      toolsBundle: { pendingScreenImages: [], tools: {}, toolsContext: {} },
       sdkMessages: [{ role: 'user', content: 'think' }],
       signal: new AbortController().signal,
       currentAssistantMsgId: 'assistant-1',
@@ -367,7 +367,7 @@ describe('processCattyStream rAF reasoning batching', () => {
       streamSessionId: 'session-1',
       model,
       systemPrompt: 'test',
-      toolsBundle: { tools: {}, toolsContext: {} },
+      toolsBundle: { pendingScreenImages: [], tools: {}, toolsContext: {} },
       sdkMessages: [{ role: 'user', content: 'think' }],
       signal: new AbortController().signal,
       currentAssistantMsgId: 'assistant-1',
@@ -472,7 +472,7 @@ describe('processCattyStream rAF reasoning batching', () => {
       streamSessionId: 'session-1',
       model,
       systemPrompt: 'test',
-      toolsBundle: {
+      toolsBundle: { pendingScreenImages: [],
         tools: {
           ping: tool({
             inputSchema: jsonSchema<Record<string, never>>({ type: 'object', properties: {} }),
@@ -560,7 +560,7 @@ describe('processCattyStream rAF reasoning batching', () => {
       streamSessionId: 'session-1',
       model,
       systemPrompt: 'test',
-      toolsBundle: { tools: {}, toolsContext: {} },
+      toolsBundle: { pendingScreenImages: [], tools: {}, toolsContext: {} },
       sdkMessages: [{ role: 'user', content: 'err' }],
       signal: new AbortController().signal,
       currentAssistantMsgId: 'assistant-1',

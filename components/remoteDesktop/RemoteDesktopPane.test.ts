@@ -56,3 +56,10 @@ test('RemoteDesktopPane wires ephemeral RDP server redirection into RdpCanvasVie
   assert.match(source, /const handleReconnect = useCallback\(\(\) => \{\s*clearActiveRedirection\(\);/);
   assert.match(source, /const handleDisconnect = useCallback\(\(\) => \{\s*clearActiveRedirection\(\);/);
 });
+
+test('RemoteDesktopPane observes overlay geometry while the registry reports AI control', () => {
+  const subscription = source.match(/return subscribeRemoteDesktopAiControlState\(sessionId,[\s\S]*?\n\s*\}\);/)?.[0];
+  assert.ok(subscription);
+  assert.match(subscription, /setAiControlActive\(state\.aiControlling\)/);
+  assert.match(subscription, /if \(state\.aiControlling\)\s*\{\s*refreshAiOverlayRect\(\)/);
+});

@@ -54,6 +54,7 @@ test('VaultHost keeps isVaultInitialized synchronized with hydrated hosts, keys,
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
   const host: Host = {
+    os: 'linux',
     id: 'host-1',
     label: 'test-myhost',
     hostname: '10.243.2.249',
@@ -81,7 +82,7 @@ test('VaultHost keeps isVaultInitialized synchronized with hydrated hosts, keys,
     username: 'user1',
     authMethod: 'key',
     keyId: 'key-1',
-    createdAt: 0,
+    created: 0,
   };
 
   publishVaultSnapshot(EMPTY_VAULT_SNAPSHOT);

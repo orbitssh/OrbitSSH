@@ -77,7 +77,7 @@ const MemoizedSidePanelMountedContent = memo(
 );
 MemoizedSidePanelMountedContent.displayName = 'MemoizedSidePanelMountedContent';
 
-type SidePanelContext = Record<string, any>;
+type SidePanelContext = Record<string, any> & { sftpPaneClosedTabIdsRef: React.MutableRefObject<Set<string>> };
 const SIDE_PANEL_TAB_DRAG_MIME = 'application/x-netcatty-sidepanel-tab';
 
 type SidePanelTabItem = {

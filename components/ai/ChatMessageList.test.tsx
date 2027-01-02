@@ -545,14 +545,14 @@ test('ChatMessageList renders script create tool results as artifact cards', () 
         {
           toolCallId: 'call-script-1',
           toolName: 'scripts_create',
-          content: {
+          content: JSON.stringify({
             ok: true,
             script: {
               id: 'script-1',
               label: 'Disk cleanup',
               language: 'javascript',
             },
-          },
+          }),
         },
       ],
     },

@@ -164,6 +164,7 @@ test("Shift+Insert uses onPaste and broadcasts clipboard bytes once across keybo
       }
       return JSON.stringify(results);
     })()`);
+    assert.ok(typeof results === "string");
     for (const result of JSON.parse(results)) {
       if (result.plainInsert) {
         assert.equal(result.pasteCalls, 1);

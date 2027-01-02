@@ -151,7 +151,7 @@ async function runCattyTurn(input: CattyTurnInput, ctx: TurnDriverContext): Prom
     ) => Promise<{ deletedCount: number }>;
   };
   const persistenceStatus = await toolOutputTempBridge.getToolOutputPersistenceStatus?.()
-    .catch(() => ({ durable: false }));
+    .catch(() => ({ durable: false, reason: 'Secure local storage is unavailable.' }));
   if (
     toolOutputTempBridge.writeToolOutputTemp
     && toolOutputTempBridge.readToolOutputTemp

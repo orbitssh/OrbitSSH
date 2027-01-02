@@ -43,6 +43,7 @@ import {
 
 /** Typed accessor for the Electron IPC bridge exposed on `window.netcatty`. */
 export interface AIBridge extends AiSessionsBackupBridge {
+  aiMcpSyncPermissionGrants?(rules: import('../../infrastructure/ai/harness/permissionGrants').PermissionGrantRule[]): Promise<{ ok: boolean; count?: number; error?: string }>;
   aiSdkAgentCleanup?: (chatSessionId: string) => Promise<{ ok: boolean }>;
   aiPrivacyClearSession?: (chatSessionId: string) => Promise<{ ok: boolean; error?: string }>;
   deleteChatToolOutputsTemp?: (chatSessionId: string) => Promise<{ deletedCount: number }>;

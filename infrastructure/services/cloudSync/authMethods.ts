@@ -698,7 +698,7 @@ export function createSyncedFileSignatureImpl(this: any,syncedFile: SyncedFile |
     return createSyncedFileSignatureCore(syncedFile);
   }
 
-export function loadSyncAnchorImpl(this: any,provider: CloudProvider): ProviderSyncAnchor | null {
+export function loadSyncAnchorImpl(this: { loadFromStorage<T>(key: string): T | null; syncAnchorKey(provider: CloudProvider): string },provider: CloudProvider): ProviderSyncAnchor | null {
     return this.loadFromStorage<ProviderSyncAnchor>(this.syncAnchorKey(provider));
   }
 

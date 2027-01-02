@@ -12,6 +12,8 @@ import {
 } from "./protocolVisuals";
 
 const host = (overrides: Partial<Host> = {}): Host => ({
+  tags: [],
+  os: 'linux',
   id: "host-1",
   label: "prod-db",
   hostname: "10.2.0.31",

@@ -99,7 +99,7 @@ export interface UsePortForwardingStateResult {
     identities: Identity[],
     onStatusChange?: (status: PortForwardingRule["status"], error?: string) => void,
     enableReconnect?: boolean,
-    terminalSettings?: { keepaliveInterval: number; keepaliveCountMax: number },
+    terminalSettings?: { verifyHostKeys: boolean; keepaliveInterval: number; keepaliveCountMax: number },
     knownHosts?: KnownHost[],
   ) => Promise<{ success: boolean; error?: string }>;
   stopTunnel: (
@@ -112,7 +112,7 @@ export interface UsePortForwardingStateResult {
     hosts: Host[],
     keys: SSHKey[],
     identities: Identity[],
-    terminalSettings?: { keepaliveInterval: number; keepaliveCountMax: number },
+    terminalSettings?: { verifyHostKeys: boolean; keepaliveInterval: number; keepaliveCountMax: number },
     knownHosts?: KnownHost[],
     hostNotFoundMessage?: string,
   ) => Promise<StartAllPortForwardsResult>;
@@ -420,7 +420,7 @@ const applyRuntimeSnapshotProjection = (
     setRuntimeProjection(normalizedRules);
   } else if (hasPortForwardingRuntimePresenceChanged({
     gone: [...goneRuleIds],
-    appeared: appearedRuleIds,
+    appeared: [...appearedRuleIds],
   })) {
     globalRules = normalizedRules;
     notifyListeners();
@@ -811,7 +811,7 @@ export const usePortForwardingState = (): UsePortForwardingStateResult => {
         error?: string,
       ) => void,
       enableReconnect = false,
-      terminalSettings?: { keepaliveInterval: number; keepaliveCountMax: number },
+      terminalSettings?: { verifyHostKeys: boolean; keepaliveInterval: number; keepaliveCountMax: number },
       knownHosts?: KnownHost[],
     ) => {
       return startPortForward(rule, host, hosts, keys, identities, (status, error) => {
@@ -851,7 +851,7 @@ export const usePortForwardingState = (): UsePortForwardingStateResult => {
       hosts: Host[],
       keys: SSHKey[],
       identities: Identity[],
-      terminalSettings?: { keepaliveInterval: number; keepaliveCountMax: number },
+      terminalSettings?: { verifyHostKeys: boolean; keepaliveInterval: number; keepaliveCountMax: number },
       knownHosts?: KnownHost[],
       hostNotFoundMessage?: string,
     ) => {

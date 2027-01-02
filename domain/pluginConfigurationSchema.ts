@@ -96,9 +96,10 @@ function assertRestrictedSchema(root: unknown): asserts root is Schema {
           || FORBIDDEN_PROPERTY_NAMES.has(name)) throw new TypeError('Schema property name is invalid');
         stack.push({ schema: child, depth: current.depth + 1 });
       }
+      const properties = schema.properties;
       if (schema.required !== undefined && (!Array.isArray(schema.required)
         || new Set(schema.required).size !== schema.required.length
-        || schema.required.some((name) => typeof name !== 'string' || !Object.hasOwn(schema.properties, name)))) {
+        || schema.required.some((name) => typeof name !== 'string' || !Object.hasOwn(properties, name)))) {
         throw new TypeError('Schema required fields are invalid');
       }
     } else if (schema.properties !== undefined || schema.required !== undefined || schema.additionalProperties !== undefined) {

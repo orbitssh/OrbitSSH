@@ -281,7 +281,7 @@ test("selectConnectionLogForTerminalDataCapture does not cross-match localhost l
     id: "open-local",
     sessionId: undefined,
     hostname: "localhost",
-    protocol: "local",
+    protocol: "local" as const,
     startTime: 3000,
   };
   const targetLocal = {
@@ -289,7 +289,7 @@ test("selectConnectionLogForTerminalDataCapture does not cross-match localhost l
     id: "target-local",
     sessionId: "session-local-a",
     hostname: "localhost",
-    protocol: "local",
+    protocol: "local" as const,
     startTime: 2000,
   };
 

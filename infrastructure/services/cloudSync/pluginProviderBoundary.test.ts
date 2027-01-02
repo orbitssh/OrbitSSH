@@ -280,7 +280,7 @@ describe('plugin provider manager boundary', () => {
         },
         async disconnect() {},
         async getAccount() {
-          return { account: { id: 'plugin-acct' } };
+          return { id: 'plugin-acct' };
         },
         async getCapabilities() {
           return {
@@ -351,7 +351,7 @@ describe('plugin provider manager boundary', () => {
           },
           async disconnect() {},
           async getAccount() {
-            return { account: { id: 'scalar-acct' } };
+            return { id: 'scalar-acct' };
           },
           async getCapabilities() {
             return {

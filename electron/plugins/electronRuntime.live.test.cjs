@@ -10,7 +10,7 @@ if (!process.versions.electron) {
   const path = require("node:path");
   const electron = require("electron");
 
-  const { PLUGIN_PROTOCOL_SCHEME } = require("./constants.cjs");
+  const { PLUGIN_DEV_ENV, PLUGIN_PROTOCOL_SCHEME } = require("./constants.cjs");
   const { inspectContributionIconSource } = require("./contributionIconService.cjs");
   const { createIsolatedContributionIconRasterizer } = require("./contributionIconRasterizer.cjs");
   const { createPluginHostService } = require("./hostService.cjs");
@@ -66,6 +66,8 @@ if (!process.versions.electron) {
     const service = createPluginHostService({
       app: electron.app,
       electron,
+      // The utility fixture has a Node entrypoint. Opt in only on this test host.
+      env: { [PLUGIN_DEV_ENV]: "1" },
       appRoot: runtimeAppRoot,
       runtimeDirectory,
       requestPermissionDecision: async (request) => ({

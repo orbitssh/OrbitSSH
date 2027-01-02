@@ -1,7 +1,9 @@
 const { randomUUID } = require("node:crypto");
 
 // Keep the renderer alive until its ConnectionLog replay writes have committed.
-function finalizeSessionLogs(webContents, { ipcMain, timeoutMs = 5000 } = {}) {
+/** @param {{ ipcMain?: NodeJS.EventEmitter, timeoutMs?: number }} [options] */
+function finalizeSessionLogs(webContents, options = {}) {
+  const { ipcMain, timeoutMs = 5000 } = options;
   if (!webContents || webContents.isDestroyed?.() || webContents.isCrashed?.()
     || typeof webContents.send !== "function"
     || typeof ipcMain?.on !== "function"

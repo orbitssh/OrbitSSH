@@ -86,7 +86,7 @@ interface PortForwardingProps {
   onNewHost?: () => void;
   onSaveHost?: (host: Host) => void;
   onCreateGroup?: (groupPath: string) => void;
-  terminalSettings?: { keepaliveInterval: number; keepaliveCountMax: number };
+  terminalSettings?: { verifyHostKeys: boolean; keepaliveInterval: number; keepaliveCountMax: number };
 }
 
 const PortForwarding: React.FC<PortForwardingProps> = ({
@@ -928,7 +928,7 @@ const PortForwarding: React.FC<PortForwardingProps> = ({
                     key={rule.id}
                     rule={rule}
                     host={hostById.get(rule.hostId)}
-                    viewMode={viewMode}
+                    viewMode={viewMode === "grid" ? "grid" : "list"}
                     isSelected={selectedRuleId === rule.id}
                     isPending={pendingOperations.has(rule.id)}
                     canStop={hasRuntimeTunnel(rule.id)}

@@ -7,7 +7,7 @@ test("preload common specs includes dnf alongside yum and apt", () => {
   assert.ok(COMMON_FIG_SPECS.includes("yum"));
   assert.ok(COMMON_FIG_SPECS.includes("dnf"));
   for (const command of ["ln", "stat", "wc", "cut", "uniq", "tee", "xargs"]) {
-    assert.ok(COMMON_FIG_SPECS.includes(command), `${command} should be preloaded`);
+    assert.ok(COMMON_FIG_SPECS.some(spec => spec === command), `${command} should be preloaded`);
   }
   const batch4Commands = [
     "echo", "which", "paste", "pwd", "clear", "su", "crontab", "env", "uname",
@@ -15,7 +15,7 @@ test("preload common specs includes dnf alongside yum and apt", () => {
     "basename", "dirname", "readlink", "more",
   ];
   for (const command of batch4Commands) {
-    assert.ok(COMMON_FIG_SPECS.includes(command), `${command} should be preloaded`);
+    assert.ok(COMMON_FIG_SPECS.some(spec => spec === command), `${command} should be preloaded`);
   }
 });
 

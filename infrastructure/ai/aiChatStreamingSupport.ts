@@ -158,6 +158,7 @@ export type StreamChunk =
 
 /** Shape of the netcatty bridge exposed on `window` (panel-specific subset). */
 export interface PanelBridge extends NetcattyBridge {
+  aiCodexGetIntegration?: Window['netcatty']['aiCodexGetIntegration'];
   credentialsDecrypt?: (value: string) => Promise<string>;
   aiSyncProviders?: (providers: Array<{ id: string; providerId: string; apiKey?: string; baseURL?: string; enabled: boolean }>) => Promise<{ ok: boolean }>;
   aiSyncWebSearch?: (apiHost: string | null, apiKey: string | null) => Promise<{ ok: boolean }>;
@@ -210,7 +211,7 @@ export interface PanelBridge extends NetcattyBridge {
 /** Terminal session info used throughout the streaming hooks. */
 export interface TerminalSessionInfo {
   sessionId: string;
-  hostId: string;
+  hostId?: string;
   hostname: string;
   label: string;
   os?: string;
@@ -278,7 +279,7 @@ function buildExplicitUserSkillsFallback(selectedUserSkillSlugs?: string[]): str
 }
 
 export async function resolveUserSkillsContext(
-  bridge: PanelBridge | undefined,
+  bridge: Pick<PanelBridge, 'aiUserSkillsBuildContext'> | undefined,
   prompt: string,
   selectedUserSkillSlugs?: string[],
 ): Promise<string> {

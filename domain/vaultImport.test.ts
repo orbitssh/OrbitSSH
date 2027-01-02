@@ -1151,6 +1151,8 @@ test("detectVaultImportFormat recognizes full MobaXterm configuration exports", 
 
 test("applyVaultHostImport skips duplicates by default", () => {
   const existing: Host = {
+    tags: [],
+    os: 'linux',
     id: "existing-1",
     label: "web",
     hostname: "10.0.0.10",
@@ -1189,6 +1191,8 @@ test("CSV import keeps same-endpoint rows that use different groups", () => {
 
 test("applyVaultHostImport keeps same-endpoint hosts when the group differs", () => {
   const existing: Host = {
+    tags: [],
+    os: 'linux',
     id: "existing-1",
     label: "direct",
     hostname: "10.10.10.10",
@@ -1214,6 +1218,8 @@ test("applyVaultHostImport keeps same-endpoint hosts when the group differs", ()
 
 test("applyVaultHostImport still skips same-endpoint hosts in the same group", () => {
   const existing: Host = {
+    tags: [],
+    os: 'linux',
     id: "existing-1",
     label: "direct",
     hostname: "10.10.10.10",

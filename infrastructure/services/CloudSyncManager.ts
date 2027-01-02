@@ -354,7 +354,7 @@ export class CloudSyncManager {
    */
   private notifyStateChange(): void {
     // Deep clone the state to ensure all nested objects are new references
-    const providers: Record<CloudProvider, ProviderConnection> = {};
+    const providers = { ...this.state.providers };
     for (const [providerId, connection] of Object.entries(this.state.providers)) {
       providers[providerId] = { ...connection };
     }

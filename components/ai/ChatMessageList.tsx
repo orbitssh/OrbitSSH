@@ -949,7 +949,7 @@ const ChatMessageList: React.FC<ChatMessageListProps> = ({
             !resolvedToolCallIds.has(tc.id) && lastAssistantMessage.executionStatus !== "cancelled",
           ) ?? [];
           if (pendingTcs.length === 0) return null;
-          const isActive = lastAssistantMessage.executionStatus !== "error";
+          const isActive = lastAssistantMessage.executionStatus !== "failed";
           const isToolRunning = !!(isStreaming && lastAssistantMessage.executionStatus === "running");
           const approvalCardCount = pendingTcs.reduce(
             (count, toolCall) => count + Math.max(1, codexApprovalsByItemId.get(toolCall.id)?.length ?? 0),

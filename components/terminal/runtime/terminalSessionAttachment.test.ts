@@ -136,12 +136,14 @@ const createContext = (showLineTimestamps: boolean, host: Record<string, unknown
     terminalSettingsRef: {
       current: {
         showLineTimestamps,
+        clearWipesScrollback: true,
         scrollOnOutput: false,
         forcePromptNewLine: false,
       },
     },
     terminalSettings: {
       showLineTimestamps,
+      clearWipesScrollback: true,
       scrollOnOutput: false,
       forcePromptNewLine: false,
     },
@@ -1237,7 +1239,11 @@ test("showing a pane preserves the background arrival second still queued with v
   }
 });
 
-test("hidden prompt formatting preserves PTY chunk boundaries", async () => {
+test("hidden prompt formatting preserves PTY chunk boundaries", async (t) => {
+  // The one-write assertion assumes the chunks arrive in the same second.
+  // Separate tests cover the deliberate flush at an arrival-second boundary.
+  const arrival = Date.now();
+  t.mock.method(Date, "now", () => arrival);
   const require = createRequire(import.meta.url);
   const { Terminal } = require("@xterm/xterm") as {
     Terminal: new (options: Record<string, unknown>) => XTerm;

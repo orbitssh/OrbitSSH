@@ -33,7 +33,7 @@ const ref = <T,>(current: T) => ({ current });
 // and real xterm writes. Unrelated visual effects are omitted by the hook seam.
 test("attached popups retain the active mode across snapshots and return, including hibernated homes", async (t) => {
   const bundle = buildSync({
-    stdin: { contents: 'export * from "./components/terminal/runtime/createXTermRuntime"; export {DEFAULT_TERMINAL_SETTINGS} from "./domain/models/terminal";', loader: "ts", resolveDir: root },
+    stdin: { contents: 'export * from "./components/terminal/runtime/createXTermRuntime"; export {normalizeTerminalSettings} from "./domain/models/terminal";', loader: "ts", resolveDir: root },
     bundle: true, format: "iife", globalName: "runtimeTest", platform: "browser", write: false,
     alias: {
       "node:diagnostics_channel": path.join(root, "infrastructure/shims/nodeDiagnosticsChannel.ts"),
@@ -59,7 +59,7 @@ test("attached popups retain the active mode across snapshots and return, includ
     };
   `);
   dom.window.eval(bundle);
-  const runtimeModule = dom.window.eval("runtimeTest");
+  const runtimeModule = dom.window.eval("runtimeTest") as Pick<typeof import("./createXTermRuntime"), "getTerminalPerCharacterInput" | "restoreTerminalPerCharacterInput"> & { createXTermRuntime(context: { host: Host; container: HTMLElement }): import("./createXTermRuntime").XTermRuntime } & Pick<typeof import("../../../domain/models/terminal"), "normalizeTerminalSettings">;
   try {
     for (const mode of [false, true]) for (const hibernated of [false, true]) {
       await t.test(`connected=${mode}, saved=${!mode}, home hibernated=${hibernated}`, async () => {
@@ -69,7 +69,7 @@ test("attached popups retain the active mode across snapshots and return, includ
         const session = { id: sessionId, hostId: "host", hostLabel: "Host", hostname: "127.0.0.1", username: "agent", protocol: "ssh" as const, status: "connected" as const, createdAt: 1 };
         const popupHost = resolveTerminalPopupHost({ title: "Host", startupCommand: "", parentSessionId: sessionId, sourceSession: session, attachSessionId: sessionId }, [savedHost]);
         assert.equal(popupHost.sshInputCompatibility, !mode, "the popup sees the latest vault preference");
-        const settings = { ...runtimeModule.DEFAULT_TERMINAL_SETTINGS, rendererType: "dom", fontLigatures: false, cursorBlink: false };
+        const settings = { ...runtimeModule.normalizeTerminalSettings(), rendererType: "dom", fontLigatures: false, cursorBlink: false };
         const homeSettings = ref(settings);
         const writes: string[] = [];
         const makeContext = (host: Host, settingsRef = ref(settings)) => ({

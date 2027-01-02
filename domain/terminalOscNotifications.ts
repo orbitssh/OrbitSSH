@@ -300,7 +300,7 @@ export class OscNotificationStreamScanner {
       }
       remainder += input.slice(index, esc);
       const scanned = readOscAt(input, esc);
-      if (scanned.incomplete) {
+      if (scanned.incomplete !== false) {
         const leftover = input.slice(esc);
         if (leftover.length > OSC_NOTIFICATION_CARRY_MAX) {
           remainder += leftover;

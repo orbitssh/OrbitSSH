@@ -661,7 +661,7 @@ test("resolveAutocompleteAnchorInViewport ignores the helper textarea horizontal
 
 function suggestion(partial: {
   text: string;
-  source: "history" | "path" | "snippet" | "fig";
+  source: import("./autocomplete/completionEngine").SuggestionSource;
   score?: number;
   displayText?: string;
   fileType?: "file" | "directory" | "symlink";

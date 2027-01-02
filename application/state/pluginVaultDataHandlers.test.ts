@@ -232,7 +232,7 @@ test('views.open resolves visible contribution, triggers open without polluting 
           plugins: [{
             id: 'com.example.db',
             version: '1.0.0',
-            displayName: 'Database',
+            displayName: 'Database', description: '',
             commands: [],
             keybindings: [],
             menus: [],
@@ -266,4 +266,38 @@ test('views.open resolves visible contribution, triggers open without polluting 
     /not available/,
   );
   assert.equal(opened.length, 1);
+});
+
+test('plugin shortcut round-trips through the terminal snippet shortkey', async () => {
+  const ctx = makeContext({});
+  const vault = ctx.getVault();
+  ctx.getVault = () => vault;
+  vault.updateSnippets = async (update) => {
+    vault.snippets = typeof update === 'function' ? update(vault.snippets) : update;
+    return 'written' as const;
+  };
+  const snippet = { id: 'shortcut-1', label: 'Uptime', command: 'uptime', shortcut: 'F1' };
+  await handlePluginVaultDataRequest('snippets.save', snippet, ctx);
+  assert.equal(vault.snippets[0].shortkey, snippet.shortcut);
+  assert.deepEqual(await handlePluginVaultDataRequest('snippets.get', { id: snippet.id }, ctx), {
+    found: true, snippet,
+  });
+});
+
+test('plugin does not report a stopped tunnel or delete its rule when cleanup fails', async () => {
+  const restore = installMemoryLocalStorage();
+  try {
+    localStorageAdapter.write(STORAGE_KEY_PORT_FORWARDING, sampleRules);
+    const ctx = makeContext({
+      stopAndCleanupRule: async () => ({ success: false, error: 'still active' }),
+      applyRuntimeStatus: () => assert.fail('must preserve the active status'),
+    });
+    for (const op of ['portForward.stop', 'portForward.delete']) {
+      const result = await handlePluginVaultDataRequest(op, { ruleId: 'rule-active' }, ctx);
+      assert.deepEqual(result, { ok: false, error: 'still active' });
+      assert.deepEqual(localStorageAdapter.read(STORAGE_KEY_PORT_FORWARDING), sampleRules);
+    }
+  } finally {
+    restore();
+  }
 });

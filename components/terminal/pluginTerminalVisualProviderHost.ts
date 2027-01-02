@@ -129,6 +129,8 @@ function disposeAll(values: Array<IDisposable | undefined>): void {
 }
 
 export class PluginTerminalVisualProviderHost implements IDisposable {
+  #isAlternateScreen() { return this.#term.buffer.active.type === 'alternate'; }
+
   readonly #term: XTerm;
   readonly #request: RequestPluginTerminalProviders;
   readonly #disposables: IDisposable[] = [];
@@ -374,7 +376,7 @@ export class PluginTerminalVisualProviderHost implements IDisposable {
     this.#matcherTimer = undefined;
     if (this.#disposed || !this.#active || !this.#visible
       || !this.#isProviderAvailable('terminal.matcher')) return;
-    if (this.#term.buffer.active.type === 'alternate') {
+    if (this.#isAlternateScreen()) {
       disposeAll(this.#matcherDecorations);
       return;
     }
@@ -391,7 +393,7 @@ export class PluginTerminalVisualProviderHost implements IDisposable {
       );
       if (this.#disposed || !this.#active || !this.#visible || response.stale
         || generation !== this.#matcherGeneration) return;
-      if (this.#term.buffer.active.type === 'alternate') {
+      if (this.#isAlternateScreen()) {
         disposeAll(this.#matcherDecorations);
         return;
       }

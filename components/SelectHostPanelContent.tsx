@@ -1,3 +1,5 @@
+import { DEFAULT_TERMINAL_THEME } from '../application/state/settingsStateDefaults';
+import { DEFAULT_FONT_SIZE } from '../infrastructure/config/fonts';
 import { compareHostAddresses } from "../domain/hostAddressSort";
 import {
   Check,
@@ -661,6 +663,8 @@ export const SelectHostPanelContent: React.FC<SelectHostPanelContentProps> = ({
           <Suspense fallback={null}>
             <HostDetailsPanel
               initialData={null}
+              terminalThemeId={DEFAULT_TERMINAL_THEME}
+              terminalFontSize={DEFAULT_FONT_SIZE}
               availableKeys={availableKeys}
               identities={identities}
               proxyProfiles={proxyProfiles}

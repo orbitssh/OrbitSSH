@@ -64,14 +64,13 @@ export function ExternalEditorSettingsSection() {
 
   useEffect(() => {
     setIsEditingExecutablePath(false);
-    setExecutablePathDraft(selectedConfig.executablePath);
   }, [selectedEditor]);
 
   useEffect(() => {
     if (!isEditingExecutablePath) {
       setExecutablePathDraft(selectedConfig.executablePath);
     }
-  }, [isEditingExecutablePath, selectedConfig.executablePath]);
+  }, [selectedEditor, isEditingExecutablePath, selectedConfig.executablePath]);
 
   const commitExecutablePathDraft = useCallback(
     (editorId: ExternalEditorPresetId, rawValue: string) => {

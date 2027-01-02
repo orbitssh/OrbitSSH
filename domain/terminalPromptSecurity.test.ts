@@ -277,7 +277,7 @@ test('bash PS2 is trusted only while a heredoc continuation is open (#3796)', ()
 });
 
 test('prompt observation keeps the heredoc opener and drops it after the shell returns (#3796)', () => {
-  let state = { origin: '', current: '' };
+  let state: ReturnType<typeof foldTerminalPromptSecurityOutput> = { origin: '', current: '', promptText: '', pendingCr: false };
   state = foldTerminalPromptSecurityOutput(state, '[root@h ~]# cat >> f << EOF\r\n');
   state = foldTerminalPromptSecurityOutput(state, '> echo madvise > /sys/kernel/mm/transparent_hugepage/enabled\r\n');
   state = foldTerminalPromptSecurityOutput(state, '> ');
@@ -289,7 +289,7 @@ test('prompt observation keeps the heredoc opener and drops it after the shell r
   assert.equal(isConfirmedTerminalShellPrompt(state.promptText), false);
   assert.equal(isUntrustedTerminalInputPrompt(state.promptText), true);
 
-  state = { origin: '', current: '' };
+  state = { origin: '', current: '', promptText: '', pendingCr: false };
   state = foldTerminalPromptSecurityOutput(state, "[root@h ~]# read -s -p '> ' secret\r\n");
   state = foldTerminalPromptSecurityOutput(state, '> ');
   assert.equal(isConfirmedTerminalShellPrompt(state.promptText), false);
@@ -301,7 +301,7 @@ test('prompt observation keeps the heredoc opener and drops it after the shell r
 });
 
 test('prompt observation coalesces a CRLF split across chunks (#3796)', () => {
-  let state = { origin: '', current: '' };
+  let state: ReturnType<typeof foldTerminalPromptSecurityOutput> = { origin: '', current: '', promptText: '', pendingCr: false };
   state = foldTerminalPromptSecurityOutput(state, "[root@h ~]# cat >> f << EOF\r");
   state = foldTerminalPromptSecurityOutput(state, '\n> ');
   assert.equal(isConfirmedTerminalShellPrompt(state.promptText), true);
@@ -321,7 +321,7 @@ test('vim ex command-line is not an untrusted input prompt (#3422)', () => {
 test('renderer and main-process prompt classifiers stay aligned', () => {
   const cases: Array<[
     string,
-    { allowHostStyleGreaterThan?: boolean } | undefined,
+    { allowHostStyleGreaterThan?: boolean; alternateScreen?: boolean } | undefined,
     boolean,
   ]> = [
     ['Custom authentication> ', undefined, true],

@@ -306,7 +306,7 @@ export const ProviderConfigForm: React.FC<{
       apiKey: form.apiKey,
       providerId: provider.providerId,
     });
-    if (!inputCheck.ok) {
+    if (inputCheck.ok !== true) {
       probeRequestIdRef.current += 1;
       setIsTesting(false);
       setProbeResult({
@@ -337,7 +337,7 @@ export const ProviderConfigForm: React.FC<{
         skipTLSVerify: form.skipTLSVerify,
       });
       if (probeRequestIdRef.current !== requestId) return;
-      if (!run.ok) {
+      if (run.ok !== true) {
         setProbeResult({
           health: "error",
           message: t(

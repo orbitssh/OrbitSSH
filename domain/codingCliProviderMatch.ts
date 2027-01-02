@@ -5,7 +5,7 @@ import {
 } from './codingCliTitleParse';
 import type { Host, TerminalSession } from '../types';
 
-export type SessionCodingCliSource = Pick<
+export type SessionCodingCliSource = Partial<Pick<
   TerminalSession,
   | 'dynamicTitle'
   | 'startupCommand'
@@ -14,7 +14,7 @@ export type SessionCodingCliSource = Pick<
   | 'localShell'
   | 'localShellName'
   | 'codingCliProviderId'
-> & {
+>> & {
   hostStartupCommand?: Host['startupCommand'];
 };
 

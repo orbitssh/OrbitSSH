@@ -26,6 +26,9 @@ function installEmptyLocalStorage(t: test.TestContext): Map<string, string> {
 }
 
 const host = (identityFileId?: string): Host => ({
+  username: '',
+  tags: [],
+  os: 'linux',
   id: "host-1",
   label: "Host",
   hostname: "host.example.com",

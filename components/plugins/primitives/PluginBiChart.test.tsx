@@ -170,6 +170,7 @@ test('PluginBiChart renders all 10 chart types, supports datumClick cross-filter
     });
     assert.equal(events.length, 1);
     assert.equal(events[0].name, 'exportSvg');
+    assert.ok(events[0].detail && 'svg' in events[0].detail && 'suggestedName' in events[0].detail);
     assert.match(String(events[0].detail?.svg), /^<svg[^>]+xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
     assert.equal(events[0].detail?.suggestedName, 'latency-vs-throughput.svg');
 

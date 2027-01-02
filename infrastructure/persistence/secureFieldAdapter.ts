@@ -528,7 +528,7 @@ export async function encryptProviderSecrets(conn: ProviderConnection): Promise<
       if (sealed) {
         out.config = {
           [PLUGIN_CONFIG_ENVELOPE_KEY]: sealed,
-        } as ProviderConnection["config"];
+        };
       }
     }
   }

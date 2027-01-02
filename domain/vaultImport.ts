@@ -383,7 +383,7 @@ const createHost = (input: {
   vncConfig?: VncConfig;
 }): Host => {
   const built = buildVaultHostFromDraft(input);
-  if (!built.ok) {
+  if (built.ok !== true) {
     throw new Error(built.error);
   }
   return built.host;
@@ -1960,7 +1960,7 @@ export function applyVaultHostImport(
   ) as string[];
 
   return {
-    hosts: [...existingHosts, ...newHosts].map(sanitizeHost),
+    hosts: [...existingHosts, ...newHosts].map((host) => sanitizeHost(host)),
     customGroups,
     addedCount: newHosts.length,
     skippedExistingCount,

@@ -1,3 +1,4 @@
+import { normalizeTerminalSettings } from "../../../domain/models/terminal";
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -35,7 +36,7 @@ test("shouldApplyUserCursorPreference applies full preferences only for shape or
   );
   assert.equal(
     shouldApplyUserCursorPreference(previous, snapshotUserCursorPreference({
-      cursorShape: "bar",
+      cursorShape: "bar" as const,
       cursorBlink: true,
     })),
     true,
@@ -217,7 +218,8 @@ test("installUserCursorPreferenceGuard restores blink without consuming cursor-s
   };
   const settingsRef = {
     current: {
-      cursorShape: "bar",
+      ...normalizeTerminalSettings(),
+      cursorShape: "bar" as const,
       cursorBlink: true,
     },
   };
@@ -261,7 +263,8 @@ test("installUserCursorPreferenceGuard restores cursor blink after private mode 
   };
   const settingsRef = {
     current: {
-      cursorShape: "underline",
+      ...normalizeTerminalSettings(),
+      cursorShape: "underline" as const,
       cursorBlink: true,
     },
   };

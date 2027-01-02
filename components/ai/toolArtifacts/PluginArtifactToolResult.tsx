@@ -190,7 +190,7 @@ const BiChartArtifactView: React.FC<{ artifact: PluginBiChartRenderedArtifact }>
 
       {/* Host-rendered interactive PluginBiChart */}
       <div className="min-w-0 rounded-lg bg-background/70 dark:bg-black/20 p-1.5">
-        <PluginBiChart {...chartProps} />
+        <PluginBiChart {...chartProps} onWidgetEvent={() => { /* Inline results have no plugin view session. */ }} />
       </div>
 
       {/* Optional collapsible SQL inspector */}

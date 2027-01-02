@@ -11,7 +11,11 @@ import { selectConnectionLogForTerminalDataCapture } from '../../domain/connecti
 import type { TerminalSession } from '../../domain/models';
 import { createConnectionLogBuffer } from '../../components/terminal/connectionLogBuffer';
 import { handleTerminalDataCaptureImpl, startRestoredSessionConnectionLogImpl } from './AppHandlers';
-import { createPreloadApi } from '../../electron/preload/api.cjs';
+import { createRequire } from 'node:module';
+// Load the Electron preload using the same CommonJS boundary as the app.
+const { createPreloadApi } = createRequire(import.meta.url)('../../electron/preload/api.cjs') as {
+  createPreloadApi(context: { ipcRenderer: EventEmitter }): Required<Pick<NetcattyBridge, 'onFinalizeSessionLogs'>>;
+};
 import { finalizeSessionLogs } from '../../electron/bridges/sessionLogShutdown.cjs';
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));

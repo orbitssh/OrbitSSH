@@ -542,7 +542,7 @@ async function executeSnippetOrScriptRun(
   }
 
   const applied = applySnippetVariables(snippet.command, variableValues);
-  if (!applied.ok) {
+  if (applied.ok !== true) {
     return { ok: false, error: `Missing snippet variable "${applied.missing.join('", "')}".` };
   }
   const command = applied.command;
@@ -739,7 +739,7 @@ export async function handleVaultAgentOp(
         return { ok: false, error: 'Session close is not available in this window.' };
       }
       const closed = deps.closeSession(sessionId);
-      if (!closed.ok) return closed;
+      if (closed.ok !== true) return closed;
       return { ok: true, sessionId, status: 'closed' };
     }
     case 'host.get': {
@@ -864,7 +864,7 @@ export async function handleVaultAgentOp(
     }
     case 'hosts.create': {
       const parsedDrafts = parseVaultHostDraftsInput(params.hosts);
-      if (!parsedDrafts.ok) return { ok: false, error: parsedDrafts.error };
+      if (parsedDrafts.ok !== true) return { ok: false, error: parsedDrafts.error };
 
       const dryRun = parseOptionalBoolean(params.dryRun) ?? false;
       const skipDuplicates = parseOptionalBoolean(params.skipDuplicates) ?? true;
@@ -974,7 +974,7 @@ export async function handleVaultAgentOp(
             proxyProfiles: deps.proxyProfiles,
           },
         );
-        if (!updated.ok) return updated;
+        if (updated.ok !== true) return updated;
         updatedHost = updated.updatedHost;
         updatedHosts = updated.hosts;
         updatedCustomGroups = updated.customGroups;
@@ -1015,7 +1015,7 @@ export async function handleVaultAgentOp(
         deps.resolveEffectiveHost,
         deps.getGroupConfigs(),
       );
-      if (!deleted.ok) return deleted;
+      if (deleted.ok !== true) return deleted;
 
       deps.updateHosts(deleted.hosts);
       return {
@@ -1175,9 +1175,9 @@ export async function handleVaultAgentOp(
       if (!title) return { ok: false, error: 'title is required.' };
       const content = typeof params.content === 'string' ? params.content : '';
       const linkedHostIds = parseOptionalStringArray(params.linkedHostIds, 'linkedHostIds');
-      if (linkedHostIds && 'error' in linkedHostIds) return { ok: false, error: linkedHostIds.error };
+      if (isParseError(linkedHostIds)) return { ok: false, error: linkedHostIds.error };
       const tags = parseOptionalStringArray(params.tags, 'tags');
-      if (tags && 'error' in tags) return { ok: false, error: tags.error };
+      if (isParseError(tags)) return { ok: false, error: tags.error };
       const note = sanitizeVaultNote({
         title,
         content,
@@ -1195,9 +1195,9 @@ export async function handleVaultAgentOp(
       const existing = deps.getNotes().find((entry) => entry.id === noteId);
       if (!existing) return { ok: false, error: `Vault note "${noteId}" was not found.` };
       const linkedHostIds = parseOptionalStringArray(params.linkedHostIds, 'linkedHostIds');
-      if (linkedHostIds && 'error' in linkedHostIds) return { ok: false, error: linkedHostIds.error };
+      if (isParseError(linkedHostIds)) return { ok: false, error: linkedHostIds.error };
       const tags = parseOptionalStringArray(params.tags, 'tags');
-      if (tags && 'error' in tags) return { ok: false, error: tags.error };
+      if (isParseError(tags)) return { ok: false, error: tags.error };
       const note = sanitizeVaultNote({
         ...existing,
         title: params.title !== undefined ? sanitizeNoteTitle(params.title) : existing.title,
@@ -1312,7 +1312,7 @@ export async function handleVaultAgentOp(
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
-      if (!committed.ok) {
+      if (committed.ok !== true) {
         return 'superseded' in committed
           ? { ok: false, error: 'The Vault changed while the group was being saved. Please retry.' }
           : committed;
@@ -1345,7 +1345,7 @@ export async function handleVaultAgentOp(
       } catch (error) {
         return { ok: false, error: error instanceof Error ? error.message : String(error) };
       }
-      if (!committed.ok) {
+      if (committed.ok !== true) {
         return 'superseded' in committed
           ? { ok: false, error: 'The Vault changed while the group was being deleted. Please retry.' }
           : committed;
@@ -1366,7 +1366,7 @@ export async function handleVaultAgentOp(
     }
     case 'snippets.create': {
       const built = buildSnippetFromAgentDraft(snippetDraftFromParams(params), deps.snippets);
-      if (!built.ok) return { ok: false, error: built.error };
+      if (built.ok !== true) return { ok: false, error: built.error };
       const merged = applySnippetCreateToVault(deps.snippets, deps.getHosts(), built.snippet);
       deps.updateSnippets(merged.snippets);
       deps.updateHosts(merged.hosts);
@@ -1377,7 +1377,7 @@ export async function handleVaultAgentOp(
       const existing = deps.snippets.find((entry) => entry.id === snippetId);
       if (!existing) return { ok: false, error: `Snippet "${snippetId}" was not found.` };
       const patched = applySnippetAgentPatch(existing, snippetDraftFromParams(params));
-      if (!patched.ok) return { ok: false, error: patched.error };
+      if (patched.ok !== true) return { ok: false, error: patched.error };
       const merged = applySnippetUpdateToVault(
         deps.snippets,
         deps.getHosts(),
@@ -1423,7 +1423,7 @@ export async function handleVaultAgentOp(
         deps.snippets,
         { forceKind: 'script' },
       );
-      if (!built.ok) return { ok: false, error: built.error };
+      if (built.ok !== true) return { ok: false, error: built.error };
       const merged = applySnippetCreateToVault(deps.snippets, deps.getHosts(), built.snippet);
       deps.updateSnippets(merged.snippets);
       deps.updateHosts(merged.hosts);
@@ -1436,7 +1436,7 @@ export async function handleVaultAgentOp(
         return { ok: false, error: `Script "${scriptId}" was not found.` };
       }
       const patched = applySnippetAgentPatch(existing, snippetDraftFromParams(params), { forceKind: 'script' });
-      if (!patched.ok) return { ok: false, error: patched.error };
+      if (patched.ok !== true) return { ok: false, error: patched.error };
       const merged = applySnippetUpdateToVault(
         deps.snippets,
         deps.getHosts(),
@@ -1486,21 +1486,21 @@ export async function handleVaultAgentOp(
       const runId = String(params.runId || '');
       if (!runId) return { ok: false, error: 'runId is required.' };
       const result = await stopScriptRun(runId);
-      if (!result.ok) return { ok: false, error: `Script run "${runId}" was not found or could not be stopped.` };
+      if (result.ok !== true) return { ok: false, error: `Script run "${runId}" was not found or could not be stopped.` };
       return { ok: true, runId };
     }
     case 'scripts.run.pause': {
       const runId = String(params.runId || '');
       if (!runId) return { ok: false, error: 'runId is required.' };
       const result = await pauseScriptRun(runId);
-      if (!result.ok) return { ok: false, error: `Script run "${runId}" was not found or could not be paused.` };
+      if (result.ok !== true) return { ok: false, error: `Script run "${runId}" was not found or could not be paused.` };
       return { ok: true, runId };
     }
     case 'scripts.run.resume': {
       const runId = String(params.runId || '');
       if (!runId) return { ok: false, error: 'runId is required.' };
       const result = await resumeScriptRun(runId);
-      if (!result.ok) return { ok: false, error: `Script run "${runId}" was not found or could not be resumed.` };
+      if (result.ok !== true) return { ok: false, error: `Script run "${runId}" was not found or could not be resumed.` };
       return { ok: true, runId };
     }
     case 'scripts.targets.set': {
@@ -1512,7 +1512,7 @@ export async function handleVaultAgentOp(
         targetGroups: params.targetGroups,
         targetsAllHosts: params.targetsAllHosts,
       });
-      if (!patched.ok) return { ok: false, error: patched.error };
+      if (patched.ok !== true) return { ok: false, error: patched.error };
       const merged = applySnippetUpdateToVault(
         deps.snippets,
         deps.getHosts(),
@@ -1538,10 +1538,10 @@ export async function handleVaultAgentOp(
       const host = deps.getHosts().find((entry) => entry.id === hostId);
       if (!host) return { ok: false, error: `Host "${hostId}" was not found.` };
       const scriptIds = parseOptionalStringArray(params.scriptIds, 'scriptIds');
-      if (scriptIds && 'error' in scriptIds) return { ok: false, error: scriptIds.error };
+      if (isParseError(scriptIds)) return { ok: false, error: scriptIds.error };
       if (!scriptIds) return { ok: false, error: 'scriptIds is required.' };
       const nextHost = setHostConnectScriptIds(host, scriptIds, deps.snippets);
-      if (!nextHost.ok) return { ok: false, error: nextHost.error };
+      if (nextHost.ok !== true) return { ok: false, error: nextHost.error };
       const nextHosts = deps.getHosts().map((entry) => (
         entry.id === hostId ? nextHost.host : entry
       ));
@@ -1563,7 +1563,7 @@ export async function handleVaultAgentOp(
       const result = createPortForwardingRule(deps.getPortForwardingRules(), effectiveHosts, params, {
         id: crypto.randomUUID(), now: Date.now(),
       });
-      if (!result.ok) return result;
+      if (result.ok !== true) return result;
       deps.updatePortForwardingRules(result.value.rules);
       return { ok: true, rule: sanitizePortForwardRuleForAgent(result.value.rule) };
     }
@@ -1573,7 +1573,7 @@ export async function handleVaultAgentOp(
       const existingRule = currentRules.find((entry) => entry.id === ruleId);
       const effectiveHosts = deps.getHosts().map((host) => deps.resolveEffectiveHost(host));
       let result = updatePortForwardingRule(currentRules, effectiveHosts, ruleId, params);
-      if (!result.ok) return result;
+      if (result.ok !== true) return result;
       if (
         existingRule
         && hasPortForwardingConnectionChanged(existingRule, result.value.rule)
@@ -1589,7 +1589,7 @@ export async function handleVaultAgentOp(
           ruleId,
           params,
         );
-        if (!result.ok) return result;
+        if (result.ok !== true) return result;
         const stoppedRule = {
           ...result.value.rule,
           status: 'inactive' as const,
@@ -1612,7 +1612,7 @@ export async function handleVaultAgentOp(
       const result = duplicatePortForwardingRule(deps.getPortForwardingRules(), effectiveHosts, ruleId, {
         id: crypto.randomUUID(), now: Date.now(),
       });
-      if (!result.ok) return result;
+      if (result.ok !== true) return result;
       deps.updatePortForwardingRules(result.value.rules);
       return { ok: true, rule: sanitizePortForwardRuleForAgent(result.value.rule) };
     }
@@ -1632,7 +1632,7 @@ export async function handleVaultAgentOp(
       if (!rule.hostId) return { ok: false, error: 'Rule has no associated host.' };
       const effectiveHosts = deps.getHosts().map((host) => deps.resolveEffectiveHost(host));
       const validatedHost = validatePortForwardingHost(effectiveHosts, rule.hostId);
-      if (!validatedHost.ok) return validatedHost;
+      if (validatedHost.ok !== true) return validatedHost;
       const host = validatedHost.value;
       try {
         resolveHostAuth({ host, keys: deps.keys, identities: deps.identities });
@@ -1805,4 +1805,8 @@ export function setupVaultAgentBridge(): () => void {
   }
 
   return bridge.onVaultAgentRequest((payload) => dispatchVaultAgentBridgeRequest(payload));
+}
+
+function isParseError(value: unknown): value is { error: string } {
+  return typeof value === 'object' && value !== null && 'error' in value && typeof value.error === 'string';
 }

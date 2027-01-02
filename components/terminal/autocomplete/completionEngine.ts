@@ -204,6 +204,9 @@ export async function getCompletions(
     /** Connection protocol (ssh, local, telnet, serial) */
     protocol?: string;
     /** Skip remote/local path listings that need extra SSH exec (single-channel bastions). */
+    promptText?: string;
+    allowExternalProviders?: boolean;
+    signal?: AbortSignal;
     skipPathCompletion?: boolean;
     /** Current working directory (from OSC 7) */
     cwd?: string;

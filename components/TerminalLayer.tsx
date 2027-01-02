@@ -1,3 +1,4 @@
+import type { ProgrammaticCommandLogRewrite } from "./terminal/programmaticCommandLog";
 import { subscribeHostBrowserPanelRequests } from '../application/state/hostBrowserPanelRequests';
 import { openHostBrowserPanelUrl } from '../application/hostBrowser';
 import { captureTerminalBroadcastInput, isTerminalBroadcastInputCurrent, markTerminalBroadcastUserInput } from "./terminal/runtime/terminalPacedBroadcast";

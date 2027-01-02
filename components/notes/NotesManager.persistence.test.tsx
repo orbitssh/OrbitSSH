@@ -298,7 +298,7 @@ for (const mode of ["source", "edit"] as const) {
             if (operation === "clear") vault.clearVaultData();
             else await vault.importDataFromString(JSON.stringify({ notes: replacement }));
           });
-          const contents = (notes: VaultNote[]) => notes.map(({ id, content }) => [id, content]);
+          const contents = (notes: readonly VaultNote[]) => notes.map(({ id, content }) => [id, content]);
           assert.deepEqual(contents(vault.notes), contents(replacement));
           assert.deepEqual(contents(persisted()), contents([original, second]), "replacement has not reached disk");
           const peer = [

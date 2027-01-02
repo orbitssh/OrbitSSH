@@ -123,7 +123,7 @@ export interface ExternalTurnInput {
   agentConfig: ExternalAgentConfig;
   attachedImages: Array<{ base64Data: string; mediaType: string; filename?: string; filePath?: string }>;
   context: ExternalTurnContext;
-  bridge?: Record<string, (...args: unknown[]) => unknown> | null;
+  bridge?: Pick<import('../../aiChatStreamingSupport').PanelBridge, 'aiMcpUpdateSessions' | 'aiUserSkillsBuildContext'> | null;
   ui: TurnUiCallbacks;
 }
 

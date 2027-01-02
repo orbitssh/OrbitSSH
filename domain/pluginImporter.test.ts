@@ -7,8 +7,13 @@ import {
   normalizePluginImporterRecords,
 } from './pluginImporter.ts';
 
+// Simulate records arriving across the plugin boundary, including invalid fields.
+function normalizeUntrustedRecords(records: readonly unknown[]) {
+  return normalizePluginImporterRecords(records as Parameters<typeof normalizePluginImporterRecords>[0]);
+}
+
 test('plugin importer drafts receive host-owned identities and reject malformed records', () => {
-  const result = normalizePluginImporterRecords([
+  const result = normalizeUntrustedRecords([
     { type: 'draft', draft: { kind: 'host', value: { id: 'plugin-id', label: 'Prod', hostname: 'prod.test', username: 'root', tags: [], os: 'linux' } } },
     { type: 'draft', draft: { kind: 'identity', value: { id: 'plugin-id', label: 'Deploy', username: 'deploy', authMethod: 'password', password: 'secret' } } },
     { type: 'draft', draft: { kind: 'group', value: { path: 'Imported/Prod' } } },
@@ -92,7 +97,7 @@ test('plugin importer rejects plugin host drafts whose protocol does not match t
 });
 
 test('plugin importer rejects unknown host protocols instead of persisting an unsafe cast', () => {
-  const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+  const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Unsupported transport',
@@ -105,7 +110,7 @@ test('plugin importer rejects unknown host protocols instead of persisting an un
 });
 
 test('plugin importer rejects overlong host protocols before draft spreading', () => {
-  const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+  const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Overlong transport',
@@ -118,7 +123,7 @@ test('plugin importer rejects overlong host protocols before draft spreading', (
 });
 
 test('plugin importer validates supported host fields before sanitizing drafts', () => {
-  assert.doesNotThrow(() => normalizePluginImporterRecords([{ type: 'draft', draft: {
+  assert.doesNotThrow(() => normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Malformed host',
@@ -126,7 +131,7 @@ test('plugin importer validates supported host fields before sanitizing drafts',
       notes: 5,
     },
   } }]));
-  const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+  const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Malformed host',
@@ -139,7 +144,7 @@ test('plugin importer validates supported host fields before sanitizing drafts',
 });
 
 test('plugin importer preserves validated host fields without retaining arbitrary draft properties', () => {
-  const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+  const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Imported host',
@@ -165,7 +170,7 @@ test('plugin importer preserves validated host fields without retaining arbitrar
 });
 
 test('plugin importer drops startup commands from host drafts', () => {
-  const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+  const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Imported host',
@@ -178,7 +183,7 @@ test('plugin importer drops startup commands from host drafts', () => {
 });
 
 test('plugin importer drops hidden plaintext built-in credential fields from host drafts', () => {
-  const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+  const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
     kind: 'host',
     value: {
       label: 'Imported host',
@@ -839,7 +844,7 @@ test('new imported SSH drafts default to standard input and preserve explicit bo
 
 test('imported host drafts reject non-boolean input compatibility choices', () => {
   for (const choice of ['false', 'true', 0, null]) {
-    const result = normalizePluginImporterRecords([{ type: 'draft', draft: {
+    const result = normalizeUntrustedRecords([{ type: 'draft', draft: {
       kind: 'host', value: { hostname: 'new.test', protocol: 'ssh', sshInputCompatibility: choice },
     } }]);
     assert.deepEqual(result.hosts, []);

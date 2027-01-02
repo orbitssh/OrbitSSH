@@ -43,7 +43,6 @@ describe('agentEventAdapter', () => {
     const events = mapCattyStreamChunkToAgentEvents(
       {
         type: 'tool-approval-response',
-        approvalId: 'approval-1',
         approved: false,
         reason: 'Observer mode blocks write operations.',
         toolCall: {

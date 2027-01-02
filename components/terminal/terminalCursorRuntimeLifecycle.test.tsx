@@ -57,6 +57,7 @@ const createTerm = () => ({
 const createContext = (term: ReturnType<typeof createTerm>, terminalSettings: Record<string, unknown>) => {
   const termRef = ref<typeof term | null>(null);
   const xtermRuntimeRef = ref<unknown>(null);
+  const terminalSettingsRef = ref(terminalSettings);
   const runtime = {
     term,
     fitAddon: { fit: noop },
@@ -79,7 +80,7 @@ const createContext = (term: ReturnType<typeof createTerm>, terminalSettings: Re
     snapshotUserCursorPreference,
     createXTermRuntime: () => runtime,
     terminalSettings,
-    terminalSettingsRef: ref(terminalSettings),
+    terminalSettingsRef,
     termRef,
     xtermRuntimeRef,
     fitAddonRef: ref(null),
@@ -172,7 +173,7 @@ const createContext = (term: ReturnType<typeof createTerm>, terminalSettings: Re
       return property in target ? target[property as string] : defaultRef;
     },
   });
-  return { context, termRef, xtermRuntimeRef };
+  return { context, termRef, xtermRuntimeRef, terminalSettingsRef };
 };
 
 function Harness({ context }: { context: TestContext }) {
@@ -185,7 +186,7 @@ function Harness({ context }: { context: TestContext }) {
 test("first width-only update after actual runtime creation preserves an application DEC bar cursor", async () => {
   const initialSettings = { cursorShape: "block", cursorBlink: true, cursorBarWidth: 2 };
   const term = createTerm();
-  const { context, termRef } = createContext(term, initialSettings);
+  const { context, termRef, terminalSettingsRef } = createContext(term, initialSettings);
 
   let renderer: ReturnType<typeof create>;
   await act(async () => {
@@ -200,7 +201,7 @@ test("first width-only update after actual runtime creation preserves an applica
 
   const updatedSettings = { ...initialSettings, cursorBarWidth: 3 };
   context.terminalSettings = updatedSettings;
-  context.terminalSettingsRef.current = updatedSettings;
+  terminalSettingsRef.current = updatedSettings;
   await act(async () => {
     renderer!.update(<Harness context={context} />);
     await Promise.resolve();

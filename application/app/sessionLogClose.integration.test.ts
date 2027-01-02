@@ -48,8 +48,9 @@ test('explicit close persists never-connected logs; runtime remounts leave them 
           const terminalDataCapturedRef = useRef(false);
           const buffer = useRef(createConnectionLogBuffer(10000));
           useEffect(() => {
-            buffer.current.append(scenario.data);
-            return () => { buffer.current.reset(); };
+            const currentBuffer = buffer.current;
+            currentBuffer.append(scenario.data);
+            return () => { currentBuffer.reset(); };
           }, []);
           useTerminalSessionCloseCapture({
             sessionId, enabled: true, hasConnectedRef, terminalDataCapturedRef,
@@ -105,7 +106,7 @@ test('explicit close persists never-connected logs; runtime remounts leave them 
           if ('closeMode' in scenario && scenario.closeMode === 'workspace') {
             let otherId!: string;
             await act(async () => { otherId = state.createLocalTerminal(); });
-            await act(async () => { state.createWorkspaceFromSessions(sessionId, otherId, 'right'); });
+            await act(async () => { state.createWorkspaceFromSessions(sessionId, otherId, { direction: 'vertical', position: 'right', targetSessionId: sessionId }); });
           }
           // Recycle the renderer while retaining the session, as with a pane
           // remount. Neither disposal nor the replacement runtime may end its log.

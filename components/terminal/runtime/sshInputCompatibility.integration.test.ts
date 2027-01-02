@@ -161,6 +161,7 @@ test("SSH host mode gates every interactive text entry and stays fixed until rec
       for (const pane of panes) { try {pane.dispose();} catch {} }
       return JSON.stringify(metrics);
     })()`);
+    assert.ok(typeof result === "string");
     assert.deepEqual(JSON.parse(result), [
       { mode: false, entryPoints: 5, reconnectedMode: true },
       { mode: true, entryPoints: 5, reconnectedMode: false },

@@ -1443,7 +1443,7 @@ export function createSftpTransferCenterStore(persistence?: StorePersistence): S
     }
     // pause/resume always handled above (unified soft-control or dedicated).
     // Controllers remain for cancel/retry/prioritize when a live owner exists.
-    if (action === "pause" || action === "resume") return;
+    if (action === "resume") return;
     controller = resolveLiveController(taskId);
     if (!controller) return;
     await controller[action](taskId);

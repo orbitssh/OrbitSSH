@@ -13,7 +13,7 @@ import { TERMINAL_HOST_TREE_LEFT_TRANSITION } from '../../application/state/term
 import { resolveTerminalLayerSurfaceStyle } from '../terminalPaneVisibility';
 import type { PluginSidebarHostActions } from '../../application/state/usePluginTerminalSidebar';
 
-type TerminalLayerViewContext = Record<string, any> & PluginSidebarHostActions;
+type TerminalLayerViewContext = Record<string, any> & PluginSidebarHostActions & { sftpPaneClosedTabIdsRef: React.MutableRefObject<Set<string>> };
 
 export function getTerminalLayerViewStyle({
   isTerminalLayerVisible,

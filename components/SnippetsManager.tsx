@@ -1164,7 +1164,7 @@ const SnippetsManager: React.FC<SnippetsManagerProps> = ({
     if (!renamingPackagePath) return;
 
     const result = renameSnippetPackage(packages, snippets, renamingPackagePath, renamePackageName);
-    if (!result.ok) {
+    if (result.ok !== true) {
       setRenameError(t(`snippets.renameDialog.error.${result.error}`));
       return;
     }

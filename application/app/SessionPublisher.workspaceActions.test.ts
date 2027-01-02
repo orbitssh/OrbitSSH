@@ -77,15 +77,15 @@ test('workspace actions reach the terminal shell through SessionPublisher and Te
   const hint = { direction: 'horizontal', position: 'top', targetSessionId: 'pane-b' };
   (terminal?.moveWorkspacePane as typeof moveWorkspacePane)('workspace', 'pane-a', hint);
   (terminal?.setWorkspaceAnchorChat as typeof setWorkspaceAnchorChat)('workspace', 'chat');
-  assert.deepEqual(calls, [
+  assert.deepEqual([...calls], [
     ['move', 'workspace', 'pane-a', hint],
     ['anchor', 'workspace', 'chat'],
   ]);
 
   // A changed state-owner callback must not be trapped in a stale memoized
   // action bag even when all session/workspace snapshots stay identical.
-  const replacementMove = (...args: unknown[]) => calls.push(['replacement-move', ...args]);
-  const replacementAnchor = (...args: unknown[]) => calls.push(['replacement-anchor', ...args]);
+  const replacementMove = (...args: Parameters<typeof moveWorkspacePane>) => calls.push(['replacement-move', ...args]);
+  const replacementAnchor = (...args: Parameters<typeof setWorkspaceAnchorChat>) => calls.push(['replacement-anchor', ...args]);
   setSession({ ...EMPTY_SESSION_SNAPSHOT, moveWorkspacePane: replacementMove, setWorkspaceAnchorChat: replacementAnchor });
   await act(async () => renderer!.update(renderTree()));
   assert.equal(getAppShellPropsSnapshot().domains?.terminal.moveWorkspacePane, replacementMove);

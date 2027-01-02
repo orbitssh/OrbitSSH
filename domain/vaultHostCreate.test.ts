@@ -36,8 +36,8 @@ test('buildVaultHostMergeKey treats group as part of session identity', () => {
     buildVaultHostMergeKey({ ...base, group: 'prod' }),
   );
   assert.equal(
-    buildVaultHostEndpointKey({ ...base, group: 'lan' }),
-    buildVaultHostEndpointKey({ ...base, group: 'lan-proxy' }),
+    buildVaultHostEndpointKey(Object.assign({}, base, { group: 'lan' })),
+    buildVaultHostEndpointKey(Object.assign({}, base, { group: 'lan-proxy' })),
   );
 });
 

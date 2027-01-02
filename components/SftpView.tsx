@@ -799,7 +799,6 @@ const SftpViewInner: React.FC<SftpViewProps> = ({
           handleSelectSystemApp={handleSelectSystemApp}
           onPromoteToTab={onPromoteToTab}
           onPopOut={onPopOut}
-          t={t}
         />
       </div>
     </SftpContextProvider>

@@ -207,7 +207,7 @@ export interface ProviderConnection {
   status: ProviderConnectionStatus;
   account?: ProviderAccount;
   tokens?: OAuthTokens;
-  config?: WebDAVConfig | S3Config;
+  config?: WebDAVConfig | S3Config | import("@netcatty/plugin-contract").JsonValue;
   /** Plugin sync providers: persisted SyncConnectPayload.credential for reconnect. */
   credential?: PluginSyncCredentialRef;
   lastSync?: number;        // Unix timestamp

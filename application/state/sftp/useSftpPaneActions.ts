@@ -88,6 +88,7 @@ interface UseSftpPaneActionsResult {
   createDirectoryAtPath: (side: "left" | "right", path: string, name: string) => Promise<void>;
   createFile: (side: "left" | "right", name: string) => Promise<void>;
   createFileAtPath: (side: "left" | "right", path: string, name: string) => Promise<void>;
+  removeListedNames: (side: "left" | "right", parentPath: string, names: string[]) => void;
   deleteFiles: (side: "left" | "right", fileNames: string[]) => Promise<void>;
   deleteFilesAtPath: (
     side: "left" | "right",

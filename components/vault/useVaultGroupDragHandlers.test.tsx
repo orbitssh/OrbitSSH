@@ -7,6 +7,7 @@ import { handleVaultHostDropToGroup } from './vaultReorderDrag';
 import { useVaultGroupDragHandlers } from './useVaultGroupDragHandlers';
 
 const host = (id: string, extra: Partial<Host> = {}): Host => ({
+  os: 'linux',
   id, label: `Host ${id}`, hostname: `${id}.example`, username: 'user', port: 22,
   tags: ['keep'], group: 'Old', ...extra,
 });

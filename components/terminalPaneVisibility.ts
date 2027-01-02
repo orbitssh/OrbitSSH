@@ -24,7 +24,7 @@ export type TerminalPaneStyle = {
   visibility?: string;
   transform?: string;
   pointerEvents?: string;
-  zIndex?: number;
+  zIndex?: string | number;
 };
 
 export function shouldUseTerminalPaneSplitLayout({
@@ -63,7 +63,7 @@ export function resolveInactiveTerminalPaneStyle<T extends TerminalPaneStyle>(
   lastVisibleSize: TerminalPaneHiddenSize | null,
   hibernateHiddenTabs: boolean,
   preserveLastVisibleSize = false,
-): T {
+): T & TerminalPaneStyle {
   return {
     ...layoutStyle,
     // Keep the measured box and live parser, but move the screen outside the

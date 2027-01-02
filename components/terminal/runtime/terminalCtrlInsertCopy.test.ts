@@ -197,6 +197,7 @@ test("Ctrl+Insert copies selection, preserves selection, and leaks no PTY bytes 
 
       return JSON.stringify({ modeResults, precedenceResults });
     })()`);
+    assert.ok(typeof results === "string");
     const parsed = JSON.parse(results);
 
     for (const item of parsed.modeResults) {

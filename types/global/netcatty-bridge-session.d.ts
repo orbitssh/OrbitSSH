@@ -42,6 +42,8 @@ declare global {
     testConnection?(options: NetcattySSHOptions): Promise<string>;
     cancelTestConnection?(sessionId: string): Promise<{ success: boolean; error?: string }>;
     startTelnetSession?(options: {
+      protocol?: import("../../domain/models").HostProtocol;
+      bootEpoch?: number;
       sessionId?: string;
       hostname: string;
       port?: number;
@@ -54,6 +56,7 @@ declare global {
       sessionLog?: { enabled: boolean; directory: string; format: string; timestampsEnabled?: boolean };
     }): Promise<string>;
     startMoshSession?(options: {
+      bootEpoch?: number;
       sessionId?: string;
       hostname: string;
       username?: string;
@@ -94,6 +97,7 @@ declare global {
       sessionLog?: { enabled: boolean; directory: string; format: string; timestampsEnabled?: boolean };
     }): Promise<string>;
     startEtSession?(options: {
+      bootEpoch?: number;
       sessionId?: string;
       hostname: string;
       hostId?: string;
@@ -141,6 +145,7 @@ declare global {
       bootEpoch?: number;
     }): Promise<string>;
     startSerialSession?(options: {
+      bootEpoch?: number;
       sessionId?: string;
       path: string;
       baudRate?: number;

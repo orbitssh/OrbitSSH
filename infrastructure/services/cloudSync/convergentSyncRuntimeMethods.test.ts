@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import type {
   CloudProvider,
+  ProviderConnection,
   ConvergentProviderBaselineV2,
   ConvergentSyncStateV2,
   SyncPayload,
@@ -142,7 +143,7 @@ function manager(
         ? { provider, status: 'connected' as const }
         : { provider, status: 'disconnected' as const },
     ]),
-  ) as Record<CloudProvider, { provider: CloudProvider; status: 'connected' | 'disconnected'; resourceId?: string }>;
+  ) as Record<CloudProvider, ProviderConnection>;
   return {
     masterPassword: 'pw',
     state: {

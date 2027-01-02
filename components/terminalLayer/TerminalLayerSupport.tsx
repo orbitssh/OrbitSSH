@@ -1,3 +1,5 @@
+import type { TerminalTheme } from "../../domain/models/terminal";
+import type { ProgrammaticCommandLogRewrite } from "../terminal/programmaticCommandLog";
 import React, { createContext, lazy, memo, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { activeTabStore } from '../../application/state/activeTabStore';

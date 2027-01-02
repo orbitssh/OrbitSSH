@@ -47,7 +47,7 @@ test("startPluginConnectionWithBridge uses the caller request ID and strips the 
   assert.equal(providerRequests[1]?.requestId, startOptions.requestId);
   assert.equal(providerRequests[1]?.operation, "probe");
   assert.equal(startRequest?.requestId, startOptions.requestId);
-  assert.equal("signal" in (startRequest as Record<string, unknown>), false);
+  assert.equal("signal" in startRequest, false);
   assert.equal(opened.sessionId, startOptions.sessionId);
 });
 

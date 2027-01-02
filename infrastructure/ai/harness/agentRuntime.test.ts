@@ -26,6 +26,7 @@ test('AgentRuntime clearChatSession releases its trace history', () => {
   const traceStore = new TraceStore();
   const runtime = new AgentRuntime({ drivers: [new MockTurnDriver()], traceStore });
   traceStore.append({
+    backend: 'catty', timestamp: Date.now(),
     id: 'trace-clear-1',
     type: 'turn_start',
     sessionId: 'chat-clear',
@@ -83,6 +84,7 @@ test('AgentRuntime records session state from tool call and result events', asyn
     readonly backend = 'catty' as const;
     async run(_input: TurnInput, ctx: TurnDriverContext): Promise<void> {
       ctx.emit({
+        backend: this.backend, timestamp: Date.now(), sessionId: _input.chatSessionId,
         id: 'secret-call',
         type: 'tool_call',
         toolCallId: 'call-secret',
@@ -90,6 +92,7 @@ test('AgentRuntime records session state from tool call and result events', asyn
         args: { sessionId: 'sess-1', command: 'curl -H "Authorization: Bearer secret_token_123456" https://example.test --password swordfish' },
       } as import('./types').AgentEvent);
       ctx.emit({
+        backend: this.backend, timestamp: Date.now(), sessionId: _input.chatSessionId,
         id: 'tool-call-1',
         type: 'tool_call',
         toolCallId: 'call-1',
@@ -148,6 +151,7 @@ test('AgentRuntime keeps terminal output when session close reports failure', as
     readonly backend = 'external-sdk' as const;
     async run(_input: TurnInput, ctx: TurnDriverContext): Promise<void> {
       ctx.emit({
+        backend: this.backend, timestamp: Date.now(), sessionId: _input.chatSessionId,
         id: 'close-call',
         type: 'tool_call',
         toolCallId: 'close-1',
@@ -176,20 +180,18 @@ test('AgentRuntime keeps terminal output when session close reports failure', as
   await runtime.runTurn({
     backend: 'external-sdk',
     chatSessionId: 'chat-close-failed',
-    sendScopeKey: 'chat-close-failed',
     userText: 'close it',
     signal: new AbortController().signal,
-    currentSession: undefined,
     assistantMsgId: 'assistant-close-failed',
+    agentConfig: { id: 'test', name: 'Test', command: 'test', enabled: true },
+    attachedImages: [],
     context: {
-      activeProvider: undefined,
-      activeModelId: '',
       scopeType: 'terminal',
-      globalPermissionMode: 'confirm',
+      permissionMode: 'confirm',
+      toolIntegrationMode: 'mcp',
+      providers: [],
       terminalSessions: [],
-      autoTitleSession: () => {},
     },
-    maxIterations: 5,
     ui: {
       addMessageToSession: () => {},
       updateLastMessage: () => {},
@@ -226,6 +228,7 @@ test('AgentRuntime redacts secrets before trace and listener fan-out', async () 
     chatSessionId: 'chat-secret',
     sendScopeKey: 'chat-secret',
     userText: 'check',
+    currentSession: undefined,
     signal: new AbortController().signal,
     assistantMsgId: 'assistant-1',
     context: {

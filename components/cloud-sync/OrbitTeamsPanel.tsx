@@ -228,7 +228,7 @@ export function OrbitTeamsPanel({ token, canCreate, workspace = false }: { token
       window.removeEventListener('focus', poll);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [command, loaded, unlocked, busy, resetProtected]);
+  }, [command, loaded, unlocked, busy, resetProtected, token]);
 
   const runAndRefresh = async (input: OrbitTeamCommand) => {
     const ok = await perform(async () => {
