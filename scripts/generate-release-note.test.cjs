@@ -23,8 +23,9 @@ test("release notes include Arch pacman downloads for x64 and arm64", (t) => {
   });
 
   const notes = fs.readFileSync(path.join(tmp, "release_notes.md"), "utf8");
-  assert.match(notes, /ArchPackage x64/);
-  assert.match(notes, /ArchPackage arm64/);
+  assert.match(notes, /Arch Linux .*\[x64\].*\[ARM64\]/);
+  assert.match(notes, /Ubuntu \/ Debian/);
+  assert.doesNotMatch(notes, /shields\.io|SHA256SUMS|\p{Script=Han}/u);
   assert.match(
     notes,
     /https:\/\/github\.com\/orbitssh\/OrbitSSH\/releases\/download\/v1\.2\.3\/OrbitSSH-1\.2\.3-linux-x64\.pacman/,
@@ -54,7 +55,42 @@ test("release-specific highlights precede downloads without replacing generated 
     stdio: "pipe",
   });
   const notes = fs.readFileSync(path.join(tmp, "release_notes.md"), "utf8");
-  assert.ok(notes.startsWith(`${highlights}\n\n## Download OrbitSSH`));
+  assert.ok(notes.startsWith(`${highlights}\n\n## Downloads`));
   assert.match(notes, /orbitssh\/OrbitSSH\/releases\/download\/v0\.0\.9\/OrbitSSH-0\.0\.9-win-x64\.exe/);
   assert.equal(notes.match(/## Release highlights/g).length, 1);
+});
+
+test("desktop previews link only the published installers and checksums", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "orbitssh-preview-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const script = path.join(__dirname, "..", ".github", "scripts", "generate-release-note.js");
+  const tag = "v1.2.3-beta.1";
+  const prefix = "OrbitSSH-1.2.3-beta.1";
+  const files = [
+    `${prefix}-win-x64.exe`,
+    `${prefix}-mac-arm64.dmg`,
+    `${prefix}-mac-x64.dmg`,
+    "SHA256SUMS.txt",
+  ];
+  const generate = () => execFileSync(process.execPath, [script, "--preview"], {
+    cwd: tmp,
+    env: {
+      ...process.env, VERSION: "", GITHUB_REF_NAME: tag,
+      GITHUB_REPOSITORY: "orbitssh/OrbitSSH", ARTIFACTS_DIR: ".",
+    },
+    stdio: "pipe",
+  });
+  for (const file of files) fs.writeFileSync(path.join(tmp, file), "test");
+  generate();
+  const notes = fs.readFileSync(path.join(tmp, "release_notes.md"), "utf8");
+  assert.deepEqual(
+    Array.from(notes.matchAll(/\]\((https:\/\/[^)]+)\)/g), (match) => match[1]),
+    files.map((file) => `https://github.com/orbitssh/OrbitSSH/releases/download/${tag}/${file}`),
+  );
+  assert.doesNotMatch(notes, /\p{Script=Han}|Linux|shields\.io/u);
+  assert.match(notes, /unsigned/);
+  assert.match(notes, /not been notarized/);
+  assert.match(notes, /updates manually/);
+  fs.truncateSync(path.join(tmp, files[0]));
+  assert.throws(generate, /missing advertised artifact/);
 });

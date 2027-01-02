@@ -79,53 +79,48 @@ const files = {
   }
 };
 
-if (process.env.ARTIFACTS_DIR) {
-  const visit = (tree) => Object.values(tree).flatMap(value =>
-    typeof value === 'string' ? [value] : visit(value));
-  for (const name of visit(files)) {
-    const file = path.join(process.env.ARTIFACTS_DIR, name);
-    const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+const preview = process.argv.includes('--preview');
+const link = (label, file) => {
+  if (process.env.ARTIFACTS_DIR) {
+    const stat = fs.lstatSync(path.join(process.env.ARTIFACTS_DIR, file), { throwIfNoEntry: false });
     if (!stat?.isFile() || !stat.size) {
-      throw new Error(`Release is missing advertised artifact: ${name}`);
+      throw new Error(`Release is missing advertised artifact: ${file}`);
     }
+  }
+  return `[${label}](${baseUrl}/${file})`;
+};
+
+const highlightsPath = path.join(__dirname, '..', 'release-notes', `${path.basename(tag)}.md`);
+const highlights = fs.existsSync(highlightsPath) ? fs.readFileSync(highlightsPath, 'utf8').trim() : '';
+if (/\p{Script=Han}/u.test(highlights)) {
+  throw new Error('Please write release highlights in English.');
+}
+
+const rows = [
+  '| Platform | Download |',
+  '| --- | --- |',
+  `| **Windows** | ${link('64-bit installer (.exe)', files.win.x64)} |`,
+  `| **macOS** | ${link('Apple silicon (.dmg)', files.mac.arm64)} · ${link('Intel (.dmg)', files.mac.x64)} |`,
+];
+if (!preview) {
+  for (const [label, packages] of [
+    ['Ubuntu / Debian (.deb)', files.linux.deb],
+    ['Fedora / RHEL (.rpm)', files.linux.rpm],
+    ['Arch Linux (.pacman)', files.linux.pacman],
+    ['Linux (AppImage)', files.linux.appimage],
+  ]) {
+    rows.push(`| **${label}** | ${link('x64', packages.x64)} · ${link('ARM64', packages.arm64)} |`);
   }
 }
 
-const badges = {
-  win: {
-    setup_x64: `[![Setup x64](https://img.shields.io/badge/Setup-x64-0078D6?style=flat-square&logo=windows)](${baseUrl}/${files.win.x64})`
-  },
-  mac: {
-    apple_silicon: `[![DMG Apple Silicon](https://img.shields.io/badge/DMG-Apple_Silicon-000000?style=flat-square&logo=apple)](${baseUrl}/${files.mac.arm64})`,
-    intel: `[![DMG Intel X64](https://img.shields.io/badge/DMG-Intel_X64-000000?style=flat-square&logo=apple)](${baseUrl}/${files.mac.x64})`
-  },
-  linux: {
-    appimage_x64: `[![AppImage x64](https://img.shields.io/badge/AppImage-x64-FCC624?style=flat-square&logo=linux)](${baseUrl}/${files.linux.appimage.x64})`,
-    appimage_arm64: `[![AppImage arm64](https://img.shields.io/badge/AppImage-arm64-FCC624?style=flat-square&logo=linux)](${baseUrl}/${files.linux.appimage.arm64})`,
-    deb_x64: `[![DebPackage x64](https://img.shields.io/badge/DebPackage-x64-A80030?style=flat-square&logo=debian)](${baseUrl}/${files.linux.deb.x64})`,
-    deb_arm64: `[![DebPackage arm64](https://img.shields.io/badge/DebPackage-arm64-A80030?style=flat-square&logo=debian)](${baseUrl}/${files.linux.deb.arm64})`,
-    rpm_x64: `[![RpmPackage x64](https://img.shields.io/badge/RpmPackage-x64-CC0000?style=flat-square&logo=redhat)](${baseUrl}/${files.linux.rpm.x64})`,
-    rpm_arm64: `[![RpmPackage arm64](https://img.shields.io/badge/RpmPackage-arm64-CC0000?style=flat-square&logo=redhat)](${baseUrl}/${files.linux.rpm.arm64})`,
-    pacman_x64: `[![ArchPackage x64](https://img.shields.io/badge/ArchPackage-x64-1793D1?style=flat-square&logo=archlinux)](${baseUrl}/${files.linux.pacman.x64})`,
-    pacman_arm64: `[![ArchPackage arm64](https://img.shields.io/badge/ArchPackage-arm64-1793D1?style=flat-square&logo=archlinux)](${baseUrl}/${files.linux.pacman.arm64})`
-  }
-};
-
-const content = `
-## Download OrbitSSH
-
-| OS | Download |
-| :--- | :--- |
-| **Windows** | ${badges.win.setup_x64} |
-| **macOS** | ${badges.mac.apple_silicon} ${badges.mac.intel} |
-| **Linux** | ${badges.linux.appimage_x64} ${badges.linux.deb_x64} ${badges.linux.rpm_x64} ${badges.linux.pacman_x64} <br> ${badges.linux.appimage_arm64} ${badges.linux.deb_arm64} ${badges.linux.rpm_arm64} ${badges.linux.pacman_arm64} |
-
-[Source code](https://github.com/${repo}/tree/${tag}) · [GPL-3.0-or-later](https://github.com/${repo}/blob/${tag}/LICENSE)
-`;
-
-// Keep editorial highlights scoped to their release so future tags do not
-// accidentally reuse an older version's announcement.
-const highlightsPath = path.join(__dirname, '..', 'release-notes', `${path.basename(tag)}.md`);
-const highlights = fs.existsSync(highlightsPath) ? fs.readFileSync(highlightsPath, 'utf8').trim() : '';
-fs.writeFileSync('release_notes.md', highlights ? `${highlights}\n\n${content.trimStart()}` : content);
+const sections = [highlights, '## Downloads', rows.join('\n')];
+if (preview) {
+  sections.push(
+    '**Before installing** — Back up local data before testing cloud sync. Install updates manually.',
+    `Windows installers are unsigned. Mac apps are ad hoc signed and have not been notarized by Apple. ${link('SHA-256 checksums', 'SHA256SUMS.txt')}`,
+  );
+} else {
+  sections.push(`[Source code](https://github.com/${repo}/tree/${tag}) · [GPL-3.0-or-later](https://github.com/${repo}/blob/${tag}/LICENSE)`);
+}
+fs.writeFileSync('release_notes.md', sections.filter(Boolean).join('\n\n') + '\n');
 console.log('Generated release_notes.md');
