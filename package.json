@@ -5,7 +5,7 @@
   "description": "OrbitSSH is a modern SSH manager and terminal app with host grouping, SFTP, keychain, port forwarding, and a rich UI.",
   "homepage": "https://github.com/orbitssh/OrbitSSH",
   "private": true,
-  "version": "0.0.25-beta.1",
+  "version": "0.0.26-beta.1",
   "type": "module",
   "workspaces": [
     "packages/*",

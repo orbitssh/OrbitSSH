@@ -725,6 +725,16 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
                 </span>
               </div>
 
+              <div className="text-sm text-muted-foreground">
+                {updateState.currentVersion.includes('-beta.') ? 'Beta' : 'Stable'} · orbitssh.com
+              </div>
+              {updateState.hasUpdate && updateState.latestRelease && (
+                <div className="space-y-1 text-sm break-words">
+                  {updateState.latestRelease.required && <strong>{t('settings.update.required')}</strong>}
+                  <p className="whitespace-pre-line">{updateState.latestRelease.body}</p>
+                </div>
+              )}
+
               {/* Status message — priority: autoDownloadStatus > isChecking/manualCheckStatus */}
               {updateState.autoDownloadStatus === 'downloading' && (
                 <div className="space-y-2">
@@ -816,7 +826,7 @@ const SettingsSystemTab: React.FC<SettingsSystemTabProps> = ({
 
                 {/* Download button — shown when update found and no download in progress */}
                 {updateState.autoDownloadStatus === 'idle' &&
-                  updateState.manualCheckStatus === 'available' && (
+                  (updateState.manualCheckStatus === 'available' || updateState.hasUpdate) && (
                   <Button variant="outline" size="sm" onClick={startDownload}>
                     <Download size={14} className="mr-1.5" />
                     {t('update.downloadNow')}

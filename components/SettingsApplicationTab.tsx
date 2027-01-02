@@ -148,9 +148,6 @@ export default function SettingsApplicationTab({ updateState, checkNow, openRele
         t('update.available.message', { version: result.latestRelease.version }),
         t('update.available.title')
       );
-      // Don't auto-open the release page here — checkNow() already triggers
-      // electron-updater on supported platforms, and the Settings > System tab
-      // shows a "Manual Download" link on unsupported platforms.
     } else {
       toast.success(
         t('update.upToDate.message', { version: appInfo.version }),
@@ -172,7 +169,7 @@ export default function SettingsApplicationTab({ updateState, checkNow, openRele
             <AppLogo className="w-16 h-16" />
             <div>
               <AppWordmark accessibleLabel="OrbitSSH" className="h-8 w-auto text-foreground" />
-              <div className="flex items-center gap-2 mt-1">
+              <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <span className="text-sm text-muted-foreground">
                   {appInfo.version ? appInfo.version : " "}
                 </span>
@@ -201,6 +198,8 @@ export default function SettingsApplicationTab({ updateState, checkNow, openRele
             </div>
           </div>
 
+          {updateState.latestRelease?.required && <strong>{t('settings.update.required')}</strong>}
+          {updateState.hasUpdate && <p className="mt-2 text-sm break-words">{updateState.latestRelease?.body}</p>}
           <SettingsAnchor anchorId="application-check-updates" className="mt-6">
             <Button
               variant="secondary"

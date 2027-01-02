@@ -4,6 +4,7 @@ declare global {
     // Auto-update
     checkForUpdate?(): Promise<{
       available: boolean;
+      required?: boolean;
       supported?: boolean;
       checking?: boolean;
       downloading?: boolean;
@@ -15,7 +16,7 @@ declare global {
     }>;
     downloadUpdate?(): Promise<{ success: boolean; error?: string }>;
     installUpdate?(): void;
-    getUpdateStatus?(): Promise<{ status: 'idle' | 'available' | 'downloading' | 'ready' | 'error'; percent: number; error: string | null; version: string | null; isChecking?: boolean }>;
+    getUpdateStatus?(): Promise<{ required?: boolean; releaseNotes?: string; releaseDate?: string; status: 'idle' | 'available' | 'downloading' | 'ready' | 'error'; percent: number; error: string | null; version: string | null; isChecking?: boolean }>;
 
     onUpdateDownloadProgress?(cb: (progress: {
       percent: number;
@@ -24,6 +25,8 @@ declare global {
       total: number;
     }) => void): () => void;
     onUpdateAvailable?(cb: (info: {
+      required?: boolean;
+      downloading?: boolean;
       version: string;
       releaseNotes: string;
       releaseDate: string | null;

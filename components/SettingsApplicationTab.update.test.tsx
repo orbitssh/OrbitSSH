@@ -30,18 +30,13 @@ test('the About tab checks only OrbitSSH releases and distinguishes empty, faile
   Object.assign(dom.window, { netcatty: {
     async getAppInfo() { return { name: 'OrbitSSH', version: '0.0.9', platform: 'darwin' }; },
     async openExternal(url: string) { opened.push(url); },
-    async checkForUpdate() { return { supported: false, available: false }; },
+    async checkForUpdate() {
+      if (response === 'failed') return { available: false, error: 'offline' };
+      return response === 'newer' ? { available: true, version: '0.0.10' } : { available: false };
+    },
   } });
-  const base = 'https://api.github.com/repos/orbitssh/OrbitSSH/releases';
   let response: 'empty' | 'failed' | 'newer' = 'empty';
-  const urls: string[] = [];
-  context.mock.method(globalThis, 'fetch', async (url: string) => {
-    urls.push(url);
-    assert.ok(url === base + '/latest' || url === base + '?per_page=100');
-    if (response === 'empty') return url.endsWith('/latest') ? new Response(null, { status: 404 }) : Response.json([]);
-    if (response === 'failed') return new Response(null, { status: 403 });
-    return Response.json({ tag_name: 'v0.0.10', html_url: 'https://github.com/binaricat/Netcatty/releases/tag/v0.0.10', assets: [] });
-  });
+  const fetch = context.mock.method(globalThis, 'fetch', () => { throw new Error('Unexpected renderer request'); });
   const info = context.mock.method(toast, 'info', () => {});
   const error = context.mock.method(toast, 'error', () => {});
   const success = context.mock.method(toast, 'success', () => {});
@@ -60,23 +55,22 @@ test('the About tab checks only OrbitSSH releases and distinguishes empty, faile
     dom.window.localStorage.setItem(STORAGE_KEY_UPDATE_LATEST_RELEASE, JSON.stringify({ tagName: 'v0.0.8', version: '0.0.8' }));
     await act(async () => root.render(<Page />));
     assert.equal(button(/check for updates/i).disabled, false);
-    assert.deepEqual(urls, []);
+    assert.equal(fetch.mock.callCount(), 0);
 
     await check();
-    assert.deepEqual(urls, [base + '/latest', base + '?per_page=100']);
-    assert.match(String(info.mock.calls[0]?.arguments[0]), /no stable orbitssh release/i);
+    assert.equal(fetch.mock.callCount(), 0);
     assert.equal(dom.window.localStorage.getItem(STORAGE_KEY_UPDATE_LATEST_RELEASE), null);
-    assert.equal(success.mock.callCount(), 0);
+    assert.equal(success.mock.callCount(), 1);
     assert.equal(error.mock.callCount(), 0);
 
     response = 'failed';
     await check();
     assert.match(String(error.mock.calls[0]?.arguments[0]), /failed to check/i);
-    assert.equal(success.mock.callCount(), 0);
+    assert.equal(success.mock.callCount(), 1);
 
     response = 'newer';
     await check();
-    assert.match(String(info.mock.calls[1]?.arguments[0]), /0\.0\.10/);
+    assert.match(String(info.mock.calls[0]?.arguments[0]), /0\.0\.10/);
     await act(async () => button(/what's new/i).click());
     assert.deepEqual(opened, ['https://github.com/orbitssh/OrbitSSH/releases']);
   } finally {
