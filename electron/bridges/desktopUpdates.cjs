@@ -74,19 +74,63 @@ async function verifyFile(file, asset) {
   if (hash.digest('hex') !== asset.sha256) throw new Error('Installer SHA-256 verification failed');
 }
 
-async function download(fetch, offer, file, progress) {
+// Electron net.fetch responses may have an empty URL even after a redirect.
+// Check each redirect before following it, using Chromium's system proxy.
+function installerRequest(net, url) {
+  return new Promise((resolve, reject) => {
+    const request = net.request({ url, credentials: 'omit', redirect: 'manual' });
+    let redirects = 0;
+    let stream;
+    function fail(error) {
+      clearTimeout(timer);
+      if (stream) stream.destroy(error);
+      else reject(error);
+    }
+    const timer = setTimeout(() => {
+      fail(new Error('Installer download timed out'));
+      request.abort();
+    }, 1800000);
+    timer.unref();
+    request.on('error', fail);
+    request.on('redirect', (_code, method, location) => {
+      try {
+        const next = new URL(location);
+        if (++redirects > 4 || method !== 'GET' || next.username || next.password ||
+            !['https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'].includes(next.origin)) {
+          throw new Error('Unexpected installer redirect');
+        }
+        request.followRedirect();
+      } catch (e) {
+        fail(e);
+        request.abort();
+      }
+    });
+    request.on('response', response => {
+      if (response.statusCode !== 200) {
+        fail(new Error('GitHub installer HTTP ' + response.statusCode));
+        request.abort();
+        return;
+      }
+      stream = response;
+      response.once('end', () => clearTimeout(timer));
+      response.once('close', () => clearTimeout(timer));
+      response.once('error', () => clearTimeout(timer));
+      resolve(response);
+    });
+    request.end();
+  });
+}
+
+async function download(net, offer, file, progress) {
   const { asset, url } = offer;
-  const response = await fetch(url, { credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(1800000) });
-  if (response.status !== 200 || !['https://github.com', 'https://release-assets.githubusercontent.com', 'https://objects.githubusercontent.com'].includes(new URL(response.url).origin)) {
-    throw new Error('GitHub installer download failed (HTTP ' + response.status + ')');
-  }
   const tmp = file + '.' + crypto.randomUUID() + '.part';
   try {
     const handle = await fsp.open(tmp, 'wx', 0o600);
     try {
       let transferred = 0;
       let last = -1;
-      for await (const chunk of response.body) {
+      const stream = await installerRequest(net, url);
+      for await (const chunk of stream) {
         transferred += chunk.length;
         if (transferred > asset.size) throw new Error('Oversized installer');
         await handle.writeFile(chunk);
@@ -150,7 +194,7 @@ function createUpdater({ app, net, shell }, key = KEY, target = process.platform
       try { await verifyFile(file, current.asset); }
       catch {
         await fsp.rm(file, { force: true });
-        await download(fetch, current, file, p => updater.emit('download-progress', p));
+        await download(net, current, file, p => updater.emit('download-progress', p));
       }
       ready = file;
       updater.emit('update-downloaded');
@@ -169,4 +213,4 @@ function createUpdater({ app, net, shell }, key = KEY, target = process.platform
   return updater;
 }
 
-module.exports = { createUpdater, targets, validateRelease, selectUpdate, readFeed };
+module.exports = { installerRequest, createUpdater, targets, validateRelease, selectUpdate, readFeed };

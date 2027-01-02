@@ -42,9 +42,14 @@ for (const [target, suffix] of Object.entries(updates.targets)) {
     const updater = updates.createUpdater({
       app: { getVersion: () => '1.0.0-beta.1', getPath: () => dir },
       net: { async fetch(url) {
-        if (url === 'https://orbitssh.com/api/desktop-updates') return Response.json(feed);
+        assert.equal(url, 'https://orbitssh.com/api/desktop-updates');
+        return Response.json(feed);
+      }, request({ url }) {
         assert.equal(url, 'https://github.com/orbitssh/OrbitSSH/releases/download/v1.0.0-beta.2/OrbitSSH-1.0.0-beta.2-' + suffix);
-        return { status: 200, url: 'https://release-assets.githubusercontent.com/test', body: [data] };
+        const request = new EventEmitter();
+        request.end = () => request.emit('redirect', 302, 'GET', 'https://release-assets.githubusercontent.com/test');
+        request.followRedirect = () => request.emit('response', Object.assign(require('node:stream').Readable.from([data]), { statusCode: 200 }));
+        return request;
       } },
       shell: { openPath: file => { opened.push(file); return ''; } },
     }, publicKey, target);
@@ -162,4 +167,11 @@ test('deb only, share progress, preserve unsaved editors in any window, report l
     assert.equal(opened, 1);
     assert.equal((await invoke('getStatus')).error, 'paused');
   });
+});
+
+test('never follows an unexpected redirect, including a spoofed host', async () => {
+  const r = new EventEmitter();
+  r.end = () => r.emit('redirect', 302, 'GET', 'https://release-assets.githubusercontent.com.example.org/file');
+  r.abort = () => {};
+  await assert.rejects(updates.installerRequest({ request: () => r }, 'https://github.com/'), /Unexpected installer redirect/);
 });

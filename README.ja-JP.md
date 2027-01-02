@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://orbitssh.com">公式サイト</a> ·
-  <a href="https://github.com/orbitssh/OrbitSSH/releases/tag/v0.0.26-beta.1"><strong>v0.0.26-beta.1 をダウンロード</strong></a> ·
+  <a href="https://github.com/orbitssh/OrbitSSH/releases/tag/v0.0.27-beta.1"><strong>v0.0.27-beta.1 をダウンロード</strong></a> ·
   <a href="https://github.com/orbitssh/OrbitSSH/releases">リリース</a> ·
   <a href="https://github.com/orbitssh/OrbitSSH/issues">問題を報告</a> ·
   <a href="LICENSE">GPL-3.0-or-later</a>

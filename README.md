@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="https://orbitssh.com">Website</a> ·
-  <a href="https://github.com/orbitssh/OrbitSSH/releases/tag/v0.0.26-beta.1"><strong>Download v0.0.26-beta.1</strong></a> ·
+  <a href="https://github.com/orbitssh/OrbitSSH/releases/tag/v0.0.27-beta.1"><strong>Download v0.0.27-beta.1</strong></a> ·
   <a href="https://github.com/orbitssh/OrbitSSH/releases">Releases</a> ·
   <a href="https://github.com/orbitssh/OrbitSSH/issues">Report an issue</a> ·
   <a href="LICENSE">GPL-3.0-or-later</a>
