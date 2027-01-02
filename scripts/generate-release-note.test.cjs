@@ -72,7 +72,7 @@ test("desktop previews link only the published installers and checksums", (t) =>
     `${prefix}-mac-x64.dmg`,
     "SHA256SUMS.txt",
   ];
-  const generate = () => execFileSync(process.execPath, [script, "--preview"], {
+  const generate = (...flags) => execFileSync(process.execPath, [script, "--preview", ...flags], {
     cwd: tmp,
     env: {
       ...process.env, VERSION: "", GITHUB_REF_NAME: tag,
@@ -91,6 +91,15 @@ test("desktop previews link only the published installers and checksums", (t) =>
   assert.match(notes, /unsigned/);
   assert.match(notes, /not been notarized/);
   assert.match(notes, /updates manually/);
+  assert.throws(() => generate("--ubuntu"), /missing advertised artifact/);
+  for (const arch of ["amd64", "arm64"]) {
+    const file = `${prefix}-linux-${arch}.deb`;
+    fs.writeFileSync(path.join(tmp, file), "test");
+  }
+  generate("--ubuntu");
+  const ubuntuNotes = fs.readFileSync(path.join(tmp, "release_notes.md"), "utf8");
+  assert.match(ubuntuNotes, /Ubuntu .*linux-amd64\.deb.*linux-arm64\.deb/);
+  assert.doesNotMatch(ubuntuNotes, /\.rpm|\.AppImage|\.pacman|\p{Script=Han}/u);
   fs.truncateSync(path.join(tmp, files[0]));
   assert.throws(generate, /missing advertised artifact/);
 });

@@ -5,7 +5,7 @@ name: build-packages
 #    when packaging, native runtimes, or installer inputs change. Ordinary
 #    app changes are covered by the required test workflow's production build.
 #    Artifacts upload as workflow artifacts only; *no* release is published.
-#  - preview/vX.Y.Z-beta.N branches build only macOS and Windows and publish
+#  - preview/vX.Y.Z-beta.N branches publish macOS, Windows and Ubuntu installers as
 #    a test-only prerelease without auto-update feeds.
 #  - Tag push matching `v<MAJOR>.<MINOR>.<PATCH>` (with optional
 #    pre-release suffix like `v1.2.3-rc.1`) -> run the matrix and
@@ -384,7 +384,6 @@ jobs:
     needs: [resolve-mosh, resolve-et]
     if: |
       always()
-      && !startsWith(github.ref, 'refs/heads/preview/v')
       && (needs.resolve-mosh.result == 'success' || needs.resolve-mosh.result == 'skipped')
       && (needs.resolve-et.result == 'success' || needs.resolve-et.result == 'skipped')
     runs-on: ubuntu-latest
@@ -584,6 +583,9 @@ jobs:
           # legs are standalone jobs.
           if [[ "$GITHUB_REF" =~ $STRICT_VERSION_REF_RE ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/heads/preview/v* ]]; then
+            VERSION="$(node -p "require('./package.json').version")"
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ && "$GITHUB_REF_NAME" == "preview/v$VERSION" ]] || exit 1
           else
             VERSION="0.0.0-sha-${GITHUB_SHA:0:7}"
           fi
@@ -655,7 +657,6 @@ jobs:
     needs: [resolve-mosh, resolve-et]
     if: |
       always()
-      && !startsWith(github.ref, 'refs/heads/preview/v')
       && (needs.resolve-mosh.result == 'success' || needs.resolve-mosh.result == 'skipped')
       && (needs.resolve-et.result == 'success' || needs.resolve-et.result == 'skipped')
     runs-on: ubuntu-24.04-arm
@@ -741,6 +742,9 @@ jobs:
           # legs are standalone jobs.
           if [[ "$GITHUB_REF" =~ $STRICT_VERSION_REF_RE ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+          elif [[ "$GITHUB_REF" == refs/heads/preview/v* ]]; then
+            VERSION="$(node -p "require('./package.json').version")"
+            [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ && "$GITHUB_REF_NAME" == "preview/v$VERSION" ]] || exit 1
           else
             VERSION="0.0.0-sha-${GITHUB_SHA:0:7}"
           fi
@@ -791,9 +795,10 @@ jobs:
   desktop-preview:
     name: Publish desktop prerelease
     runs-on: ubuntu-latest
-    needs: build
+    needs: [build, build-linux-x64, build-linux-arm64]
     if: |
       always() && needs.build.result == 'success'
+      && needs.build-linux-x64.result == 'success' && needs.build-linux-arm64.result == 'success'
       && github.repository == 'orbitssh/OrbitSSH'
       && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/preview/v')
     permissions:
@@ -821,16 +826,18 @@ jobs:
             cp "installers/netcatty-macos/$prefix-mac-$arch.dmg" preview/
           done
           cp "installers/netcatty-windows/$prefix-win-x64.exe" preview/
+          cp "installers/netcatty-linux-x64/$prefix-linux-amd64.deb" preview/
+          cp "installers/netcatty-linux-arm64/$prefix-linux-arm64.deb" preview/
           cd preview
-          for file in *.dmg *.exe; do
+          for file in *.dmg *.exe *.deb; do
             [[ "$(stat -c %s "$file")" -gt 50000000 ]] || exit 1
           done
-          sha256sum *.dmg *.exe > SHA256SUMS.txt
-          GITHUB_REF_NAME="$tag" ARTIFACTS_DIR=. node ../.github/scripts/generate-release-note.js --preview
+          sha256sum *.dmg *.exe *.deb > SHA256SUMS.txt
+          GITHUB_REF_NAME="$tag" ARTIFACTS_DIR=. node ../.github/scripts/generate-release-note.js --preview --ubuntu
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --latest=false --title "OrbitSSH $tag" \
             --notes-file release_notes.md \
-            *.dmg *.exe SHA256SUMS.txt
+            *.dmg *.exe *.deb SHA256SUMS.txt
 
   release:
     name: release

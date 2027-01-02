@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://orbitssh.com">官网</a> ·
+  <a href="https://github.com/orbitssh/OrbitSSH/releases/tag/v0.0.25-beta.1"><strong>下载 v0.0.25-beta.1</strong></a> ·
   <a href="https://github.com/orbitssh/OrbitSSH/releases">版本下载</a> ·
   <a href="https://github.com/orbitssh/OrbitSSH/issues">问题反馈</a> ·
   <a href="LICENSE">GPL-3.0-or-later</a>

@@ -102,9 +102,11 @@ const rows = [
   `| **Windows** | ${link('64-bit installer (.exe)', files.win.x64)} |`,
   `| **macOS** | ${link('Apple silicon (.dmg)', files.mac.arm64)} · ${link('Intel (.dmg)', files.mac.x64)} |`,
 ];
+if (!preview || process.argv.includes('--ubuntu')) {
+  rows.push(`| **Ubuntu / Debian (.deb)** | ${link('x64 (Intel / AMD)', files.linux.deb.x64)} · ${link('ARM64', files.linux.deb.arm64)} |`);
+}
 if (!preview) {
   for (const [label, packages] of [
-    ['Ubuntu / Debian (.deb)', files.linux.deb],
     ['Fedora / RHEL (.rpm)', files.linux.rpm],
     ['Arch Linux (.pacman)', files.linux.pacman],
     ['Linux (AppImage)', files.linux.appimage],
